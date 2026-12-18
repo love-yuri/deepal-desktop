@@ -1,0 +1,9 @@
+.idea/
+build/
+output/
+*-build-*/
+*.user
+.vs/
+.cache/
+.claude/
+/android/local.properties
