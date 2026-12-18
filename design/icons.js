@@ -1,0 +1,52 @@
+const glyphs = {
+  sun: `<circle class='solid' cx='12' cy='12' r='6'/><path d='M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5m0-15.6-1.5 1.5M5.7 18.3l-1.5 1.5'/>`,
+  lamps: `<path d='M11 4c7 0 11 3 11 8s-4 8-11 8Q8 12 11 4ZM6 5 2 6.5M6 9.5 2 11m4 3-4 1.5m4 3L2 20'/>`,
+  camera: `<rect x='1.5' y='5' width='14' height='14' rx='3'/><path d='m15.5 10 7-4v12l-7-4'/><circle class='red' cx='8.5' cy='12' r='3'/>`,
+  bluetooth: `<path stroke-width='2.3' d='m5 6 13 11-7 5V2l7 5L5 18'/>`,
+  wifi: `<path stroke-width='2.8' d='M2 8a15.5 15.5 0 0 1 20 0M5.5 12.2a10 10 0 0 1 13 0M9 16.3a4.6 4.6 0 0 1 6 0'/><circle class='solid' cx='12' cy='20' r='1.7'/>`,
+  signal: `<path class='solid' d='M1 15h4v6H1zm6-4h4v10H7zm6-4h4v14h-4zm6-5h4v19h-4z'/>`,
+  bell: `<path d='M5 10a7 7 0 0 1 14 0q0 4 2 6 1 2-1 2H4q-2 0-1-2 2-2 2-6ZM10 21q2 2 4 0M12 3V1.5'/>`,
+  profile: `<circle class='solid' cx='12' cy='12' r='12'/><g class='paper'><circle cx='12' cy='9' r='4'/><path d='M5 18.6c1-6 13-6 14 0a10 10 0 0 1-14 0Z'/></g>`,
+  more: `<path stroke-width='3' d='M4 12h.01M12 12h.01M20 12h.01'/>`,
+  unlock: `<path d='M7 10V7a5 5 0 0 1 9.8-1.4M12 14v3'/><rect x='4.5' y='10' width='15' height='11' rx='3'/>`,
+  lock: `<path d='M7 10V7a5 5 0 0 1 10 0v3M12 14v3'/><rect x='4.5' y='10' width='15' height='11' rx='3'/>`,
+  trunk: `<path d='m2 15.7.4-2.8q.1-.8 1.4-1.3L8 10.4l3-2.2q2.8-1.9 6-.2l2.5 2.7 2.5.8v4.3h-1.8m-4.2 0H8m-4 0H2M17 8l5-4'/><circle cx='6' cy='16' r='2'/><circle cx='18' cy='16' r='2'/>`,
+  plug: `<path d='M8 2v5m8-5v5M5 7h14v4a7 7 0 0 1-14 0ZM12 18v4'/>`,
+  window: `<path d='M2 17v-3q0-1.4 1.2-2.6l5.6-5.2Q10 5 12 5h8q2 0 2 2v10ZM2 20h20m-10-8 5-5m-1 6 2-2'/>`,
+  mirror: `<path d='M20 14H7q-5 0-5-4.5T7 5h5q7 0 8 9l2 4h-4l-3-4M6 11l2-2m1.5 2 3-3'/>`,
+  turn: `<path stroke-width='3.2' d='M5 21V10q0-3 3-3h9'/><path class='solid' d='M14 1.5 22 7l-8 5.5Z'/>`,
+  compass: `<path class='red' d='M12 1 18 13 12 11 6 13Z'/><path class='solid' d='M12 23 6 13 12 11 18 13Z'/>`,
+  plus: `<path d='M4 12h16M12 4v16'/>`,
+  minus: `<path d='M4 12h16'/>`,
+  close: `<path d='m5 5 14 14M19 5 5 19'/>`,
+  locate: `<path class='solid' d='M20 2.6a1 1 0 0 1 1.4 1.4l-7.8 17a1 1 0 0 1-1.9-.3L10.6 14a1 1 0 0 0-.6-.6l-6.7-1.1a1 1 0 0 1-.3-1.9Z'/>`,
+  heart: `<path d='M12 21C10 19 2 14 2 8.4 2 2.8 9 1 12 6c3-5 10-3.2 10 2.4C22 14 14 19 12 21Z'/>`,
+  repeat: `<path d='m15 2 3.5 3.5L15 9m3-3.5H7q-5 0-5 5V13m7 9-3.5-3.5L9 15m-3 3.5h11q5 0 5-5V11'/>`,
+  shuffle: `<path d='M2 6h2q3 0 5 3m-7 9h2c7 0 7-12 14-12h3m-3-3 3 3-3 3m-4 6q2 3 5 3h2m-3-3 3 3-3 3'/>`,
+  prev: `<path class='solid' d='M3 5Q3 4 4 4h1q1 0 1 1v6l13-7q2-1 2 1v14q0 2-2 1L6 13v6q0 1-1 1H4q-1 0-1-1Z'/>`,
+  pause: `<g class='solid'><rect x='5' y='4' width='5' height='16' rx='1.2'/><rect x='14' y='4' width='5' height='16' rx='1.2'/></g>`,
+  play: `<path class='solid' d='M6 5q0-2.2 2-1.2l12 7q2 1.2 0 2.4l-12 7Q6 21.2 6 19Z'/>`,
+  queue: `<path d='M2 5h20M2 12h10M2 19h8m8-2V10l4-1'/><ellipse cx='15.7' cy='17.7' rx='2.4' ry='2.1'/>`,
+  home: `<path class='solid' d='M2 10q0-1 .9-1.7l7.7-6.1q1.4-1.1 2.8 0l7.7 6.1Q22 9 22 10v9.5q0 2-2 2h-5v-7H9v7H4q-2 0-2-2Z'/>`,
+  left: `<path stroke-width='2.6' d='m15 5-7 7 7 7'/>`,
+  seat: `<path class='solid' d='M2 3C1 0 6-1 7 2l1 3-5 1.5Zm1 5.4 4.8-1.5 3.3 9.3 9.3-1.3c3-.4 4 4.5.6 5.1l-11 2c-2 .3-3.4-.8-4-2.6Z'/><path d='M13 12c2.6-3-2.6-5 0-8m5 8c2.6-3-2.6-5 0-8'/>`,
+  fan: `<circle cx='12' cy='12' r='1.9' class='solid'/>${[0,90,180,270].map(angle=>`<path transform='rotate(${angle} 12 12)' class='solid' d='M10 9C7 4 10 1 14 1c4 0 6 4 3 5.5Q14 7 13 9Z'/>`).join('')}`,
+  defrost: `<path d='M5 16 1.5 6q10.5-6 21 0L19 16'/><path stroke-width='1.7' d='M7 21c2-3-2-5 0-11m5 11c2-3-2-5 0-11m5 11c2-3-2-5 0-11'/><path class='solid' d='m7 7-2.4 4h4.8zm5 0-2.4 4h4.8zm5 0-2.4 4h4.8z'/>`,
+  volume: `<path class='solid' d='M2 9q0-1 1-1h3l5-4q1.5-1 1.5 1v14q0 2-1.5 1l-5-4H3q-1 0-1-1Z'/><path d='M16 8q4 4 0 8m3-11q6.5 7 0 14'/>`,
+  carApp: `<circle cx='12' cy='12' r='8.5'/><path class='solid' d='M4 10Q12 8 20 10v2c-5 0-6 3-6.5 8h-3C10 15 9 12 4 12Z'/>`,
+  mapApp: `<path class='mapGreen' d='M0 0h24L0 19Z'/><path class='mapGold' d='M24 0v24L0 20Z'/><path class='paper' d='M0 12 18 0h6v5L0 23Z'/><path class='mapBlue' stroke-linejoin='round' d='m5 10 15-6-6 15-1.9-7Z'/>`,
+  music: `<circle class='musicGold' cx='12' cy='12' r='11.7'/><path class='musicGreen' d='M12 4.5q2 4 5 5t1 5q-.2-3-4-3v4c0 5-10 6-9 1 0-2.4 3-4 6-4V5Z'/>`,
+  phoneApp: `<path class='solid' d='M5 4q2-1 3 .5l2 3.4q.5 1-.6 2L8 11q1.7 3.2 5 5l1.2-1.4q1-1.1 2-.6l3.4 2q1.5 1 .4 3c-3 5-11-1-14-5C3 10 2 6 5 4Z'/>`,
+  apps: `<g class='solid'><rect x='3' y='3' width='7.5' height='7.5' rx='2'/><rect x='13.5' y='3' width='7.5' height='7.5' rx='2'/><rect x='3' y='13.5' width='7.5' height='7.5' rx='2'/><rect x='13.5' y='13.5' width='7.5' height='7.5' rx='2'/></g>`
+};
+
+glyphs.next = glyphs.prev;
+glyphs.right = glyphs.left;
+glyphs.musicApp = `<g transform='translate(2 2) scale(.833)'>${glyphs.music}</g>`;
+
+function paintIcon(element, name) {
+  element.dataset.icon = name;
+  element.innerHTML = `<svg viewBox='0 0 24 24' aria-hidden='true'>${glyphs[name]}</svg>`;
+}
+
+document.querySelectorAll('[data-icon]').forEach(element => paintIcon(element, element.dataset.icon));

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang='zh-CN'>
+<head>
+  <meta charset='utf-8'>
+  <meta name='viewport' content='width=device-width, initial-scale=1'>
+  <title>深蓝 L06 · 三分屏座舱</title>
+  <link rel='stylesheet' href='tokens.css'>
+  <link rel='stylesheet' href='cockpit.css'>
+  <link rel='stylesheet' href='map.css'>
+  <link rel='stylesheet' href='split.css'>
+  <script defer src='icons.js'></script>
+  <script defer src='map.js'></script>
+  <script defer src='cockpit.js'></script>
+  <script defer src='split.js'></script>
+</head>
+<body>
+  <div id='cockpit'>
+    <header>
+      <time>09:41</time>
+      <div class='weather'><i data-icon='sun'></i>26°C</div>
+      <span class='divider'></span>
+      <div class='gear' aria-label='当前为驻车挡'><strong>P</strong> R N D</div>
+      <i data-icon='lamps' role='img' aria-label='近光灯开启'></i>
+      <div class='connections'>
+        <i data-icon='camera' role='img' aria-label='行车记录仪开启'></i>
+        <i data-icon='bluetooth' role='img' aria-label='蓝牙已连接'></i>
+        <i data-icon='wifi' role='img' aria-label='无线网络已连接'></i>
+        <span class='cellular'>5G<i data-icon='signal'></i></span>
+        <button data-open='notifications' aria-label='通知'><i data-icon='bell'></i></button>
+        <button data-open='profile' aria-label='驾驶员资料'><i data-icon='profile'></i></button>
+      </div>
+    </header>
+    <main aria-label='分屏桌面'>
+      <section class='garage' aria-label='车辆与行程'>
+        <div class='mountains'></div>
+        <button class='handle' data-panel='vehicle' aria-label='车控分屏选项，左右拖动换位'><i data-icon='more'></i></button>
+        <div class='range'><strong>428</strong> km</div>
+        <div class='charge'><span class='battery'></span>82%</div>
+        <button id='lock' class='key' aria-pressed='false' aria-label='锁车'><i data-icon='unlock'></i></button>
+        <img class='vehicle' src='assets/l06.webp' alt='深蓝 L06'>
+        <div class='quick'>
+          <button data-toggle='后备箱' aria-pressed='false'><i data-icon='trunk'></i>后备箱</button>
+          <button data-toggle='充电口' aria-pressed='false'><i data-icon='plug'></i>充电口</button>
+          <button data-toggle='车窗' aria-pressed='false'><i data-icon='window'></i>车窗</button>
+          <button data-toggle='后视镜' aria-pressed='false'><i data-icon='mirror'></i>后视镜</button>
+        </div>
+        <dl class='trip'>
+          <div><dt>本次行驶</dt><dd>32.6 <small>km</small></dd></div>
+          <div><dt>行驶时间</dt><dd>48 <small>min</small></dd></div>
+          <div><dt>平均电耗</dt><dd>12.8 <small>kWh/100km</small></dd></div>
+        </dl>
+      </section>
+      <section class='navigation' aria-label='导航至杭州东站'>
+        <div id='map' aria-hidden='true'></div>
+        <button class='handle' data-panel='navigation' aria-label='导航分屏选项，左右拖动换位'><i data-icon='more'></i></button>
+        <button class='turn' data-open='navigation'>
+          <i data-icon='turn'></i>
+          <span><strong>600</strong> 米<br>右转进入新业路</span>
+        </button>
+        <button class='compass float' aria-label='切换地图朝向' aria-pressed='false'><i data-icon='compass'></i></button>
+        <div class='map-controls'>
+          <div class='zoom float'>
+            <button id='plus' aria-label='放大地图'><i data-icon='plus'></i></button>
+            <button id='minus' aria-label='缩小地图'><i data-icon='minus'></i></button>
+          </div>
+          <button id='locate' class='float' aria-label='回到当前位置'><i data-icon='locate'></i></button>
+        </div>
+        <div class='eta float'>
+          <button data-open='navigation'><strong>18 分钟</strong><span>9.6 公里 · 09:59 到达</span></button>
+          <button id='end' aria-label='结束导航'><i data-icon='close'></i></button>
+        </div>
+        <button id='resume' class='float' hidden><i data-icon='locate'></i>导航至杭州东站</button>
+      </section>
+      <section class='player' aria-label='音乐播放器'>
+        <button class='handle' data-panel='queue' aria-label='音乐分屏选项，左右拖动换位'><i data-icon='more'></i></button>
+        <div class='source'><i data-icon='music'></i>QQ音乐</div>
+        <button id='favorite' aria-label='收藏歌曲' aria-pressed='false'><i data-icon='heart'></i></button>
+        <img id='cover' src='assets/jasmine.webp' alt='七里香专辑封面'>
+        <h1 id='title'>七里香</h1>
+        <p id='artist'>周杰伦</p>
+        <div class='timeline'>
+          <input type='range' id='progress' aria-label='播放进度' min='0' max='299' value='86'>
+          <span id='elapsed'>01:26</span><span id='duration'>04:59</span>
+        </div>
+        <div class='transport'>
+          <button id='mode' aria-label='列表循环'><i data-icon='repeat'></i></button>
+          <button id='prev' aria-label='上一首'><i data-icon='prev'></i></button>
+          <button id='play' aria-label='暂停'><i data-icon='pause'></i></button>
+          <button id='next' aria-label='下一首'><i data-icon='next'></i></button>
+          <button data-open='queue' aria-label='播放队列'><i data-icon='queue'></i></button>
+        </div>
+      </section>
+      <button class='splitter' aria-label='调整左侧分屏'></button>
+      <button class='splitter' aria-label='调整右侧分屏'></button>
+      <output id='splitHint' hidden></output>
+    </main>
+    <footer>
+      <div class='climate'>
+        <button id='home' aria-label='主页'><i data-icon='home'></i></button>
+        <span class='divider'></span>
+        <button data-temp='-0.5' aria-label='主驾降温'><i data-icon='left'></i></button>
+        <button class='degrees' data-open='climate' aria-label='主驾温度'>23.5°</button>
+        <button data-temp='0.5' aria-label='主驾升温'><i data-icon='right'></i></button>
+        <button class='seat' aria-label='主驾座椅加热' aria-pressed='false' data-toggle='主驾座椅加热'><i data-icon='seat'></i></button>
+        <button aria-label='风量' data-open='climate'><i data-icon='fan'></i></button>
+      </div>
+      <nav aria-label='常用应用'>
+        <button aria-label='车辆设置' data-open='vehicle'><i data-icon='carApp'></i></button>
+        <button aria-label='地图导航' data-open='navigation'><i data-icon='mapApp'></i></button>
+        <button aria-label='QQ音乐' data-open='queue'><i data-icon='musicApp'></i></button>
+        <button aria-label='蓝牙电话' data-open='phone'><i data-icon='phoneApp'></i></button>
+        <button aria-label='全部应用' data-open='apps'><i data-icon='apps'></i></button>
+      </nav>
+      <div class='climate passenger'>
+        <button aria-label='前风挡除雾' data-toggle='前风挡除雾' aria-pressed='false'><i data-icon='defrost'></i></button>
+        <button class='seat' aria-label='副驾座椅加热' aria-pressed='false' data-toggle='副驾座椅加热'><i data-icon='seat'></i></button>
+        <button data-temp='-0.5' aria-label='副驾降温'><i data-icon='left'></i></button>
+        <button class='degrees' data-open='climate' aria-label='副驾温度'>23.5°</button>
+        <button data-temp='0.5' aria-label='副驾升温'><i data-icon='right'></i></button>
+        <span class='divider'></span>
+        <button aria-label='媒体音量' data-open='volume'><i data-icon='volume'></i></button>
+      </div>
+    </footer>
+    <dialog aria-labelledby='sheetTitle'>
+      <div class='sheet-head'><h2 id='sheetTitle'></h2><button id='close' aria-label='关闭'><i data-icon='close'></i></button></div>
+      <div id='sheetBody'></div>
+    </dialog>
+    <output id='toast' role='status'></output>
+  </div>
+</body>
+</html>

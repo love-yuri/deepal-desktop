@@ -1,0 +1,127 @@
+main {
+  position: relative;
+  margin: 0 var(--edge);
+  touch-action: none;
+  isolation: isolate;
+}
+main section {
+  position: absolute;
+  inset-block: 0;
+  container-type: inline-size;
+  transition: left var(--spring), width var(--spring), opacity .18s;
+}
+main section[inert] { opacity: 0; pointer-events: none; }
+.handle {
+  position: absolute;
+  top: 0;
+  left: calc(50% - 84px);
+  min-height: 60px;
+  width: 168px;
+  z-index: 1;
+  cursor: grab;
+  touch-action: none;
+}
+.handle i { width: 44px; height: 44px; color: var(--label-2); }
+.handle:hover, .handle:focus-visible { background: var(--key); }
+.handle:active { cursor: grabbing; scale: 1; }
+.splitter {
+  position: absolute;
+  z-index: 2;
+  top: calc(50% - 128px);
+  margin-left: -30px;
+  width: 60px;
+  min-width: 60px;
+  height: 256px;
+  border-radius: 24px;
+  cursor: col-resize;
+  touch-action: none;
+  transition: left var(--spring);
+}
+.splitter:hover { background: transparent; }
+.splitter::before {
+  content: '';
+  width: 8px;
+  height: 116px;
+  border-radius: 8px;
+  background: var(--grip);
+  transition: height .18s, background-color .18s;
+}
+.splitter:hover::before, .splitter:focus-visible::before, .splitter:active::before {
+  height: 175px;
+  background: var(--accent);
+}
+main.resizing :is(section, .splitter), main section.moving { transition: none; }
+main.resizing { cursor: col-resize; }
+main.reordering, main.reordering * { cursor: grabbing; }
+main.reordering .splitter { opacity: 0; }
+main section.moving {
+  z-index: 3;
+  box-shadow: var(--shadow);
+  animation: lift .2s ease-out forwards;
+}
+main section.moving::after { border: 5px solid var(--accent); }
+main section.settling { z-index: 3; animation: bounce .46s ease-out; }
+@keyframes lift { to { transform: scale(.956) translateY(-8px); } }
+@keyframes bounce {
+  0% { transform: scale(.956) translateY(-8px); }
+  53% { transform: scale(1.017); }
+  78% { transform: scale(.995); }
+  100% { transform: none; }
+}
+#splitHint {
+  position: absolute;
+  left: 50%;
+  bottom: 40px;
+  translate: -50%;
+  padding: 18px 38px;
+  color: var(--on-turn);
+  background: var(--turn);
+  border-radius: 48px;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  z-index: 4;
+}
+#toast { z-index: 1; }
+.vehicle { left: calc(50% - 326px); }
+@container (min-width: 1100px) {
+  .vehicle {
+    width: min(68cqw, 1280px);
+    left: 51%;
+    translate: -50%;
+    top: auto;
+    bottom: 416px;
+  }
+  .mountains { top: 52px; height: 460px; background-size: cover; }
+  .range { left: 72px; }
+  .charge { left: 78px; }
+  .quick, .trip { left: max(36px, 50% - 620px); right: max(36px, 50% - 620px); }
+  .garage::before { top: 550px; left: 20%; right: 20%; }
+  .player #cover {
+    position: absolute;
+    width: min(38cqw, 740px);
+    height: auto;
+    margin: 0;
+    right: 54%;
+    top: 50%;
+    translate: 0 -50%;
+  }
+  .player :is(h1, #artist, .timeline, .transport) {
+    position: absolute;
+    margin: 0;
+    left: 52%;
+    width: min(42cqw, 840px);
+  }
+  .player h1 { top: 282px; font-size: 4rem; }
+  .player #artist { top: 391px; font-size: 2.4rem; }
+  .player .timeline { top: 538px; }
+  .player .transport { bottom: 250px; }
+}
+@container (max-width: 850px) {
+  .navigation .turn { top: 68px; }
+}
+@container (max-width: 520px) {
+  main.resizing section > :not(.mountains, #map, .vehicle, #cover) { opacity: .25; }
+}
+@media (prefers-reduced-motion: reduce) {
+  main section:is(.moving, .settling) { animation: none; }
+}

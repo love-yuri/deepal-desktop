@@ -1,0 +1,59 @@
+.navigation { background: var(--map-land); }
+#map { position: absolute; top: 0; left: calc(50% - 480px); width: 960px; height: 1044px; transform-origin: 512px 674px; transition: transform .3s; }
+#map svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.land { fill: var(--map-land); }
+.blocks { fill: var(--map-block); }
+.roofs { fill: var(--map-roof); }
+.alleys { stroke: var(--map-road); stroke-width: 9; fill: none; }
+.grass { fill: var(--map-grass); }
+.wood { fill: var(--map-park); }
+.green { fill: var(--map-green); }
+.water { fill: var(--map-water); }
+.roads { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.curb { stroke: var(--map-curb); }
+.asphalt, .trail { stroke: var(--map-road); }
+.trees { stroke: var(--map-green); }
+.shore { stroke: var(--map-park); }
+.highway { stroke: var(--map-highway); }
+.symbol { fill: none; stroke: var(--white); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.outline, .chevron { stroke: var(--white); }
+.chevron { stroke-width: 3.5; opacity: .85; }
+.edge { stroke: var(--route-edge); }
+.line { stroke: var(--route); }
+#map text { font-size: 1.32rem; font-weight: 500; paint-order: stroke; stroke: var(--map-road); stroke-width: 5; fill: var(--map-ink); }
+#map .road { letter-spacing: 3px; }
+#map .poi { stroke: var(--map-land); stroke-width: 6; }
+#map .park { fill: var(--map-tree); }
+#map .wave { stroke: none; fill: var(--map-wave); font-size: 1.625rem; letter-spacing: 22px; }
+.position { position: absolute; left: calc(50% - 16px); top: 626px; width: 96px; height: 96px; rotate: -12deg; transition: rotate .3s; }
+.position::before {
+  content: '';
+  position: absolute;
+  inset: -130px -65px 48px;
+  background: conic-gradient(from -38deg at 50% 100%, transparent, var(--route) 36deg, transparent 76deg);
+  mask-image: linear-gradient(transparent, black);
+}
+.position svg { position: relative; filter: drop-shadow(0 6px 9px var(--overlay)); }
+.position circle { fill: var(--accent-fill); stroke: var(--white); stroke-width: 5; }
+.position path { fill: var(--white); }
+.float, .turn { position: absolute; background: var(--bg-cell); box-shadow: var(--shadow); border-radius: 30px; }
+.turn { left: 30px; top: 45px; display: flex; gap: 22px; padding: 25px 38px 31px 25px; background: var(--turn); color: var(--on-turn); text-align: left; }
+.turn strong { font: 600 4.25rem var(--data); letter-spacing: -2px; }
+.turn i { width: 95px; height: 95px; }
+.turn span { line-height: 1.55; font-size: 2rem; }
+.compass { right: 32px; top: 44px; border-radius: 50%; }
+.compass i { width: 54px; height: 54px; rotate: 22deg; }
+.compass[aria-pressed=true] i { rotate: 0deg; }
+.map-controls { position: absolute; right: 32px; bottom: 36px; display: grid; gap: 22px; }
+.map-controls .float { position: relative; }
+.zoom::after { content: ''; position: absolute; inset: 50% 18px auto; height: 2px; background: var(--separator); }
+.zoom i, #end i { width: 38px; height: 38px; }
+#locate { color: var(--accent-text); }
+.eta, #resume { display: flex; bottom: 36px; left: 32px; align-items: center; padding: 15px; }
+.eta button:first-child { justify-items: start; gap: 7px; padding: 10px 26px 10px 16px; }
+.eta strong { font-size: 2.35rem; }
+.eta span { color: var(--label-2); font-size: 1.6rem; }
+#end { border-left: 2px solid var(--separator); border-radius: 0 22px 22px 0; }
+#resume { padding: 24px 36px; gap: 18px; color: var(--accent-text); }
+.inactive :is(.turn, .eta, .active-route) { display: none; }
+button.float:hover, .turn:hover { filter: brightness(.94); }

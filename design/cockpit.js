@@ -1,0 +1,241 @@
+const find = selector => document.querySelector(selector);
+const cockpit = find('#cockpit');
+const sheet = find('dialog');
+const toast = find('#toast');
+let hideToast;
+
+function fitScreen() {
+  const style = getComputedStyle(cockpit);
+  const width = parseFloat(style.getPropertyValue('--width'));
+  const height = parseFloat(style.getPropertyValue('--height'));
+  const viewport = document.documentElement;
+  cockpit.style.zoom = Math.min(viewport.clientWidth / width, viewport.clientHeight / height);
+}
+
+fitScreen();
+window.addEventListener('resize', fitScreen);
+
+function notify(message) {
+  clearTimeout(hideToast);
+  toast.textContent = message;
+  hideToast = setTimeout(() => { toast.textContent = ''; }, 1800);
+}
+
+function toggle(button) {
+  const pressed = button.ariaPressed !== 'true';
+  button.ariaPressed = String(pressed);
+  return pressed;
+}
+
+find('#lock').onclick = event => {
+  const locked = toggle(event.currentTarget);
+  paintIcon(find('#lock i'), locked ? 'lock' : 'unlock');
+  notify(locked ? '车辆已上锁' : '车辆已解锁');
+};
+
+document.querySelectorAll('[data-toggle]').forEach(button => {
+  button.onclick = () => {
+    const active = toggle(button);
+    const name = button.dataset.toggle;
+    const state = name === '后视镜' ? (active ? '折叠' : '展开') : (active ? '开启' : '关闭');
+    notify(`${name}已${state}`);
+  };
+});
+
+const temperatures = Array.from(document.querySelectorAll('.degrees'));
+const settings = { driver: 23.5, passenger: 23.5, fan: 3, volume: 35 };
+
+function updateClimate() {
+  temperatures[0].textContent = settings.driver.toFixed(1) + '°';
+  temperatures[1].textContent = settings.passenger.toFixed(1) + '°';
+  temperatures.forEach(button => { button.ariaLabel = button.ariaLabel.slice(0, 4) + button.textContent; });
+}
+
+document.querySelectorAll('[data-temp]').forEach(button => {
+  button.onclick = () => {
+    const zone = button.closest('.passenger') ? 'passenger' : 'driver';
+    settings[zone] = Math.min(32, Math.max(16, settings[zone] + Number(button.dataset.temp)));
+    updateClimate();
+  };
+});
+updateClimate();
+
+const compass = find('.compass');
+const zoomLevels = [.85, 1, 1.2, 1.5, 1.9];
+let zoomIndex = 1;
+
+function updateMap() {
+  const angle = compass.ariaPressed === 'true' ? -22 : 0;
+  map.style.transform = `rotate(${angle}deg) scale(${zoomLevels[zoomIndex]})`;
+  find('.position').style.rotate = `${angle - 12}deg`;
+  find('#plus').disabled = zoomIndex === zoomLevels.length - 1;
+  find('#minus').disabled = zoomIndex === 0;
+}
+
+function locate() {
+  zoomIndex = 1;
+  compass.ariaPressed = 'false';
+  updateMap();
+}
+
+function navigating(active) {
+  find('.navigation').classList.toggle('inactive', !active);
+  find('#resume').hidden = active;
+  locate();
+  notify(active ? '开始导航至杭州东站' : '导航已结束');
+}
+
+compass.onclick = () => { toggle(compass); updateMap(); };
+find('#plus').onclick = () => { zoomIndex++; updateMap(); };
+find('#minus').onclick = () => { zoomIndex--; updateMap(); };
+find('#locate').onclick = () => { locate(); notify('已回到当前位置'); };
+find('#end').onclick = () => navigating(false);
+find('#resume').onclick = () => navigating(true);
+
+const songs = [
+  { name: '七里香', cover: 'jasmine', seconds: 299 },
+  { name: '晴天', cover: 'yeh', seconds: 269 },
+  { name: '搁浅', cover: 'jasmine', seconds: 239 },
+  { name: '她的睫毛', cover: 'yeh', seconds: 232 }
+];
+let current = 0;
+let playing = true;
+let shuffle = false;
+const progress = find('#progress');
+const favorite = find('#favorite');
+
+function clock(seconds) {
+  return [Math.floor(seconds / 60), seconds % 60].map(value => String(value).padStart(2, '0')).join(':');
+}
+
+function fillBar(input) {
+  const percent = (input.value - input.min) / (input.max - input.min) * 100;
+  input.style.setProperty('--played', `${percent}%`);
+}
+
+function updateTime() {
+  find('#elapsed').textContent = clock(progress.valueAsNumber);
+  fillBar(progress);
+}
+
+function setPlaying(active) {
+  playing = active;
+  paintIcon(find('#play i'), active ? 'pause' : 'play');
+  find('#play').ariaLabel = active ? '暂停' : '播放';
+}
+
+function selectSong(index) {
+  current = (index + songs.length) % songs.length;
+  const song = songs[current];
+  find('#cover').src = `assets/${song.cover}.webp`;
+  find('#cover').alt = `${song.name}专辑封面`;
+  find('#title').textContent = song.name;
+  find('#duration').textContent = clock(song.seconds);
+  favorite.ariaPressed = String(Boolean(song.liked));
+  progress.max = song.seconds;
+  progress.value = 0;
+  updateTime();
+  setPlaying(true);
+}
+
+function nextSong() {
+  const skip = shuffle ? Math.floor(Math.random() * (songs.length - 1)) + 1 : 1;
+  selectSong(current + skip);
+}
+
+find('#mode').onclick = event => {
+  shuffle = !shuffle;
+  paintIcon(find('#mode i'), shuffle ? 'shuffle' : 'repeat');
+  event.currentTarget.ariaLabel = shuffle ? '随机播放' : '列表循环';
+  notify(event.currentTarget.ariaLabel);
+};
+favorite.onclick = () => { songs[current].liked = toggle(favorite); };
+find('#play').onclick = () => setPlaying(!playing);
+find('#prev').onclick = () => selectSong(current - 1);
+find('#next').onclick = nextSong;
+progress.oninput = updateTime;
+updateTime();
+setInterval(() => {
+  if (!playing || progress.matches(':active')) return;
+  progress.valueAsNumber++;
+  if (progress.value === progress.max) nextSong();
+  else updateTime();
+}, 1000);
+
+const titles = {
+  notifications: '通知', profile: '驾驶员资料', vehicle: '车辆控制', navigation: '杭州东站',
+  queue: '播放队列', climate: '双区空调', volume: '媒体音量', phone: '蓝牙电话', apps: '全部应用'
+};
+const body = find('#sheetBody');
+
+function action(label, callback) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = () => { sheet.close(); callback(); };
+  body.append(button);
+}
+
+function slider(label, key, min, max, step, unit) {
+  const row = document.createElement('label');
+  row.innerHTML = `${label}<span></span><input type='range' min='${min}' max='${max}' step='${step}' value='${settings[key]}'>`;
+  const input = row.querySelector('input');
+  input.oninput = () => {
+    settings[key] = input.valueAsNumber;
+    row.querySelector('span').textContent = input.value + unit;
+    fillBar(input);
+    updateClimate();
+  };
+  input.oninput();
+  body.append(row);
+}
+
+function openSheet(name) {
+  find('#sheetTitle').textContent = titles[name];
+  body.replaceChildren();
+  switch (name) {
+    case 'climate':
+      slider('主驾', 'driver', 16, 32, .5, '°C');
+      slider('副驾', 'passenger', 16, 32, .5, '°C');
+      slider('风量', 'fan', 0, 8, 1, ' 档');
+      break;
+    case 'volume':
+      slider('音量', 'volume', 0, 100, 1, '%');
+      break;
+    case 'vehicle':
+      find('.garage').querySelectorAll('[aria-pressed]').forEach(button => {
+        const pressed = button.ariaPressed === 'true';
+        const label = button.id === 'lock' ? (pressed ? '解锁车辆' : '锁定车辆') :
+          button.dataset.toggle === '后视镜' ? (pressed ? '展开后视镜' : '折叠后视镜') :
+          (pressed ? '关闭' : '打开') + button.dataset.toggle;
+        action(label, () => button.click());
+      });
+      break;
+    case 'queue':
+      songs.forEach((song, index) => action(`${index === current ? '当前 · ' : ''}${song.name}　${clock(song.seconds)}`, () => selectSong(index)));
+      break;
+    case 'navigation': {
+      const active = find('#resume').hidden;
+      body.textContent = '经新业路、庆春东路 · 9.6 公里 · 18 分钟';
+      action(active ? '结束导航' : '开始导航', () => navigating(!active));
+      break;
+    }
+    case 'apps':
+      ['vehicle', 'navigation', 'queue', 'phone', 'climate'].forEach(key => action(titles[key], () => openSheet(key)));
+      break;
+    case 'notifications': body.textContent = '暂无新通知'; break;
+    case 'profile': body.textContent = '深蓝 L06 · 车主模式'; break;
+    case 'phone': body.textContent = '未连接手机，请先在车机系统中配对蓝牙。'; break;
+  }
+  sheet.showModal();
+}
+
+document.querySelectorAll('[data-open]').forEach(button => {
+  button.onclick = () => openSheet(button.dataset.open);
+});
+find('#close').onclick = () => sheet.close();
+sheet.onclick = event => {
+  if (event.target !== sheet) return;
+  const bounds = sheet.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right ||
+      event.clientY < bounds.top || event.clientY > bounds.bottom) sheet.close();
+};
