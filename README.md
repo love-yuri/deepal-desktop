@@ -23,7 +23,7 @@ Windows 构建目前用于技术验证，后续目标平台为 Android。Android
 build-win.bat
 ```
 
-产物：`output\windows\deepal-desktop.exe`
+产物：`output\windows\deepal-desktop.exe`。分发请保留同目录的 DLL 与 `resources/`，而非仅复制 EXE。
 
 ### Android
 

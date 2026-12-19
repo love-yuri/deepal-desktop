@@ -443,6 +443,19 @@ function Build-App {
   Invoke-External $Cmake @("--build", $AppBuildDir, "--target", "deepal-desktop", "--parallel")
 }
 
+function Add-DirectoryToZip([System.IO.Compression.ZipArchive]$Archive, [string]$SourceDir, [string]$ZipPrefix) {
+  $base = (Resolve-Path $SourceDir).Path
+  $files = Get-ChildItem -Path $base -Recurse -File
+  foreach ($file in $files) {
+    $relative = $file.FullName.Substring($base.Length).TrimStart('\', '/').Replace('\', '/')
+    if ($relative -in @('map-light.png', 'map-dark.png')) { continue }
+    $entryName = "$ZipPrefix/$relative"
+    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+      $Archive, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal
+    )
+  }
+}
+
 function New-Apk {
   Write-Step "Packaging APK ..."
   $so = Join-Path $AppBuildDir "libdeepal_desktop.so"
@@ -504,7 +517,7 @@ function New-Apk {
     $resZip
   )
 
-  Write-Step "Adding classes.dex and native library ..."
+  Write-Step "Adding classes.dex, native library and assets ..."
   $unaligned = Join-Path $PkgDir "unaligned.apk"
   Copy-Item -Force $baseApk $unaligned
   Add-Type -AssemblyName System.IO.Compression
@@ -517,6 +530,10 @@ function New-Apk {
     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
       $archive, $packagedSo, "lib/$Abi/libdeepal_desktop.so", [System.IO.Compression.CompressionLevel]::NoCompression
     )
+    $resourcesDir = Join-Path $Root "resources"
+    if (Test-Path $resourcesDir) {
+      Add-DirectoryToZip $archive $resourcesDir "assets/resources"
+    }
   } finally {
     $archive.Dispose()
   }
