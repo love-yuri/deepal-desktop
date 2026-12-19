@@ -219,12 +219,8 @@ dsl::Create Cockpit::layout_menu() {
 
 void Cockpit::tick() {
   sync_appearance();
-  const auto fields = [](const VehicleData &snapshot) {
-    return std::tie(snapshot.range_km, snapshot.battery, snapshot.minutes, snapshot.trip_km, snapshot.consumption,
-                    snapshot.gear, snapshot.locked, snapshot.lamps, snapshot.outside);
-  };
   const auto latest = source_.snapshot();
-  if (fields(latest) != fields(desktop().vehicle.get())) desktop().vehicle.set(latest);
+  if (latest != desktop().vehicle.get()) desktop().vehicle.set(latest);
   status_->tick();
   deck_->tick();
 }

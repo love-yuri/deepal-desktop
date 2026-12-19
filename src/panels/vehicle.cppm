@@ -165,7 +165,9 @@ dsl::Create Vehicle::trip() {
   const auto column = [this](const std::string_view title, const std::string_view unit, auto member, const float weight) {
     const auto value = data_.map([member](const VehicleData &data) {
       const auto number = data.*member;
-      if (number < 0) return std::string("--");
+      if constexpr (std::integral<decltype(number)>) {
+        if (number < 0) return std::string("--");
+      } else if (member == &VehicleData::consumption ? number < -20.f : number < 0.f) return std::string("--");
       if constexpr (std::integral<decltype(number)>) return std::to_string(number);
       else return std::format("{:.1f}", number);
     });

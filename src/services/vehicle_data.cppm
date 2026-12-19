@@ -17,11 +17,13 @@ struct VehicleData {
   int battery{-1};          // 动力电池电量，%
   int minutes{-1};          // 本次行驶时间，min
   float trip_km{-1.f};      // 本次行驶里程，km
-  float consumption{-1.f};  // 平均电耗，kWh/100km
+  float consumption{-1000.f};  // 平均电耗，kWh/100km，允许负值，-1000 表示未上报
   std::string gear;         // 当前挡位：P、R、N、D 或 1~9，无数据为空
   int locked{-1};           // 车锁：1 全部上锁，0 有车门未锁，-1 未知
   int lamps{-1};            // 前大灯：1 开启，0 关闭，-1 未知
   std::optional<int> outside; // 车外摄氏温度，允许负值
+  std::string diagnostic;     // 数据源和权限诊断
+  bool operator==(const VehicleData &) const = default;
 };
 
 /** 车辆数据源。界面线程调用 snapshot() 读取缓存，不做任何阻塞的车机访问。 */
@@ -61,11 +63,16 @@ VehicleData cache;      // 最近一次采样，未收到数据时全部缺省
  * @param outside 车外温度，最小整数表示未知
  */
 extern "C" JNIEXPORT void JNICALL Java_dev_deepal_desktop_VehicleData_publish(
-  JNIEnv *, jobject, const jint range_km, const jint battery, const jint gear, const jint locked, const jint lamps, const jint outside
+  JNIEnv *env, jobject, jint range_km, jint battery, jint minutes, jfloat trip, jfloat consumption,
+  jint gear, jint locked, jint lamps, jint outside, jstring diagnostic
 ) {
+  const char *text = env->GetStringUTFChars(diagnostic, nullptr);
+  if (!text) return;
   const std::lock_guard lock {cache_mutex};
-  cache = {range_km, battery, -1, -1, -1, gear > 0 ? std::string(1, static_cast<char>(gear)) : "", locked, lamps, std::nullopt};
+  cache = {range_km, battery, minutes, trip, consumption, gear > 0 ? std::string(1, static_cast<char>(gear)) : "",
+           locked, lamps, std::nullopt, text};
   if (outside != std::numeric_limits<int>::min()) cache.outside = outside;
+  env->ReleaseStringUTFChars(diagnostic, text);
 }
 
 #endif

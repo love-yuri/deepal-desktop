@@ -2,11 +2,22 @@
 
 ## 数据路径
 
-`android/kotlin/VehicleData.kt` 在单独的定时线程上调用 `Car.createCar(context)`，用 `getCarManager(Car.PROPERTY_SERVICE)` 获得 `CarPropertyManager`。每次采样完成后间隔 1 秒，再用 `getProperty(id, areaId)` 读取可用属性。`Activity` 销毁时停止采样、断开连接并清空快照。
+`android/kotlin/VehicleData.kt` 分别在两个工作线程上查询原厂 `virtualcar_service` 和 Android Car，每秒合并一次，优先使用原厂返回的有效值；超过 15 秒未更新的来源作废。非车机且未安装 `android.car` 时不轮询。JNI `VehicleData.publish` 以 `(IIIFFIIIILjava/lang/String;)V` 传递里程、电量、行程时间、行程里程、能耗、挡位、门锁、灯光、温度和来源诊断。点击底栏第一个应用查看状态。
+
+### 原厂只读通道（待 L06 实车核对）
+
+依据原厂 `桌面.apk` 的 `com.openos.virtualcar` AIDL 桩、`VirtualCarValue` Parcel 格式、`VirtualCarCabinManager`、`VirtualCarSensorManager` 和 `com.adayo.apacard.utils.DataFormatUtil`。通过系统允许访问的 `ServiceManager.getService` 请求 `IVirtualCar`，再请求 `IVirturalCarProperty`，只查询连接和属性。接口不可访问、被拒绝或者值不匹配时，不强行绕过限制。
+
+| 项目 | 属性编号 | 解码假设（静态分析，不是车厂保证） |
+| --- | --- | --- |
+| 电量 | 826279295、826278488 | PCU_SOC_DSP 优先，动力电池剩余 SOC 备用，仅接受 0–100 |
+| 续航 | 826279620、826278541 | 仪表纯电续航或剩余里程，排除无效值 2047 |
+| 本次纯电行程 | 826279312、826279313、826279375 | 米、分钟、电耗偏移 200 后除 10；需核对信号单位、车型支持及重置规则 |
+| 其他 | 826278449、826278785、945815826 区域 2、828375582 | 挡位、灯光、车外温度；需和仪表对照 |
+
+### Android Car 后备通道
 
 `getPropertyList` 只查询下表八项，缓存支持的属性和门锁区域。每 30 秒刷新，`CAR_ENERGY` 授权状态变化后在下一次采样刷新。单项访问被拒时，本轮缓存期内跳过该属性，其他属性继续读取。连接或整轮采样失败时清空快照，等待 30 秒再重连。
-
-`VehicleData.publish(range, battery, gear, locked, lamps, outside)` 的 JNI 签名是 `(IIIIII)V`。`src/services/vehicle_data.cppm` 用互斥锁整体替换缓存，窗口通过注入的 `VehicleSource::snapshot()` 获取副本。UI 线程不直接调用车机服务。Windows 使用独立演示状态，门锁和大灯切换只存在于 Windows 构建。
 
 ## 属性清单
 
@@ -23,11 +34,7 @@
 | 大灯 | `HEADLIGHTS_STATE` | 289410560 | 0 关闭、1/2 点亮、其他未知 | 尝试 `CAR_EXTERIOR_LIGHTS`，依赖车厂授权 |
 | 车外温度 | `ENV_OUTSIDE_TEMPERATURE` | 291505923 | 摄氏度，保留负温度，取整 | `CAR_EXTERIOR_ENVIRONMENT` |
 
-电量为 `round(100 × 剩余 Wh / 容量 Wh)`，限制为 0–100%，不是厂商表显 SOC；分母无效不显示百分比。未安装 `android.car`、属性状态非 `STATUS_AVAILABLE`、服务断开、没有权限或属性不支持时显示占位符、无高亮或未知状态。数值缺省 -1，挡位空串，温度 JNI 缺省 `Int.MIN_VALUE`，C++ 映射为 `std::nullopt`。
-
-## 未接通项
-
-`C:\love-yuri\deepal\桌面-反编译信息.md` 第 6、7 节表明原厂启动分发涉及 `com.wt.vehiclecenter`，`libNidSOA.so` 有行程相关 JNI。现有材料未确认可供第三方调用的服务、返回单位和行程重置规则。**本次行驶里程、时长、平均电耗在 Android 保持未知**，不能用总里程、应用运行时间或瞬时功率代替。后备箱、车窗、后视镜、门锁、大灯、空调等均未绑定写接口；界面的反馈不代表执行过车辆操作。
+电量为 `round(100 × 剩余 Wh / 容量 Wh)`，限制为 0–100%，不是厂商表显 SOC；分母无效不显示百分比。未安装 `android.car`、属性状态非 `STATUS_AVAILABLE`、服务断开、没有权限或属性不支持时显示占位符、无高亮或未知状态。普通非负数值缺省 -1，电耗允许负值，缺省 -1000，挡位空串，温度 JNI 缺省 `Int.MIN_VALUE`，C++ 映射为 `std::nullopt`。
 
 ## 驻车核对
 
@@ -69,7 +76,6 @@
 
 | 数据 | 属性 | 单位 | 权限 | 未接入原因 |
 | --- | --- | --- | --- | --- |
-| 本次行驶里程、行驶时间、平均电耗 | 未确认对应属性 | — | — | 未核实原厂行程小计的读取方式和重置规则，不使用车速和电量差估算。 |
 | 总里程 | `PERF_ODOMETER` `0x11600204` | km | `CAR_MILEAGE` | 特权权限，且不能代替单次行程 |
 | 充电状态、剩余充电时间 | `EV_CHARGE_STATE` `0x11400f41`、`EV_CHARGE_TIME_REMAINING` `0x11400f43` | 枚举、秒 | `CAR_ENERGY` | 普通应用可读，数据结构里没有对应字段 |
 | 充电枪连接、充电口盖 | `EV_CHARGE_PORT_CONNECTED` `0x1120030b`、`EV_CHARGE_PORT_OPEN` `0x1120030a` | 布尔 | `CAR_ENERGY_PORTS` | 普通应用可读；按用户说明 L06 没有充电口开关，数据结构里没有对应字段 |
