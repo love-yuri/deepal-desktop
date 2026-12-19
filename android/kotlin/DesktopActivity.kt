@@ -7,6 +7,8 @@ import java.io.File
 
 /** 原生桌面宿主。Android 只负责生命周期、平台窗口和服务。 */
 class DesktopActivity : NativeActivity() {
+    private val map by lazy { MapHost(this) }
+
     /** 在加载原生库之前准备资源目录。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         Os.setenv("YURI_FILES_DIR", filesDir.absolutePath, true)
@@ -33,7 +35,30 @@ class DesktopActivity : NativeActivity() {
         }
     }
 
+    /** 只在主线程更新附属窗口，避免和 NativeActivity 的同步回调互等。 */
+    fun placeMap(left: Int, top: Int, width: Int, height: Int, visible: Boolean): Boolean {
+        runOnUiThread { if (!isDestroyed) map.place(left, top, width, height, visible) }
+        return true
+    }
+
+    /** 用户主动打开独立地图任务。 */
+    fun launchMap(): Boolean = map.launch()
+
+    /** 向原生侧报告实际首帧或窗口移除事件。 */
+    external fun setMapEmbedded(value: Boolean)
+
+    override fun onStart() {
+        super.onStart()
+        map.resume()
+    }
+
+    override fun onStop() {
+        map.pause()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        map.close()
         VehicleData.stop()
         super.onDestroy()
     }

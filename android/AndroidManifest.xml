@@ -18,6 +18,13 @@
     <uses-permission android:name="android.car.permission.CAR_POWERTRAIN" />
     <uses-permission android:name="android.car.permission.CAR_EXTERIOR_LIGHTS" />
     <uses-permission android:name="android.car.permission.CONTROL_CAR_DOORS" />
+    <uses-permission android:name="android.permission.INJECT_EVENTS" />
+
+    <queries>
+        <package android:name="com.tinnove.wecarnavi" />
+        <package android:name="com.autonavi.amapauto" />
+        <package android:name="com.autonavi.minimap" />
+    </queries>
 
     <application
         android:allowBackup="false"
