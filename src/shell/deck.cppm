@@ -9,6 +9,7 @@ import deepal.split;
 import deepal.map_host;
 import deepal.app_host;
 import deepal.display_card;
+import deepal.sr_host;
 import deepal.vehicle;
 import deepal.navigation;
 import deepal.music;
@@ -99,6 +100,9 @@ private:
    */
   void slide_advance(float progress);
 
+  SrHost &sr_ = *yuri::injector->get_required_service<SrHost>();
+  Vehicle *vehicle_ = nullptr;
+  SrState sr_state_ = SrState::Connecting;
   AppHost apps_;                         // 外部应用窗口
 #ifdef __ANDROID__
   DisplayCard *map_card_ = nullptr;
@@ -146,7 +150,7 @@ bool same_panel_frames(const Frames &left, const Frames &right, const Panel skip
 }
 
 Deck::Deck(Widget *parent) : Widget(parent) {
-  mount_panel(Garage, dsl::Component<Vehicle>().take());
+  mount_panel(Garage, dsl::Component<Vehicle>().ref(vehicle_).take());
 #ifdef __ANDROID__
   mount_panel(Map, dsl::Layers()(
     dsl::Component<Navigation>().ref(navigation_),
@@ -318,6 +322,7 @@ void Deck::show_queue() {
 void Deck::tick() {
   if (before_app_) app_state_ = AppHost::state();
   else if (cards_[Player]->visible()) music_->tick();
+  if (const auto next = sr_.state(); std::exchange(sr_state_, next) != next) vehicle_->set_sr(next);
   const bool embedded = map_.embedded();
   if (embedded_ == embedded) return;
   embedded_ = embedded;
@@ -401,6 +406,10 @@ void Deck::layout_children() {
   if (before_app_) place(app_card_, frames_[Player], opening_width_);
   place(map_card_, frames_[Map]);
 #endif
+  const auto garage = frames_[Garage];
+  const auto sr = sr_frame(garage.width, height());
+  sr_.place(pixels(x() + garage.left + sr.left), pixels(y() + sr.top), pixels(sr.width()), pixels(sr.height()),
+            settled && garage.width >= sr.width() + 40);
 }
 
 } // namespace deepal

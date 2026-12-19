@@ -7,12 +7,21 @@ import yuri.graphics;
 import deepal.controls;
 import deepal.vehicle_data;
 import deepal.bar_state;
+import deepal.sr_host;
 
 using namespace yuri::ui;
 using layout::Alignment;
 using layout::Insets;
 
 export namespace deepal {
+
+/**
+ * 车辆 SR 画面在车辆面板内的区域，单位设计像素。
+ * @param panel_width 面板宽度
+ * @param panel_height 面板高度
+ * @return 面板局部坐标，避开续航、门锁和快捷操作区
+ */
+yuri::graphics::Rect sr_frame(float panel_width, float panel_height);
 
 /** 左屏车辆状态、快捷控制和本次行程。 */
 class Vehicle final : public Widget {
@@ -23,8 +32,14 @@ public:
    */
   explicit Vehicle(Widget *parent);
 
-  /** 等比放置车图，操作区始终贴底。 */
+  /** 等比放置远景，操作区始终贴底。 */
   void layout_children() override;
+
+  /**
+   * 同步平台报告的 SR 状态。
+   * @param state 最新状态
+   */
+  void set_sr(const SrState state) { sr_ = state; }
 
 private:
   /** 续航、电池指示器与百分比。 */
@@ -44,16 +59,25 @@ private:
   /** 行程信息和分隔线。 */
   dsl::Create trip();
 
+  /** 没有渲染服务时的提示。 */
+  dsl::Create sr_notice();
+
   VehicleSource &source_ = *yuri::injector->get_required_service<VehicleSource>(); // 平台车况
   Property<VehicleData> &data_ = desktop().vehicle;                               // 共享快照
-  std::array<Property<bool>, 4> active_;                                        // 快捷项显示状态
-  Widget *mountains_ = nullptr;                                                  // 远景
-  Widget *car_ = nullptr;                                                        // 车辆图片
+  std::array<Property<bool>, 4> active_;                                          // 快捷项显示状态
+  Property<SrState> sr_ {SrState::Connecting};                                    // 平台报告的 SR 状态
+  Widget *mountains_ = nullptr;                                                   // 远景
+  Widget *notice_ = nullptr;                                                      // SR 不可用提示
 };
 
 } // namespace deepal
 
 namespace deepal {
+
+constexpr float kWidePanel = 1100; // 面板达到此宽度切换宽布局
+constexpr float kNarrowSr = 704;   // 窄面板的 SR 画面宽度
+constexpr float kWideSr = 1280;    // 宽面板的 SR 画面宽度上限
+constexpr float kSrBottom = 424;   // SR 画面底边距面板底部，让出快捷操作区
 
 Vehicle::Vehicle(Widget *parent) : Widget(parent) {
   bind(data_, [this](const VehicleData &data) { active_[1] = data.lamps == 1; });
@@ -64,7 +88,7 @@ Vehicle::Vehicle(Widget *parent) : Widget(parent) {
     dsl::Border().background(tone(0xfff1f6fd, 0xff222b38)).height(0).flex(30)
   ));
   mountains_ = dsl::mount_into(*this, dsl::Image().image(image("mountains")).opacity(.34f));
-  car_ = dsl::mount_into(*this, dsl::Image().image(image("l06")));
+  notice_ = dsl::mount_into(*this, sr_notice());
   dsl::mount_into(*this, dsl::Layers()(
     range_info(), lock_button(),
 #ifdef __ANDROID__
@@ -82,13 +106,10 @@ Vehicle::Vehicle(Widget *parent) : Widget(parent) {
 }
 
 void Vehicle::layout_children() {
-  const bool wide = width() >= 1100;
-  const float span = wide ? std::min(width() * .68f, 1280.f) : std::min(width(), 680.f);
-  const float rise = span * 376 / 1047;
-  const float center = wide ? width() * .51f : width() / 2 + 14;
+  const bool wide = width() >= kWidePanel;
   children_.front()->apply_layout_geometry(local_bounds());
   mountains_->apply_layout_geometry(yuri::graphics::Rect::make_xywh(0, wide ? 52.f : 140.f, width(), wide ? 460.f : 315.f));
-  car_->apply_layout_geometry(yuri::graphics::Rect::make_xywh(center - span / 2, wide ? height() - 416 - rise : 292, span, rise));
+  notice_->apply_layout_geometry(sr_frame(width(), height()));
   children_.back()->apply_layout_geometry(local_bounds());
   Widget::layout_children();
 }
@@ -202,6 +223,25 @@ dsl::Create Vehicle::trip() {
       column("平均电耗", "kWh/100km", &VehicleData::consumption, 4)
     )
   ).take();
+}
+
+dsl::Create Vehicle::sr_notice() {
+  const auto unavailable = sr_.map([](const SrState state) { return state == SrState::Missing || state == SrState::Failed; });
+  return dsl::Layers()(
+    dsl::Border().background(tone(0xb3ffffff, 0xb32a3140)).radius(36).padding(34, 12).center()(
+      label("暂时无法显示行车环境", 26, 0xff475364, 0xffc6d1df)
+    )
+  ).visible(unavailable).take();
+}
+
+yuri::graphics::Rect sr_frame(const float panel_width, const float panel_height) {
+  const bool wide = panel_width >= kWidePanel;
+  // 宽面板两侧分别让出续航信息和门锁按钮，窄面板居中即可。
+  const float width = wide ? std::min(kWideSr, panel_width - 450) : kNarrowSr;
+  const float top = wide ? 150.f : 232.f;
+  const float left = wide ? std::clamp(panel_width * .51f - width / 2, 260.f, panel_width - 190 - width)
+                          : panel_width / 2 + 14 - width / 2;
+  return yuri::graphics::Rect::make_xywh(left, top, width, std::max(0.f, panel_height - kSrBottom - top));
 }
 
 } // namespace deepal

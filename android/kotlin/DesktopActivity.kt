@@ -20,6 +20,7 @@ class DesktopActivity : NativeActivity() {
     private val closeOverlay = OnBackInvokedCallback { dismissOverlay() }
     private var intercepting = false
     private val status by lazy { StatusSignals(this) }
+    private val sr by lazy { SrHost(this) }
     internal val activityViews = ActivityViews(this)
     private val apps by lazy { AppHost(this) }
 
@@ -145,20 +146,30 @@ class DesktopActivity : NativeActivity() {
     fun launchApp(): Boolean = apps.launch()
     external fun setAppState(value: Int)
 
+    external fun setSrState(state: Int)
+
+    fun placeSr(left: Int, top: Int, width: Int, height: Int, visible: Boolean): Boolean {
+        runOnUiThread { if (!isDestroyed) sr.place(left, top, width, height, visible) }
+        return true
+    }
+
     override fun onStart() {
         super.onStart()
         status.start()
         activityViews.resume()
+        sr.resume()
     }
 
     override fun onStop() {
         status.stop()
+        sr.pause()
         activityViews.pause()
         super.onStop()
     }
 
     override fun onDestroy() {
         interceptBack(false)
+        sr.close()
         activityViews.close()
         Climate.stop()
         VehicleData.stop()

@@ -32,6 +32,7 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <package android:name="com.wt.airconditioner" />
+        <package android:name="com.tinnove.renderserver" />
         <package android:name="com.tinnove.wecarnavi" />
         <package android:name="com.autonavi.amapauto" />
         <package android:name="com.autonavi.minimap" />
