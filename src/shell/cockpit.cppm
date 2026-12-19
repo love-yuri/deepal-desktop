@@ -19,6 +19,7 @@ import deepal.dock;
 import deepal.sheets;
 import deepal.vehicle_data;
 import deepal.map_host;
+import deepal.climate;
 import deepal.popup;
 
 using namespace yuri::ui;
@@ -221,6 +222,8 @@ void Cockpit::tick() {
   sync_appearance();
   const auto latest = source_.snapshot();
   if (latest != desktop().vehicle.get()) desktop().vehicle.set(latest);
+  const auto climate = climate_snapshot();
+  if (climate != bar_state().climate.get()) bar_state().climate.set(climate);
   status_->tick();
   deck_->tick();
 }
@@ -235,6 +238,12 @@ void Cockpit::perform(std::string command) {
   else if (command == "@home") deck_->select(Garage, Mode::Triple);
   else if (command == "@vehicle") deck_->select(Garage, Mode::Full);
   else if (command == "@music") deck_->show_queue();
+  else if (command == "@seats") {
+#ifdef __ANDROID__
+    if (invoke_host("openClimateSettings", "()Z", nullptr)) return;
+#endif
+    perform("当前设备无法打开座椅设置");
+  }
   else if (command == "@map") {
     if (!map_.launch()) perform("未找到可启动的导航应用");
   } else {

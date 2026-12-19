@@ -3,6 +3,7 @@ package dev.deepal.desktop
 import android.animation.ValueAnimator
 import android.app.NativeActivity
 import android.content.res.Configuration
+import android.content.Intent
 import android.os.Bundle
 import android.system.Os
 import android.view.WindowInsetsController
@@ -30,6 +31,7 @@ class DesktopActivity : NativeActivity() {
         super.onCreate(savedInstanceState)
         syncNavigationBar(resources.configuration)
         VehicleData.start(this)
+        Climate.start(this)
     }
 
     /** 保留 assets 的目录层次。 */
@@ -90,6 +92,14 @@ class DesktopActivity : NativeActivity() {
         return (scale shl 8) or (if (dark) 1 else 0) or (if (ValueAnimator.areAnimatorsEnabled()) 0 else 2)
     }
 
+    /** 由原厂空调页处理座椅设置，不在桌面上猜测座椅的加热状态。 */
+    fun openClimateSettings(): Boolean = runCatching {
+        startActivity(Intent().setClassName("com.wt.airconditioner", "com.wt.airconditioner.ui.activity.AirMainActivity"))
+        true
+    }.getOrDefault(false)
+
+    fun climateCommand(key: String, delta: Int): Boolean = Climate.command(key, delta)
+
     override fun onStart() {
         super.onStart()
         status.start()
@@ -105,6 +115,7 @@ class DesktopActivity : NativeActivity() {
     override fun onDestroy() {
         interceptBack(false)
         map.close()
+        Climate.stop()
         VehicleData.stop()
         super.onDestroy()
     }

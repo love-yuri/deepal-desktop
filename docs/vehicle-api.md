@@ -36,6 +36,10 @@
 
 电量为 `round(100 × 剩余 Wh / 容量 Wh)`，限制为 0–100%，不是厂商表显 SOC；分母无效不显示百分比。未安装 `android.car`、属性状态非 `STATUS_AVAILABLE`、服务断开、没有权限或属性不支持时显示占位符、无高亮或未知状态。普通非负数值缺省 -1，电耗允许负值，缺省 -1000，挡位空串，温度 JNI 缺省 `Int.MIN_VALUE`，C++ 映射为 `std::nullopt`。
 
+## 空调读写
+
+`Climate.kt` 通过 Android Car 查询 `HVAC_TEMPERATURE_SET`、`HVAC_FAN_SPEED`、`HVAC_DEFROSTER`、`HVAC_POWER_ON`、`HVAC_AC_ON` 和 `HVAC_RECIRC_ON`。温度按 VHAL 的摄氏配置范围和步长调整；风量按该区域的最小最大档位校验；除霜严格区分前后风窗。只在用户操作、当前值有效、配置允许读写且有 `CONTROL_CAR_CLIMATE` 时写入一次。读回目标值后才确认，不重发。普通安装通常无权写入。未使用未经确认的厂商私有写入命令。门锁、大灯仍为只读。
+
 ## 驻车核对
 
 先确认车机有 `android.car` 和相应权限，再对比原厂表显。分别记录充电状态、当前续航、车外温度以及驻车挡。由驾驶员使用原厂开关改变灯光、门锁并观察本桌面，只读核对。拒绝权限后应仍能启动，不能出现 Windows 示例数值。需要厂商资料时记录实际支持的属性和区域，勿根据反编译中的混淆类名猜测参数。
@@ -83,7 +87,6 @@
 | 转向灯、雾灯 | `TURN_SIGNAL_STATE` `0x11400408` 等 | 枚举 | `CAR_EXTERIOR_LIGHTS` | 特权权限 |
 | 车门开闭、后备箱 | `DOOR_POS` `0x16400b00` | 整数 | `CONTROL_CAR_DOORS` | 特权权限 |
 | 胎压 | `TIRE_PRESSURE` `0x17600309` | kPa | `CAR_TIRES` | 特权权限 |
-| 车内温度、空调设定、风量 | `HVAC_TEMPERATURE_CURRENT` `0x15600502` 等 | °C | `CONTROL_CAR_CLIMATE` | 特权权限 |
 | 车型、年款 | `INFO_MODEL`、`INFO_MODEL_YEAR` | 字符串、整数 | `CAR_INFO` | 普通应用可读，界面没有用到 |
 
 ## 实车核对用的只读命令

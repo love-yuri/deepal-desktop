@@ -6,6 +6,7 @@ import yuri.ui;
 import yuri.graphics;
 import deepal.controls;
 import deepal.vehicle_data;
+import deepal.bar_state;
 
 using namespace yuri::ui;
 using layout::Alignment;
@@ -66,10 +67,16 @@ Vehicle::Vehicle(Widget *parent) : Widget(parent) {
   car_ = dsl::mount_into(*this, dsl::Image().image(image("l06")));
   dsl::mount_into(*this, dsl::Layers()(
     range_info(), lock_button(),
+#ifdef __ANDROID__
+    tap([] { bar_state().open(Sheet::Debug); }, dsl::Border().radius(48).background(style::surface())(
+      label("查看车况", 32, style::kLink, style::kLinkDark, true)
+    ), 48.f).fixed_size(328, 96).align(Alignment::BottomCenter).margin(Insets(0, 0, 0, 264)),
+#else
     dsl::Grid(4).width(1240).height(180).align(Alignment::BottomCenter).margin(Insets(34, 0, 34, 247))(
       shortcut(0, "trunk", "后备箱"), shortcut(1, "lamps", "大灯"),
       shortcut(2, "window", "车窗"), shortcut(3, "mirror", "后视镜")
     ),
+#endif
     trip()
   ));
 }
@@ -115,6 +122,13 @@ dsl::Create Vehicle::range_info() {
 dsl::Create Vehicle::lock_button() {
   const auto locked = data_.map([](const VehicleData &data) { return data.locked == 1; });
   const auto unknown = data_.map([](const VehicleData &data) { return data.locked < 0; });
+#ifdef __ANDROID__
+  const auto state = data_.map([](const VehicleData &data) {
+    return std::string(data.locked < 0 ? "门锁未知" : data.locked ? "已上锁" : "未上锁");
+  });
+  return label(state, 26, style::kSecondary, style::kSecondaryDark).align(Alignment::TopRight)
+    .margin(Insets(0, 84, 48, 0)).take();
+#else
   return dsl::VBox().align(Alignment::TopRight).margin(Insets(0, 70, 50, 0))(
     tap([this] {
 #ifdef _WIN32
@@ -128,9 +142,10 @@ dsl::Create Vehicle::lock_button() {
       dsl::Border().radius(44).background(tone(0xc9ffffff, 0xff3e5068))(
         icon("unlock", 46, 0xff171834, 0xfff4f7ff).center()),
       dsl::Border().radius(44).background(0xff115fcc).visible(locked)(icon("lock", 46, 0xfffefefe, 0xfffefefe).center())
-    )).fixed_size(88, 88),
+    ), 44.f).fixed_size(88, 88),
     label("状态未知", 18, 0xff475364, 0xffc6d1df).visible(unknown).height(40)
   ).take();
+#endif
 }
 
 dsl::Create Vehicle::shortcut(const std::size_t index, const std::string_view name, const std::string_view title) {

@@ -32,6 +32,7 @@ const glyphs = {
   seat: `<path class='solid' d='M2 3C1 0 6-1 7 2l1 3-5 1.5Zm1 5.4 4.8-1.5 3.3 9.3 9.3-1.3c3-.4 4 4.5.6 5.1l-11 2c-2 .3-3.4-.8-4-2.6Z'/><path d='M13 12c2.6-3-2.6-5 0-8m5 8c2.6-3-2.6-5 0-8'/>`,
   fan: `<circle cx='12' cy='12' r='1.9' class='solid'/>${[0,90,180,270].map(angle=>`<path transform='rotate(${angle} 12 12)' class='solid' d='M10 9C7 4 10 1 14 1c4 0 6 4 3 5.5Q14 7 13 9Z'/>`).join('')}`,
   defrost: `<path d='M5 16 1.5 6q10.5-6 21 0L19 16'/><path stroke-width='1.7' d='M7 21c2-3-2-5 0-11m5 11c2-3-2-5 0-11m5 11c2-3-2-5 0-11'/><path class='solid' d='m7 7-2.4 4h4.8zm5 0-2.4 4h4.8zm5 0-2.4 4h4.8z'/>`,
+  rearDefrost: `<path d='M4 17H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-1'/><path stroke-width='1.7' d='M7 21c2-3-2-5 0-11m5 11c2-3-2-5 0-11m5 11c2-3-2-5 0-11'/><path class='solid' d='m7 7-2.4 4h4.8zm5 0-2.4 4h4.8zm5 0-2.4 4h4.8z'/>`,
   volume: `<path class='solid' d='M2 9q0-1 1-1h3l5-4q1.5-1 1.5 1v14q0 2-1.5 1l-5-4H3q-1 0-1-1Z'/><path d='M16 8q4 4 0 8m3-11q6.5 7 0 14'/>`,
   carApp: `<circle cx='12' cy='12' r='8.5'/><path class='solid' d='M4 10Q12 8 20 10v2c-5 0-6 3-6.5 8h-3C10 15 9 12 4 12Z'/>`,
   mapApp: `<path class='mapGreen' d='M0 0h24L0 19Z'/><path class='mapGold' d='M24 0v24L0 20Z'/><path class='paper' d='M0 12 18 0h6v5L0 23Z'/><path class='mapBlue' stroke-linejoin='round' d='m5 10 15-6-6 15-1.9-7Z'/>`,

@@ -3,6 +3,7 @@ export module deepal.dock;
 import std;
 import yuri.ui;
 import deepal.controls;
+import deepal.climate;
 import deepal.bar_state;
 
 using namespace yuri::ui;
@@ -18,18 +19,6 @@ public:
    * @param parent 座舱根节点
    */
   explicit Dock(Widget *parent);
-
-private:
-  /**
-   * 创建座椅或除雾演示开关。
-   * @param name 图标资源名
-   * @param enabled 演示开关属性
-   */
-  dsl::Create toggle(std::string_view name, Property<bool> &enabled);
-
-  Property<bool> driver_;    // 主驾座椅加热
-  Property<bool> passenger_; // 副驾座椅加热
-  Property<bool> defrost_;   // 前风挡除雾
 };
 
 } // namespace deepal
@@ -45,21 +34,29 @@ Dock::Dock(Widget *parent) : Widget(parent) {
   };
   const auto divider = [] { return dsl::Border().background(tone(0x1f1c3047, 0x33dceaff)).fixed_size(2, 60).vcenter(); };
   const auto climate = [] { bar_state().open(Sheet::Climate); };
-  const auto zone = [&](Property<int> &degrees) {
+  const auto &state = bar_state().climate;
+  // 对应设计稿左右各 744 的区域：五个 88 热区、110 度数、2 分隔线、六段 32 间距。
+  const auto zone = [&](std::string_view name, int ClimateData::*field) {
+    const auto degrees = state.map([field](const ClimateData &data) { return temperature(data.*field); });
     return dsl::HBox(32).flex(0)(
-      key("left", [&degrees] { bar_state().step(degrees, -1); }, 40),
-      tap(climate, label(degrees.map(temperature), 48).font(desktop_font(48, false, true))).fixed_size(116, 88).vcenter(),
-      key("right", [&degrees] { bar_state().step(degrees, 1); }, 40)
+      key("left", [name] { bar_state().control(name, -1); }, 40),
+      tap(climate, label(degrees, 48).font(desktop_font(48, false, true))).fixed_size(130, 88).margin(Insets(-10, 0)).vcenter(),
+      key("right", [name] { bar_state().control(name, 1); }, 40)
     );
   };
+  const auto seats = [] { desktop().command("@seats"); };
+  const auto front = combine(state, desktop().dark, [](const ClimateData &data, bool dark) {
+    const auto tint = data.front == 1 ? (dark ? 0xff77baffu : style::kPrimary) : (dark ? style::kInkDark : style::kInk);
+    return image("icons/defrost", tint);
+  });
   dsl::HBox().padding(Insets(32, 0))(
     dsl::HBox(32).fixed_size(744, 162)(
-      key("home", [] { desktop().command("@home"); }), divider(), zone(bar_state().driver),
-      toggle("seat", driver_), key("fan", climate)
+      key("home", [] { desktop().command("@home"); }), divider(), zone("driver", &ClimateData::driver),
+      key("seat", seats), key("fan", climate)
     ),
     dsl::VBox(),
     dsl::HBox(54).flex(0)(
-      app("carApp", [] { desktop().command("@vehicle"); }),
+      app("carApp", [] { bar_state().open(Sheet::Debug); }),
       app("mapApp", [] { desktop().command("@map"); }),
       app("musicApp", [] { desktop().command("@music"); }),
       app("phoneApp", [] { bar_state().open(Sheet::Phone); }),
@@ -67,23 +64,13 @@ Dock::Dock(Widget *parent) : Widget(parent) {
     ),
     dsl::VBox(),
     dsl::HBox(32).fixed_size(744, 162)(
-      toggle("defrost", defrost_), toggle("seatRight", passenger_), zone(bar_state().passenger),
+      tap([] { bar_state().control("front"); }, dsl::Image().source(front).fixed_size(60, 60).center())
+        .fixed_size(88, 88).vcenter(),
+      key("seatRight", seats),
+      zone("passenger", &ClimateData::passenger),
       divider(), key("volume", [] { bar_state().open(Sheet::Volume); })
     )
   ).mount(this);
-}
-
-dsl::Create Dock::toggle(const std::string_view name, Property<bool> &enabled) {
-  return tap([&enabled] {
-#ifdef _WIN32
-    enabled = !enabled.get();
-#else
-    desktop().command("车控尚未接入，未发送指令");
-#endif
-  }, dsl::Layers()(
-    icon(name, 60, 0xff171834, 0xfff4f7ff).center().visible(!enabled),
-    icon(name, 60, 0xff115fcc, 0xff77baff).center().visible(enabled)
-  )).fixed_size(88, 88).vcenter().take();
 }
 
 } // namespace deepal
