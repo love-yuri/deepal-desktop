@@ -1,12 +1,19 @@
 package dev.deepal.desktop
 
+import android.animation.ValueAnimator
 import android.app.NativeActivity
+import android.content.res.Configuration
 import android.os.Bundle
 import android.system.Os
+import android.view.WindowInsetsController
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import java.io.File
 
 /** 原生桌面宿主。Android 只负责生命周期、平台窗口和服务。 */
 class DesktopActivity : NativeActivity() {
+    private val closeOverlay = OnBackInvokedCallback { dismissOverlay() }
+    private var intercepting = false
     private val map by lazy { MapHost(this) }
 
     /** 在加载原生库之前准备资源目录。 */
@@ -20,6 +27,7 @@ class DesktopActivity : NativeActivity() {
         }
         System.loadLibrary("deepal_desktop")
         super.onCreate(savedInstanceState)
+        syncNavigationBar(resources.configuration)
         VehicleData.start(this)
     }
 
@@ -47,6 +55,40 @@ class DesktopActivity : NativeActivity() {
     /** 向原生侧报告实际首帧或窗口移除事件。 */
     external fun setMapEmbedded(value: Boolean)
 
+    /** 仅在弹窗可见时接管系统返回，退场结束后交还系统。 */
+    fun interceptBack(enabled: Boolean): Boolean {
+        runOnUiThread {
+            if (isDestroyed || enabled == intercepting) return@runOnUiThread
+            if (enabled) {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, closeOverlay)
+            } else {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(closeOverlay)
+            }
+            intercepting = enabled
+        }
+        return true
+    }
+
+    private external fun dismissOverlay()
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        syncNavigationBar(newConfig)
+    }
+
+    private fun syncNavigationBar(config: Configuration) {
+        val dark = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        window.navigationBarColor = if (dark) 0xff121720.toInt() else 0xffe5ebf3.toInt()
+        val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
+    }
+
+    fun appearance(): Int {
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val scale = (resources.configuration.fontScale * 100).toInt()
+        return (scale shl 8) or (if (dark) 1 else 0) or (if (ValueAnimator.areAnimatorsEnabled()) 0 else 2)
+    }
+
     override fun onStart() {
         super.onStart()
         map.resume()
@@ -58,6 +100,7 @@ class DesktopActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        interceptBack(false)
         map.close()
         VehicleData.stop()
         super.onDestroy()

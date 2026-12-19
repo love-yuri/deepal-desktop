@@ -253,7 +253,7 @@ void Music::build() {
       dsl::Border().radius(58.f).background(deepal::tone(kPlayBgDay, kPlayBgNight))(
         dsl::When(is_playing).keep_alive().center()
           .then(deepal::icon("pause", 70.f, kOnPlayDay, kOnPlayNight).center())
-          .otherwise(deepal::icon("play", 70.f, kOnPlayDay, kOnPlayNight).center())))
+          .otherwise(deepal::icon("play", 70.f, kOnPlayDay, kOnPlayNight).center())), 58.f)
       .fixed_size(116.f, 116.f).margin(Insets(24.f, 0.f, 24.f, 0.f)),
     deepal::tap([this] { next_song(); }, deepal::icon("next", 60.f, kLabelDay, kLabelNight).center())
       .fixed_size(88.f, 88.f).valignment(VerticalAlignment::Center).margin(Insets(24.f, 0.f, 0.f, 0.f)),
@@ -264,7 +264,7 @@ void Music::build() {
   const auto close = [this] { close_queue(); };
   dsl::Popup(queue_open_).placement(Placement::Cover).dismiss_on_escape().dismiss_on_focus_lost()
     .dismiss_on_outside_press().content(dsl::Layers()(
-      tap(close, dsl::Border().radius(42).background(tone(kOverlayDay, kOverlayNight))),
+      backdrop(close, dsl::Border().radius(42).background(tone(kOverlayDay, kOverlayNight))),
       dsl::Border().radius(28).background(tone(kQueueBgDay, kQueueBgNight)).width(620).height(560)
         .align(Alignment::TopCenter).margin(Insets(32, 60)).padding(20)(
           dsl::VBox(16)(
@@ -298,7 +298,7 @@ yuri::ui::dsl::Create Music::make_queue_row(const Song &song, const std::size_t 
             .otherwise(deepal::label(title, 30.f, kLabelDay, kLabelNight).height(44.f).margin(Insets(0.f, 2.f, 0.f, 0.f))),
           deepal::label(song.artist, 22.f, kLabel2Day, kLabel2Night).height(32.f).halignment(HorizontalAlignment::Left)),
         dsl::VBox().flex(1.f),
-        deepal::label(format_time(song.duration_seconds), 24.f, kLabel2Day, kLabel2Night).valignment(VerticalAlignment::Center).halignment(HorizontalAlignment::Right))))
+        deepal::label(format_time(song.duration_seconds), 24.f, kLabel2Day, kLabel2Night).valignment(VerticalAlignment::Center).halignment(HorizontalAlignment::Right))), 18.f)
     .height(96.f).margin(Insets(4.f, 0.f, 4.f, 0.f)).take();
 }
 

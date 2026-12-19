@@ -2,7 +2,7 @@
 
 基于 [Pixel Journey](https://github.com/love-yuri/pixel-journey) 的深蓝 L06 三分屏桌面。以 `design/` 中的 2560×1300 原型为基准，内容区高度随可用窗口变化。Android 默认使用 OpenGL ES 3，Windows 预览使用 Direct3D 11。主界面由 C++23 绘制，Kotlin 仅负责系统接入。
 
-- 拖动分隔条，松手吸附到三屏、2:1、1:2 或全屏。拖动顶部三点换位，点击选择布局，左下角主页恢复三屏并保留顺序。点时钟切换明暗。
+- 拖动分隔条切换三屏、2:1、1:2 或全屏；顶部三点支持换位和布局选择。Android 跟随系统外观。见 [界面规范](docs/ui-guidelines.md)。
 - Windows 车辆数据、车控、地图与路线为演示；Android 只读 [车辆接口](docs/vehicle-api.md)，尝试在独立显示器中承载 [车机导航](docs/map-host.md)。不发送真实车控指令。
 - QQ 音乐使用原型歌曲、封面和本地播放进度，支持切歌、收藏、拖动与队列。不登录、不联网、不输出音频。空调和应用图标等未接入的功能保留原型界面。
 - 双端构建和 Windows 截图核验见 [验收记录](docs/acceptance.md)。请在驻车状态下测试，验证前不要设置为默认桌面。

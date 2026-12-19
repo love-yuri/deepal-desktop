@@ -6,10 +6,10 @@
 import yuri.platform.android;
 
 /**
- * 绑定地图宿主。
+ * 绑定平台宿主。
  * @param host 当前原生活动
  */
-extern "C" void bind_map_activity(ANativeActivity *host);
+extern "C" void bind_android_activity(ANativeActivity *host);
 
 /** 应用的无参 main，由构建系统在 Android 上重命名。 */
 int deepal_main();
@@ -28,9 +28,9 @@ __attribute__((constructor(101))) static void enter_files_directory() {
  */
 void android_main(android_app *const app) {
   yuri::platform::android::set_application(app);
-  bind_map_activity(app->activity);
+  bind_android_activity(app->activity);
   deepal_main();
-  bind_map_activity(nullptr);
+  bind_android_activity(nullptr);
   yuri::platform::android::set_application(nullptr);
   if (app->destroyRequested) return;
 

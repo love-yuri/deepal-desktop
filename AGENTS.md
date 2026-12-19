@@ -6,3 +6,5 @@
 2. 深蓝原厂车机apk在 c:\love-yuri\deepal\apks目录下
 3. 原厂apk和部分反编译的代码在 c:\love-yuri\deepal下, 车机信息在C:\love-yuri\deepal\vulkan.md下
 4. 本次构建ui只需要考虑宽度为 2560的界面就行了至于高于因为最终可能不会隐藏导航栏所以可能没有1440那么高
+5. 所有桌面界面（包括弹层、应用卡片、调试页和不可用状态）按 `$apple-design` 审查，沿用 `design/tokens.css` 和 `src/ui/controls.cppm` 的语义色、字号与控件。验收要求见 `docs/ui-guidelines.md`。
+6. Android 只展示设备实际数据；没有授权或数据时标明不可用，不用演示数据替代，不把下发命令当成执行结果。

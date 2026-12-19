@@ -83,6 +83,12 @@ private:
    */
   void advance(float progress);
 
+  /**
+   * 推进换位时其他卡片的弹性滑移动画。
+   * @param progress 线性进度
+   */
+  void slide_advance(float progress);
+
   MapHost &map_ = *yuri::injector->get_required_service<MapHost>(); // 系统地图宿主
   Navigation *navigation_ = nullptr;                              // 地图入口
   Music *music_ = nullptr;                                        // 音乐面板
@@ -95,6 +101,9 @@ private:
   std::optional<Panel> moving_;                                   // 抬起的面板
   float progress_ = 1;                                            // 回弹进度
   bool dragging_ = false;                                         // 正在预览
+  std::optional<Frames> drag_target_;                             // 换位时其他卡片的目标位置
+  Frames slide_from_ {};                                          // 换位滑移动画起点
+  Frames slide_to_ {};                                            // 换位滑移动画终点
   bool embedded_ = false;                                         // 地图出画状态
   bool pending_queue_ = false;                                    // 恢复三屏后再锚定队列
 };
@@ -102,6 +111,20 @@ private:
 } // namespace deepal
 
 namespace deepal {
+
+/**
+ * 比较除拖动卡片外其他卡片的位置和宽度。
+ * @param left 上一目标
+ * @param right 新目标
+ * @param skip 正在拖动的卡片
+ */
+bool same_panel_frames(const Frames &left, const Frames &right, const Panel skip) {
+  for (const auto panel : {Garage, Map, Player}) {
+    if (panel == skip) continue;
+    if (left[panel].left != right[panel].left || left[panel].width != right[panel].width) return false;
+  }
+  return true;
+}
 
 Deck::Deck(Widget *parent) : Widget(parent) {
   mount_panel(Garage, dsl::Component<Vehicle>().take());
@@ -147,7 +170,7 @@ void Deck::mount_panel(const Panel panel, dsl::Create content) {
         surface.set_activation_height(104);
         dsl::Layers()(
           std::move(content),
-          dsl::Layers().fixed_size(168, 60).align(layout::Alignment::TopCenter)(handle(panel, false))
+          dsl::Layers().fixed_size(168, 88).align(layout::Alignment::TopCenter)(handle(panel, false))
         ).mount(&surface);
       })
       .on<&DragHandle::dragged>([this, panel](const float delta) { drag(panel, false, delta); })
@@ -171,11 +194,28 @@ void Deck::drag(const int index, const bool divider, const float delta) {
     if (found == panels.end()) return;
     if (!moving_) {
       moving_ = panel;
+      drag_target_.reset();
       const auto position = std::ranges::find(children_, cards_[panel]);
       std::rotate(position, position + 1, children_.begin() + cards_.size());
       cards_[panel]->set_border(desktop().dark.get() ? 0xff77baff : 0xff2173ed, 5);
     }
-    pending_ = split_.reorder(static_cast<int>(found - panels.begin()), delta, frames_);
+    Frames target {};
+    pending_ = split_.reorder(static_cast<int>(found - panels.begin()), delta, target);
+    frames_[panel] = target[panel];
+    if (!drag_target_) {
+      drag_target_ = target;
+    } else if (!same_panel_frames(*drag_target_, target, panel)) {
+      drag_target_ = target;
+      if (desktop().reduce_motion) {
+        animation_manager->cancel(this);
+        frames_ = target;
+      } else {
+        // 被占位的卡片从当前位置弹向新槽位，拖动中的卡片继续紧跟手指。
+        slide_from_ = frames_;
+        slide_to_ = target;
+        start_animation<&Deck::slide_advance>(0.f, 1.f, 420.f, CubicBezier::Linear());
+      }
+    }
   }
   dragging_ = true;
   mark_layout_dirty();
@@ -206,9 +246,12 @@ void Deck::tick() {
 void Deck::settle(Layout target) {
   dragging_ = false;
   hint = std::string();
+  animation_manager->cancel(this);
   origin_ = frames_;
   split_.commit(std::move(target));
+  drag_target_.reset();
   if (moving_) cards_[*moving_]->set_border(desktop().dark.get() ? 0x1fc9eaff : 0x86ffffff, 2);
+  if (desktop().reduce_motion) return advance(1.f);
   advance(0);
   start_animation<&Deck::advance>(0.f, 1.f, 460.f, CubicBezier::Linear());
 }
@@ -224,6 +267,22 @@ void Deck::advance(const float progress) {
       const auto &origin = origin_[panel];
       if (origin.width > 0) frame.left = std::lerp(origin.left, frame.left, blend);
       frame.width = std::lerp(origin.width, frame.width, blend);
+    }
+  }
+  mark_layout_dirty();
+}
+
+void Deck::slide_advance(const float progress) {
+  if (!moving_) return;
+  const float blend = CubicBezier(.2f, 1.34f, .34f, 1.f).solve(std::clamp(progress, 0.f, 1.f));
+  for (const auto panel : {Garage, Map, Player}) {
+    if (panel == *moving_) continue;
+    frames_[panel].left = std::lerp(slide_from_[panel].left, slide_to_[panel].left, blend);
+    frames_[panel].width = std::lerp(slide_from_[panel].width, slide_to_[panel].width, blend);
+  }
+  if (progress >= 1.f && drag_target_) {
+    for (const auto panel : {Garage, Map, Player}) {
+      if (panel != *moving_) frames_[panel] = (*drag_target_)[panel];
     }
   }
   mark_layout_dirty();

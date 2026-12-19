@@ -114,7 +114,8 @@ dsl::Create Navigation::turn_card() {
           label("右转进入新业路", 32, 0xffffffff, 0xffffffff).content_align(Alignment::CenterLeft)
         )
       )
-    )
+    ),
+    30.f
   ).fixed_size(404, 184).align(Alignment::TopLeft).visible(route_).ref(turn_).take();
 }
 
@@ -130,7 +131,7 @@ dsl::Create Navigation::directions() {
         tap([this] { route_ = false; }, icon("close", 38, 0xff171834, 0xfff4f7ff).center()).fixed_size(116, 144)
       )
     ),
-    tap([this] { route_ = true; }, floating_card()(label("导航至杭州东站", 32, 0xff2173ed, 0xff77baff)))
+    tap([this] { route_ = true; }, floating_card()(label("导航至杭州东站", 32, 0xff2173ed, 0xff77baff)), 30.f)
       .visible(!route_).fixed_size(340, 96)
   ).take();
 }
@@ -146,7 +147,7 @@ dsl::Create Navigation::tools() {
       dsl::Border().background(tone(0x1f1c3047, 0x33dceaff)).fixed_size(52, 2).hcenter(),
       zoom("minus", -.1f)
     )),
-    floating_card().fixed_size(88, 88)(tap([this] { zoom_ = 1.f; north_ = false; }, icon("locate", 40, 0xff104ea6, 0xff9bceff).center()))
+    floating_card().fixed_size(88, 88)(tap([this] { zoom_ = 1.f; north_ = false; }, icon("locate", 40, 0xff104ea6, 0xff9bceff).center(), 30.f))
   ).take();
 }
 
@@ -166,17 +167,10 @@ Navigation::Navigation(Widget *parent) : Widget(parent) {
       tap([this] {
         north_ = !north_;
         desktop().command(north_ ? "正北朝上" : "车头朝上");
-      }, icon("compass", 54).center())
+      }, icon("compass", 54).center(), 44.f)
     )
 #else
-    dsl::VBox(20).center().visible(!embedded_)(
-      icon("locate", 72, 0xff2173ed, 0xff3791ff).hcenter(),
-      label("高德地图", 40, 0xff171834, 0xfff4f7ff, true).height(62),
-      label("地图未嵌入，可在独立窗口中打开导航", 24, 0xff475364, 0xffc6d1df).height(44),
-      tap([] { desktop().command("@map"); }, dsl::Border().radius(30).background(tone(0xffffffff, 0xff222428))(
-        label("打开导航", 30, 0xff2173ed, 0xff77baff, true)
-      )).fixed_size(300, 98).hcenter()
-    )
+    panel_entry("mapApp", "导航", "打开导航", [] { desktop().command("@map"); }).visible(!embedded_)
 #endif
   ).mount(this);
 }

@@ -42,7 +42,6 @@ namespace deepal {
 
 ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = bar_state().sheet;
-  const auto close = [] { bar_state().close(); };
   const auto title = sheet.map([](const Sheet current) {
     constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "双区空调", "媒体音量", "蓝牙电话", "全部应用"};
     return std::string(kNames[static_cast<int>(current)]);
@@ -51,14 +50,13 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
     return label(text, 30).height(60).content_align(Alignment::CenterLeft).visible(bar_state().sheet == current);
   };
   dsl::Layers()(
-    tap(close, dsl::Border().background(0x420b1829)),
     dsl::Border().width(740).center().radius(42).padding(48, 36).background(tone(0xffffffff, 0xff222428))(
-      dsl::VBox(24)(
+      dsl::VBox(22)(
         dsl::HBox().height(88)(
-          label(title, 44, 0xff171834, 0xfff4f7ff, true).content_align(Alignment::CenterLeft),
-          tap(close, icon("close", 46, 0xff171834, 0xfff4f7ff).center()).fixed_size(88, 88)
+          label(title, style::kTitle, style::kInk, style::kInkDark, true).content_align(Alignment::CenterLeft),
+          close_button([] { desktop().command("@dismiss"); })
         ),
-        message(Sheet::Notifications, "暂无新通知"),
+        message(Sheet::Notifications, "通知服务尚未接入"),
         message(Sheet::Profile, "驾驶员资料尚未接入"),
         message(Sheet::Phone, "蓝牙电话尚未连接"),
 #ifdef _WIN32

@@ -6,12 +6,14 @@ module;
 export module deepal.map_host;
 
 import std;
+import deepal.android_host;
 
 export namespace deepal {
 
 /** 系统地图窗口桥，仅由原生事件循环线程调用。 */
 class MapHost {
 public:
+  MapHost();
   /**
    * 更新地图的可用物理区域。
    * @param left 左边界
@@ -37,19 +39,8 @@ public:
 namespace deepal {
 
 #ifdef __ANDROID__
-ANativeActivity *activity = nullptr; // 仅在原生主循环内有效
 std::atomic_bool showing = false;    // Android 主线程报告的当前状态
 std::array<int, 5> last_bounds {};   // 当前 Activity 最近一次收到的布局
-
-/**
- * 随原生主循环绑定或解绑宿主。
- * @param host 当前 Activity
- */
-extern "C" void bind_map_activity(ANativeActivity *const host) {
-  activity = host;
-  showing = false;
-  last_bounds = {};
-}
 
 /**
  * 接收系统窗口可见状态。
@@ -59,28 +50,14 @@ extern "C" JNIEXPORT void JNICALL Java_dev_deepal_desktop_DesktopActivity_setMap
   showing = visible;
 }
 
-/**
- * 在胶水线程使用线程独立的 JNI 环境调用宿主。
- * @param method 方法名
- * @param signature JNI 签名
- * @param args 原始参数
- */
-bool invoke_host(const char *const method, const char *const signature, const jvalue *const args) {
-  if (!activity) return false;
-  auto *const vm = activity->vm;
-  JNIEnv *env = nullptr;
-  const bool attach = vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_EDETACHED;
-  if (attach && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
-  if (!env) return false;
-  const auto type = env->GetObjectClass(activity->clazz);
-  const auto id = type ? env->GetMethodID(type, method, signature) : nullptr;
-  const bool ok = id && env->CallBooleanMethodA(activity->clazz, id, args);
-  if (env->ExceptionCheck()) env->ExceptionClear();
-  if (type) env->DeleteLocalRef(type);
-  if (attach) vm->DetachCurrentThread();
-  return ok;
-}
 #endif
+
+MapHost::MapHost() {
+#ifdef __ANDROID__
+  showing = false;
+  last_bounds = {};
+#endif
+}
 
 void MapHost::place(const int left, const int top, const int width, const int height, const bool visible) {
 #ifdef __ANDROID__

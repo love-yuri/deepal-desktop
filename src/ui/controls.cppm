@@ -14,10 +14,12 @@ export namespace deepal {
 
 /** UI 线程共享状态，生命周期由应用注入容器管理。 */
 struct DesktopState {
-  yuri::ui::Property<bool> dark {false};    // 当前主题
-  yuri::ui::Property<VehicleData> vehicle;  // 平台快照
-  yuri::ui::Property<bool> modal {false};   // 控制栏弹层状态
-  std::function<void(std::string)> command; // 桌面动作和短提示
+  yuri::ui::Property<float> text_scale { 1.f };   // 系统字体偏好
+  bool reduce_motion = false;                     // 尊重系统关闭动画的偏好
+  yuri::ui::Property<bool> dark { false };        // 当前主题
+  yuri::ui::Property<VehicleData> vehicle;        // 平台快照
+  yuri::ui::Property<bool> modal { false };       // 控制栏弹层状态
+  std::function<void(std::string)> command;       // 桌面动作和短提示
 };
 
 /** 取得当前应用的座舱状态。 */
@@ -36,7 +38,9 @@ ImagePtr image(std::string_view name, Color tint = 0xffffffffu);
  * @param night 夜间颜色
  */
 auto tone(const Color day, const Color night) {
-  return desktop().dark.map([day, night](const bool dark) { return dark ? night : day; });
+  return desktop().dark.map([day, night](const bool dark) {
+    return dark ? night : day;
+  });
 }
 
 /**
@@ -46,7 +50,8 @@ auto tone(const Color day, const Color night) {
  * @param day 日间着色
  * @param night 夜间着色
  */
-dsl::ImageNode icon(std::string_view name, float size, Color day = 0xffffffffu, Color night = 0xffffffffu);
+dsl::ImageNode
+icon(std::string_view name, float size, Color day = 0xffffffffu, Color night = 0xffffffffu);
 
 /**
  * 创建随主题切换的渐变图片。
@@ -74,14 +79,60 @@ yuri::graphics::Font desktop_font(float size, bool bold, bool latin);
  * @param bold 是否加粗
  */
 template <typename Text>
-auto label(const Text &text, const float size, const Color day = 0xff171834, const Color night = 0xfff4f7ff, const bool bold = false) {
+auto label(
+  const Text &text,
+  const float size,
+  const Color day = 0xff171834,
+  const Color night = 0xfff4f7ff,
+  const bool bold = false
+) {
   const auto initial = [&] {
-    if constexpr (yuri::ui::Observable<Text>) return std::string(text.get());
-    else return std::string(text);
+    if constexpr (yuri::ui::Observable<Text>)
+      return std::string(text.get());
+    else
+      return std::string(text);
   }();
-  const bool latin = !initial.empty() && std::ranges::all_of(initial, [](const unsigned char value) { return value < 128; });
-  return dsl::Label(text).font(desktop_font(size, bold, latin)).color(tone(day, night)).content_align(yuri::ui::layout::Alignment::Center);
+  const bool latin = !yuri::ui::Observable<Text> && !initial.empty()
+                     && std::ranges::all_of(initial, [](const unsigned char value) {
+                          return value < 128;
+                        });
+  const auto scaled = desktop().text_scale.map([size](const float scale) {
+    // 车机固定宽度下优先放大较小的说明文字，留足 3 位数值和单位的空间。
+    const float limit = size <= 28 ? 1.2f : size <= 34 ? 1.15f : size <= 44 ? 1.1f : 1.f;
+    return size * std::clamp(scale, 1.f, limit);
+  });
+  return dsl::Label(text)
+    .font(desktop_font(size, bold, latin))
+    .size(scaled)
+    .color(tone(day, night))
+    .content_align(yuri::ui::layout::Alignment::Center);
 }
+
+/** 日夜令牌沿用 design/tokens.css；文字与图标分别取强调文字色和强调色。 */
+namespace style {
+
+constexpr Color kInk = 0xff171834, kInkDark = 0xfff4f7ff;
+constexpr Color kSecondary = 0xff475364, kSecondaryDark = 0xffc6d1df;
+constexpr Color kLink = 0xff104ea6, kLinkDark = 0xff9bceff;
+constexpr Color kPrimary = 0xff115fcc;
+constexpr Color kSurface = 0xffffffff, kSurfaceDark = 0xff222428;
+constexpr float kSheetRadius = 42.f;
+constexpr float kHit = 88.f;
+constexpr float kTitle = 44.f, kBody = 32.f, kCaption = 26.f;
+
+auto surface() {
+  return tone(kSurface, kSurfaceDark);
+}
+
+auto fill() {
+  return tone(0x1a516b8f, 0x1ebec8de);
+}
+
+auto rule() {
+  return tone(0x1f1c3047, 0x33dceaff);
+}
+
+} // namespace style
 
 /** 透明底、圆角触摸反馈的按钮样式。 */
 const yuri::ui::components::ButtonStyles &touch_style();
@@ -90,10 +141,62 @@ const yuri::ui::components::ButtonStyles &touch_style();
  * 使用框架按钮包装图标或复合内容。
  * @param click 点击动作
  * @param child 按钮内容
+ * @param radius 触摸反馈圆角，需与内容可见圆角一致，避免反馈底色从圆角外露出
  */
 template <dsl::Buildable Child>
-auto tap(std::function<void()> click, Child &&child) {
-  return dsl::Button("").style(touch_style()).content(std::forward<Child>(child)).on_click(std::move(click));
+auto tap(std::function<void()> click, Child &&child, const float radius = 32.f) {
+  auto styles = touch_style();
+  styles.normal.radius = radius;
+  styles.hovered.radius = radius;
+  styles.pressed.radius = radius;
+  styles.disabled.radius = radius;
+  return dsl::Button("")
+    .style(styles)
+    .content(std::forward<Child>(child))
+    .on_click(std::move(click));
+}
+
+/** 遮罩只接收关闭手势；不能套用普通按钮的按压缩放和底色，否则会闪出一圈窗口背景。 */
+template <dsl::Buildable Child>
+auto backdrop(std::function<void()> dismiss, Child &&mask) {
+  const auto &plain = touch_style().normal;
+  return dsl::Button("")
+    .style({ plain, plain, plain, plain })
+    .content(std::forward<Child>(mask))
+    .on_click(std::move(dismiss));
+}
+
+/** 车机空状态只保留一个明确入口，统一图标、标题和按钮层级。 */
+inline auto panel_entry(
+  std::string_view symbol,
+  std::string_view title,
+  std::string_view action,
+  std::function<void()> run
+) {
+  using namespace style;
+  return dsl::VBox(24).center()(
+    icon(symbol, 132).radius(36).hcenter(),
+    label(title, kTitle, kInk, kInkDark, true).height(68),
+    tap(
+      std::move(run),
+      dsl::Border().radius(48).background(surface())(label(action, kBody, kLink, kLinkDark, true)),
+      48.f
+    )
+      .fixed_size(328, 96)
+      .hcenter()
+  );
+}
+
+/** 统一浮层关闭按钮；可见圆片小于触摸范围。 */
+inline auto close_button(std::function<void()> close) {
+  return tap(
+           std::move(close),
+           dsl::Border().fixed_size(72, 72).center().radius(36).background(style::fill())(
+             icon("close", 38, style::kInk, style::kInkDark).center()
+           ),
+           44.f
+  )
+    .fixed_size(style::kHit, style::kHit);
 }
 
 /**
@@ -107,7 +210,9 @@ auto slider(const Source &progress, std::function<void(float)> changed) {
   return dsl::Slider(progress, std::move(changed))
     .template property<&Slider::set_track>(tone(0x29171834, 0x38f4f7ff))
     .template property<&Slider::set_fill>(tone(0xff171834, 0xfff4f7ff))
-    .configure([](Slider &control) { control.set_metrics(8, 22); });
+    .configure([](Slider &control) {
+      control.set_metrics(8, 22);
+    });
 }
 
 } // namespace deepal
@@ -129,7 +234,7 @@ const yuri::ui::components::ButtonStyles &touch_style() {
     base.padding = {};
     base.radius = 32;
     base.scale_duration = 160;
-    ButtonStyles result {base, base, base, base};
+    ButtonStyles result { base, base, base, base };
     result.pressed.scale = .93f;
     result.pressed.background = 0x303d81de;
     return result;
@@ -161,7 +266,8 @@ ImagePtr image(const std::string_view path, const Color tint) {
     std::ifstream file(std::format("resources/{}.png", path), std::ios::binary | std::ios::ate);
     if (file && file.tellg() > 0) {
       std::string bytes(static_cast<std::size_t>(file.tellg()), '\0');
-      if (file.seekg(0).read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) result = Image::from_encoded(bytes);
+      if (file.seekg(0).read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+        result = Image::from_encoded(bytes);
     }
     return result;
   }
@@ -179,9 +285,11 @@ ImagePtr image(const std::string_view path, const Color tint) {
   return result;
 }
 
-dsl::ImageNode icon(const std::string_view name, const float size, const Color day, const Color night) {
+dsl::ImageNode
+icon(const std::string_view name, const float size, const Color day, const Color night) {
   auto source = desktop().dark.map([key = std::string(name), day, night](const bool dark) {
-    constexpr std::string_view kOriginal[] = {"music", "carApp", "mapApp", "musicApp", "phoneApp", "sun", "camera", "profile", "compass"};
+    constexpr std::string_view kOriginal[] = { "music", "carApp", "mapApp",  "musicApp", "phoneApp",
+                                               "sun",   "camera", "profile", "compass" };
     const bool alternative = dark && (key == "camera" || key == "compass");
     const auto color = std::ranges::contains(kOriginal, key) ? 0xffffffffu : dark ? night : day;
     return image("icons/" + key + (alternative ? "Dark" : ""), color);
@@ -189,10 +297,16 @@ dsl::ImageNode icon(const std::string_view name, const float size, const Color d
   return dsl::Image().source(source).fixed_size(size, size);
 }
 
-dsl::ImageNode gradient(const Color day_top, const Color day_bottom, const Color night_top, const Color night_bottom) {
+dsl::ImageNode gradient(
+  const Color day_top,
+  const Color day_bottom,
+  const Color night_top,
+  const Color night_bottom
+) {
   return dsl::Image().source(desktop().dark.map([=](const bool dark) {
     using yuri::ui::components::vertical_gradient;
-    return dark ? vertical_gradient(night_top, night_bottom) : vertical_gradient(day_top, day_bottom);
+    return dark ? vertical_gradient(night_top, night_bottom) :
+                  vertical_gradient(day_top, day_bottom);
   }));
 }
 
