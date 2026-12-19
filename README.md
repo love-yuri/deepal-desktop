@@ -42,7 +42,7 @@ build-android.bat
 4. 编译 `android/kotlin/` 下的宿主和平台服务为 `classes.dex`，使用 SDK Platform 的 `optional/android.car.jar` 编译桩
 5. 使用 aapt2 / d8 / zipalign / apksigner 打包并签名 APK
 
-可通过参数指定 ABI 与 API 级别，例如 `build-android.bat -Abi arm64-v8a -ApiLevel 34`。
+默认最低 API 33、目标 API 34。可通过 `build-android.bat -Abi arm64-v8a -ApiLevel 34` 提高原生构建的 API 级别。
 
 ## UI 结构
 

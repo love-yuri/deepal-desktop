@@ -2,7 +2,7 @@
 # First run builds Pixel Journey's native dependencies into build/android-deps.
 param(
   [string]$Abi = "arm64-v8a",
-  [string]$ApiLevel = "34"
+  [string]$ApiLevel = "33"
 )
 
 Set-StrictMode -Version Latest
@@ -14,7 +14,7 @@ $DepsRoot = Join-Path $BuildRoot "android-deps"
 $Downloads = Join-Path $DepsRoot "downloads"
 $Sources = Join-Path $DepsRoot "src"
 $DepsPrefix = Join-Path $DepsRoot "$Abi\install"
-$AppBuildDir = Join-Path $BuildRoot "android-$Abi"
+$AppBuildDir = Join-Path $BuildRoot "android-$Abi-api$ApiLevel"
 $PkgDir = Join-Path $BuildRoot "android-package-$Abi"
 $OutDir = Join-Path $Root "output\android"
 $KotlinVersion = "2.2.21"
@@ -522,7 +522,7 @@ function New-Apk {
     "-I", $PlatformJar,
     "--manifest", (Join-Path $PSScriptRoot "AndroidManifest.xml"),
     "--min-sdk-version", $ApiLevel,
-    "--target-sdk-version", $ApiLevel,
+    "--target-sdk-version", "34",
     "--version-code", "1",
     "--version-name", "1.0",
     "-o", $baseApk,
@@ -612,7 +612,7 @@ try {
   if ($null -eq $Ndk) {
     Fail "Android NDK not found. Set ANDROID_NDK_HOME or install NDK r30+."
   }
-  $PlatformJar = Get-AndroidPlatformJar $Sdk $ApiLevel
+  $PlatformJar = Get-AndroidPlatformJar $Sdk ([Math]::Max(34, [int]$ApiLevel))
   if ($null -eq $PlatformJar) {
     Fail "No Android platform >= android-$ApiLevel with android.jar was found in $Sdk\platforms."
   }
