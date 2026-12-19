@@ -3,8 +3,12 @@ package dev.deepal.desktop
 import android.animation.ValueAnimator
 import android.app.NativeActivity
 import android.content.res.Configuration
+import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Bundle
+import java.io.ByteArrayOutputStream
 import android.system.Os
 import android.view.WindowInsetsController
 import android.window.OnBackInvokedCallback
@@ -16,7 +20,8 @@ class DesktopActivity : NativeActivity() {
     private val closeOverlay = OnBackInvokedCallback { dismissOverlay() }
     private var intercepting = false
     private val status by lazy { StatusSignals(this) }
-    private val map by lazy { MapHost(this) }
+    internal val activityViews = ActivityViews(this)
+    private val apps by lazy { AppHost(this) }
 
     /** 在加载原生库之前准备资源目录。 */
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,6 +35,8 @@ class DesktopActivity : NativeActivity() {
         System.loadLibrary("deepal_desktop")
         super.onCreate(savedInstanceState)
         syncNavigationBar(resources.configuration)
+        // 首帧稳定后再预热本机 ADB，避免和原生桌面初始化抢资源。
+        window.decorView.postDelayed({ if (!isDestroyed) LocalAdb.warmUp(this) }, 1500)
         VehicleData.start(this)
         Climate.start(this)
     }
@@ -46,14 +53,27 @@ class DesktopActivity : NativeActivity() {
         }
     }
 
-    /** 只在主线程更新附属窗口，避免和 NativeActivity 的同步回调互等。 */
-    fun placeMap(left: Int, top: Int, width: Int, height: Int, visible: Boolean): Boolean {
-        runOnUiThread { if (!isDestroyed) map.place(left, top, width, height, visible) }
+    /** 原生布局只在尺寸或交互状态变化时跨 JNI。 */
+    fun placeCard(slot: Int, width: Int, height: Int, interactive: Boolean): Boolean {
+        runOnUiThread {
+            if (!isDestroyed) activityViews.place(slot, width, height, interactive)
+        }
         return true
     }
 
+    external fun cardFrame(slot: Int, token: Long, texture: android.graphics.SurfaceTexture?, event: Int)
+
+    fun cardSample(token: Long, status: Int): Boolean {
+        runOnUiThread { if (!isDestroyed) activityViews.sample(token, status) }
+        return true
+    }
+
+    fun cardTouch(token: Long, action: Int, down: Long, time: Long, points: FloatArray) {
+        runOnUiThread { if (!isDestroyed) activityViews.touch(token, action, down, time, points) }
+    }
+
     /** 用户主动打开独立地图任务。 */
-    fun launchMap(): Boolean = map.launch()
+    fun launchMap(): Boolean = activityViews.launch(ActivityViews.NAVIGATION)
 
     /** 向原生侧报告实际首帧或窗口移除事件。 */
     external fun setMapEmbedded(value: Boolean)
@@ -68,11 +88,17 @@ class DesktopActivity : NativeActivity() {
                 onBackInvokedDispatcher.unregisterOnBackInvokedCallback(closeOverlay)
             }
             intercepting = enabled
+            activityViews.onOverlayChanged(enabled)
         }
         return true
     }
 
     private external fun dismissOverlay()
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        activityViews.onDesktopTopChanged(isTopResumedActivity)
+    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -100,21 +126,40 @@ class DesktopActivity : NativeActivity() {
 
     fun climateCommand(key: String, delta: Int): Boolean = Climate.command(key, delta)
 
+    fun appList(): Array<ByteArray> = apps.list().map { it.toByteArray() }.toTypedArray()
+
+    /** 在后台为应用列表加载图标，不落盘。 */
+    fun appIcon(component: String): ByteArray? = runCatching {
+        val name = ComponentName.unflattenFromString(component) ?: return null
+        val icon = packageManager.getActivityIcon(name)
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, bitmap.width, bitmap.height)
+        icon.draw(Canvas(bitmap))
+        ByteArrayOutputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            it.toByteArray()
+        }
+    }.getOrNull()
+
+    fun selectApp(component: String): Boolean = apps.select(component)
+    fun launchApp(): Boolean = apps.launch()
+    external fun setAppState(value: Int)
+
     override fun onStart() {
         super.onStart()
         status.start()
-        map.resume()
+        activityViews.resume()
     }
 
     override fun onStop() {
         status.stop()
-        map.pause()
+        activityViews.pause()
         super.onStop()
     }
 
     override fun onDestroy() {
         interceptBack(false)
-        map.close()
+        activityViews.close()
         Climate.stop()
         VehicleData.stop()
         super.onDestroy()

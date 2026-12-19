@@ -1,13 +1,21 @@
 export module deepal.sheets;
 
 import std;
+import yuri.core;
+import yuri.platform;
 import yuri.ui;
+import yuri.graphics;
 import deepal.controls;
 import deepal.bar_state;
 import deepal.vehicle_data;
 import deepal.climate;
+import deepal.app_host;
 
 using namespace yuri::ui;
+using yuri::graphics::Color;
+using yuri::graphics::ImagePtr;
+using yuri::graphics::Paint;
+using yuri::platform::MouseButton;
 using layout::Alignment;
 
 export namespace deepal {
@@ -27,6 +35,293 @@ private:
 
 namespace deepal {
 
+constexpr int kAppColumns = 6;                    // 应用网格列数
+constexpr int kAppRows = 3;                       // 应用网格行数
+constexpr int kAppPageSize = kAppColumns * kAppRows; // 每页应用格子数
+constexpr float kAppGap = 14.f;                   // 应用格子间距
+constexpr float kDotSlot = 88.f;                  // 每个页码圆点的触控宽度
+constexpr float kDotRadius = 8.f;                 // 未选中圆点半径
+
+/** 后台加载目录的代次与控件存活标记。 */
+struct AppLoadState {
+  std::atomic<bool> alive {true};          // 控件是否仍存活
+  std::atomic<unsigned> generation {0};    // 当前加载代次，变化后丢弃旧结果
+};
+
+class AppsPager;
+
+/** 应用格子：点击启动应用，按住横向拖动时把位移交给分页器。 */
+class AppCell final : public yuri::ui::components::Button {
+public:
+  /**
+   * 创建应用格子。
+   * @param index 应用在目录中的下标
+   * @param text 显示名称
+   * @param icon 初始图标，空指针表示占位格子
+   * @param pager 所属分页器
+   * @param parent 父控件
+   */
+  AppCell(std::size_t index, std::string text, ImagePtr icon, AppsPager *pager, Widget *parent);
+
+  /** 更新应用图标。 */
+  void set_icon(ImagePtr icon);
+
+protected:
+  /** 记录按下位置并保留按钮按下外观。 */
+  bool on_mouse_press(MouseButton button, float x, float y) override;
+
+  /** 水平移动超过阈值后转为分页拖动。 */
+  bool on_mouse_move(float x, float y) override;
+
+  /** 拖动结束交给分页器吸附，否则按普通点击处理。 */
+  bool on_mouse_release(MouseButton button, float x, float y) override;
+
+  /** 手势被系统取消时结束拖动并恢复外观。 */
+  void on_mouse_cancel(MouseButton button) override;
+
+private:
+  std::size_t index_;       // 应用在目录中的下标
+  AppsPager *pager_;        // 所属分页器
+  Property<ImagePtr> icon_; // 图标来源
+  float press_x_ = 0.f;     // 按下时的窗口横坐标
+  bool dragging_ = false;   // 是否已进入水平拖动
+};
+
+/** 应用分页区域：横向拖动、惯性切页和每页应用网格。 */
+class AppsPager final : public Widget {
+public:
+  /** 创建空分页器。 */
+  explicit AppsPager(Widget *parent);
+
+  /** 取消分页动画。 */
+  ~AppsPager() override;
+
+  /**
+   * 按新的应用目录重建页面与占位格子。
+   * @param catalog 当前可启动的应用
+   */
+  void build(const std::vector<AppEntry> &catalog);
+
+  /**
+   * 更新指定应用的图标。
+   * @param index 应用在目录中的下标
+   * @param icon 解码后的图标
+   */
+  void set_icon(std::size_t index, ImagePtr icon);
+
+  /**
+   * 设置点击应用后的回调。
+   * @param launch 接收应用下标并打开
+   */
+  void set_launch(std::function<void(std::size_t)> launch);
+
+  /**
+   * 设置切到目标页后的回调。
+   * @param changed 接收新的页下标
+   */
+  void set_page_changed(std::function<void(int)> changed);
+
+  /**
+   * 切换到指定页。
+   * @param page 目标页下标
+   */
+  void go_to(int page);
+
+  /**
+   * 开始横向拖动。
+   * @param cursor_x 按下时的窗口横坐标
+   */
+  void begin_drag(float cursor_x);
+
+  /**
+   * 更新拖动位置。
+   * @param cursor_x 当前窗口横坐标
+   */
+  void drag_to(float cursor_x);
+
+  /**
+   * 松手并按速度惯性吸附到目标页。
+   * @param cursor_x 松手时的窗口横坐标
+   */
+  void end_drag(float cursor_x);
+
+  /** 取消拖动并回到当前页。 */
+  void cancel_drag();
+
+  /** 获取页数量。 */
+  [[nodiscard]] int page_count() const noexcept;
+
+  /** 获取当前页下标。 */
+  [[nodiscard]] int current_page() const noexcept;
+
+  /** 按分页位置摆放页面并布局应用格子。 */
+  void layout_children() override;
+
+  /**
+   * 裁剪并绘制相邻页面。
+   * @param canvas 目标画布
+   */
+  void render(yuri::graphics::Canvas *canvas) override;
+
+private:
+  friend class AppCell;
+
+  /**
+   * 点击有效应用后交给外部打开。
+   * @param index 应用在目录中的下标
+   */
+  void activate(std::size_t index);
+
+  /**
+   * 按目标页启动惯性吸附动画。
+   * @param target 目标位置，单位为页
+   */
+  void advance_to(float target);
+
+  /**
+   * 直接设置显示位置并触发布局。
+   * @param position 目标位置，单位为页
+   */
+  void set_position(float position);
+
+  /** 推进吸附动画。 */
+  void advance_position(float position);
+
+  /**
+   * 计算橡皮筋边界阻力后的显示位置。
+   * @param raw 未加阻力的原始位置
+   */
+  [[nodiscard]] float resisted(float raw) const noexcept;
+
+  std::vector<Widget *> pages_;             // 每页的应用网格容器
+  std::vector<AppCell *> cells_;            // 按页排列的应用格子和占位格子
+  std::function<void(std::size_t)> launch_; // 点击应用回调
+  std::function<void(int)> page_changed_;   // 页码变化回调
+  std::size_t catalog_size_ = 0;            // 实际应用数量
+  int current_ = 0;                         // 当前页下标
+  float position_ = 0.f;                    // 当前显示位置，单位为页
+  float drag_raw_ = 0.f;                    // 未加阻力的拖动位置
+  float drag_last_x_ = 0.f;                 // 上次指针横坐标
+  float drag_velocity_ = 0.f;               // 最近拖动速度，单位页/秒
+  std::chrono::steady_clock::time_point drag_time_ {}; // 上次采样时刻
+  bool dragging_ = false;                   // 是否正在拖动
+};
+
+/** 页码圆点：每页一个点，选中项拉长为胶囊并弹性滑动。 */
+class PageDots final : public MouseWidget {
+public:
+  /** 创建空页码条。 */
+  explicit PageDots(Widget *parent);
+
+  /** 取消圆点动画。 */
+  ~PageDots() override;
+
+  /**
+   * 设置页数并重建圆点宽度。
+   * @param count 总页数
+   */
+  void set_pages(int count);
+
+  /**
+   * 选中指定页。
+   * @param active 页下标
+   */
+  void set_active(int active);
+
+  /**
+   * 设置点击圆点后的回调。
+   * @param selected 接收目标页下标
+   */
+  void set_selected(std::function<void(int)> selected);
+
+protected:
+  /**
+   * 绘制未选中的圆点和选中胶囊。
+   * @param canvas 已切换到本地坐标的画布
+   */
+  void paint(yuri::graphics::Canvas *canvas) override;
+
+  /** 记录按下的圆点。 */
+  bool on_mouse_press(MouseButton button, float x, float y) override;
+
+  /** 在同一圆点上松开时切换到该页。 */
+  bool on_mouse_release(MouseButton button, float x, float y) override;
+
+  /** 取消按压状态。 */
+  void on_mouse_cancel(MouseButton button) override;
+
+private:
+  /** 推进圆点位置动画。 */
+  void advance_marker(float position);
+
+  int count_ = 0;                    // 总页数
+  int active_ = 0;                   // 当前页下标
+  int pressed_ = -1;                 // 按下的圆点下标
+  float marker_ = 0.f;               // 选中胶囊的动画位置
+  std::function<void(int)> selected_; // 点击圆点回调
+};
+
+/** 应用列表容器：异步加载目录与图标，并切换加载、列表和空状态。 */
+class AppsPanel final : public Widget {
+public:
+  /** 创建应用列表容器。 */
+  explicit AppsPanel(Widget *parent);
+
+  /** 使后台结果失效。 */
+  ~AppsPanel() override;
+
+private:
+  /** 页面显示状态。 */
+  enum class State { Idle, Loading, Ready, Empty };
+
+  /** 打开时在后台刷新应用目录。 */
+  void start_load();
+
+  /**
+   * 接收后台列出的应用并重建界面。
+   * @param generation 发起加载时的代次
+   * @param catalog 新的应用目录
+   */
+  void on_catalog(unsigned generation, std::vector<AppEntry> catalog);
+
+  /**
+   * 在后台分批加载应用图标。
+   * @param generation 当前加载代次
+   * @param catalog 需要加载图标的目录
+   */
+  void start_icons(unsigned generation, const std::vector<AppEntry> &catalog);
+
+  /**
+   * 打开选中的应用。
+   * @param index 应用在目录中的下标
+   */
+  void launch(std::size_t index);
+
+  /** 根据状态切换三个视图。 */
+  void apply_state();
+
+  /**
+   * 同步页码圆点。
+   * @param page 当前页下标
+   */
+  void on_page_changed(int page);
+
+  State state_ = State::Idle;          // 当前显示状态
+  bool active_ = false;                // 是否正在显示全部应用
+  bool icons_loaded_ = false;          // 当前目录图标是否加载完毕
+  std::vector<AppEntry> catalog_;      // 最近一次读取的应用目录
+  Widget *loading_ = nullptr;          // 加载提示层
+  Widget *ready_ = nullptr;            // 分页区域
+  Widget *empty_ = nullptr;            // 空状态层
+  AppsPager *pager_ = nullptr;         // 应用分页器
+  PageDots *dots_ = nullptr;           // 页码圆点
+  std::shared_ptr<AppLoadState> load_; // 后台加载代次与存活标记
+};
+
+} // namespace deepal
+
+namespace deepal {
+
 ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = bar_state().sheet;
   const auto title = sheet.map([](const Sheet current) {
@@ -37,6 +332,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
     return label(text, 30).height(60).content_align(Alignment::CenterLeft).visible(bar_state().sheet == current);
   };
   const auto width = sheet.map([](const Sheet current) {
+    if (current == Sheet::Apps) return 1680.f;
     if (current == Sheet::Debug || current == Sheet::Climate) return 1380.f;
     return 740.f;
   });
@@ -49,7 +345,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         ),
         message(Sheet::Notifications, "通知服务尚未接入"),
         message(Sheet::Profile, "驾驶员资料尚未接入"),
-        message(Sheet::Phone, "蓝牙电话尚未连接"),
+        message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),
         diagnostics(), climate(), apps()
       )
@@ -141,16 +437,472 @@ dsl::Create ControlSheets::climate() {
 }
 
 dsl::Create ControlSheets::apps() {
-  const auto row = [](const std::string_view text, std::function<void()> action) {
-    return tap(std::move(action), dsl::Border().radius(24).background(tone(0x1a516b8f, 0x1ebec8de))(label(text, 30))).height(88);
-  };
-  const auto command = [](const std::string_view key) {
-    return [key] { bar_state().close(); desktop().command(std::string(key)); };
-  };
-  return dsl::VBox(14).visible(bar_state().sheet == Sheet::Apps)(
-    row("车辆控制", command("@vehicle")), row("打开导航", command("@map")), row("播放队列", command("@music")),
-    row("蓝牙电话", [] { bar_state().open(Sheet::Phone); }), row("双区空调", [] { bar_state().open(Sheet::Climate); })
-  ).take();
+  return dsl::Component<AppsPanel>()
+    .visible(bar_state().sheet.map([](const Sheet current) { return current == Sheet::Apps; }))
+    .take();
+}
+
+AppCell::AppCell(
+  const std::size_t index,
+  std::string text,
+  ImagePtr icon,
+  AppsPager *const pager,
+  Widget *const parent
+) : Button("", parent), index_(index), pager_(pager), icon_(std::move(icon)) {
+  set_style(touch_style());
+  set_layout(new layout::LayersLayout());
+  // 与底栏入口一致的图标、字号和按压缩放；空白格子保留图标位置以维持网格行高。
+  dsl::mount_into(*this, dsl::VBox(10).center()(
+    dsl::Image().source(icon_).fixed_size(96.f, 96.f).center(),
+    label(text, 26.f).font(desktop_font(26.f, false, false)).fixed_size(245.f, 42.f)
+  ));
+  connect(clicked, [this] { if (pager_ != nullptr) pager_->activate(index_); });
+}
+
+void AppCell::set_icon(ImagePtr icon) {
+  icon_ = std::move(icon);
+}
+
+bool AppCell::on_mouse_press(const MouseButton button, const float x, const float y) {
+  if (button != MouseButton::Left || !enabled()) return false;
+  press_x_ = window().cursor_position().x;
+  dragging_ = false;
+  return Button::on_mouse_press(button, x, y);
+}
+
+bool AppCell::on_mouse_move(const float x, const float y) {
+  if (!is_pressed(MouseButton::Left)) return Button::on_mouse_move(x, y);
+  const float cursor_x = window().cursor_position().x;
+  if (!dragging_) {
+    if (std::abs(cursor_x - press_x_) < 12.f) return true;
+    dragging_ = true;
+    if (pager_ != nullptr) pager_->begin_drag(press_x_);
+  }
+  if (pager_ != nullptr) pager_->drag_to(cursor_x);
+  return true;
+}
+
+bool AppCell::on_mouse_release(const MouseButton button, const float x, const float y) {
+  if (button != MouseButton::Left) return false;
+  if (dragging_) {
+    dragging_ = false;
+    if (pager_ != nullptr) pager_->end_drag(window().cursor_position().x);
+    update_visual_state();
+    return true;
+  }
+  return Button::on_mouse_release(button, x, y);
+}
+
+void AppCell::on_mouse_cancel(const MouseButton button) {
+  if (dragging_) {
+    dragging_ = false;
+    if (pager_ != nullptr) pager_->cancel_drag();
+  }
+  Button::on_mouse_cancel(button);
+}
+
+AppsPager::AppsPager(Widget *parent) : Widget(parent) {
+}
+
+AppsPager::~AppsPager() {
+  animation_manager->cancel(this);
+}
+
+void AppsPager::build(const std::vector<AppEntry> &catalog) {
+  animation_manager->cancel(this);
+  for (auto *const page : pages_) remove_widget(page);
+  pages_.clear();
+  cells_.clear();
+  catalog_size_ = catalog.size();
+  current_ = 0;
+  position_ = 0.f;
+  dragging_ = false;
+  drag_velocity_ = 0.f;
+  const int count = static_cast<int>((catalog.size() + static_cast<std::size_t>(kAppPageSize) - 1) / static_cast<std::size_t>(kAppPageSize));
+  const auto placeholder = image("icons/apps");
+  pages_.reserve(static_cast<std::size_t>(std::max(0, count)));
+  cells_.reserve(static_cast<std::size_t>(std::max(0, count)) * static_cast<std::size_t>(kAppPageSize));
+  for (int page_index = 0; page_index < count; ++page_index) {
+    auto *const page = new Widget(this);
+    page->set_layout(new layout::UniformGridLayout(kAppColumns, kAppGap));
+    pages_.push_back(page);
+    for (int slot = 0; slot < kAppPageSize; ++slot) {
+      const std::size_t index = static_cast<std::size_t>(page_index * kAppPageSize + slot);
+      std::string name;
+      ImagePtr icon;
+      if (index < catalog.size()) {
+        const auto &entry = catalog[index];
+        name = entry.label.empty() ? entry.component : entry.label;
+        icon = placeholder;
+      }
+      cells_.push_back(new AppCell(index, std::move(name), std::move(icon), this, page));
+    }
+  }
+  mark_layout_dirty();
+}
+
+void AppsPager::set_icon(const std::size_t index, ImagePtr icon) {
+  if (index < catalog_size_ && index < cells_.size()) cells_[index]->set_icon(std::move(icon));
+}
+
+void AppsPager::set_launch(std::function<void(std::size_t)> launch) {
+  launch_ = std::move(launch);
+}
+
+void AppsPager::set_page_changed(std::function<void(int)> changed) {
+  page_changed_ = std::move(changed);
+}
+
+int AppsPager::page_count() const noexcept {
+  return static_cast<int>(pages_.size());
+}
+
+int AppsPager::current_page() const noexcept {
+  return current_;
+}
+
+void AppsPager::activate(const std::size_t index) {
+  if (index >= catalog_size_ || !launch_) return;
+  launch_(index);
+}
+
+void AppsPager::go_to(const int page) {
+  if (pages_.empty()) return;
+  const int target_page = std::clamp(page, 0, static_cast<int>(pages_.size()) - 1);
+  const bool changed = target_page != current_;
+  current_ = target_page;
+  if (changed && page_changed_) page_changed_(current_);
+  advance_to(static_cast<float>(current_));
+}
+
+void AppsPager::begin_drag(const float cursor_x) {
+  if (pages_.empty()) return;
+  animation_manager->cancel(this);
+  dragging_ = true;
+  drag_raw_ = position_;
+  drag_last_x_ = cursor_x;
+  drag_velocity_ = 0.f;
+  drag_time_ = std::chrono::steady_clock::now();
+}
+
+void AppsPager::drag_to(const float cursor_x) {
+  if (!dragging_ || pages_.empty()) return;
+  const auto now = std::chrono::steady_clock::now();
+  const float dt = std::chrono::duration<float>(now - drag_time_).count();
+  const float dx = cursor_x - drag_last_x_;
+  drag_last_x_ = cursor_x;
+  drag_time_ = now;
+  if (dt > 0.0005f) {
+    // 负位移表示手指向左，内容向前翻页；平滑瞬时速度减少松手时的抖动。
+    const float instant = -(dx / std::max(1.f, width_)) / dt;
+    drag_velocity_ = std::clamp(drag_velocity_ * 0.6f + instant * 0.4f, -10.f, 10.f);
+  }
+  drag_raw_ -= dx / std::max(1.f, width_);
+  set_position(resisted(drag_raw_));
+}
+
+void AppsPager::end_drag(const float cursor_x) {
+  (void)cursor_x;
+  if (!dragging_) return;
+  dragging_ = false;
+  const auto now = std::chrono::steady_clock::now();
+  // 松手前已停顿则不带速度，避免旧速度让页面多翻一页。
+  if (std::chrono::duration<float>(now - drag_time_).count() > 0.08f) drag_velocity_ = 0.f;
+  const int last_page = static_cast<int>(pages_.size()) - 1;
+  if (last_page <= 0) {
+    if (page_changed_) page_changed_(0);
+    advance_to(0.f);
+    return;
+  }
+  const float projected = drag_raw_ + drag_velocity_ * 0.32f;
+  const int target = std::clamp(static_cast<int>(std::lround(projected)), 0, last_page);
+  const bool changed = target != current_;
+  current_ = target;
+  if (changed && page_changed_) page_changed_(current_);
+  advance_to(static_cast<float>(current_));
+}
+
+void AppsPager::cancel_drag() {
+  if (!dragging_) return;
+  dragging_ = false;
+  advance_to(static_cast<float>(current_));
+}
+
+float AppsPager::resisted(const float raw) const noexcept {
+  const float last_page = static_cast<float>(std::max<std::size_t>(0, pages_.size() - 1));
+  if (raw < 0.f) return raw * 0.35f;
+  if (raw > last_page) return last_page + (raw - last_page) * 0.35f;
+  return raw;
+}
+
+void AppsPager::set_position(const float position) {
+  position_ = position;
+  mark_layout_dirty();
+}
+
+void AppsPager::advance_position(const float position) {
+  set_position(position);
+}
+
+void AppsPager::advance_to(const float target) {
+  const float distance = std::abs(target - position_);
+  if (distance <= 0.001f) {
+    animation_manager->cancel(this);
+    set_position(target);
+    return;
+  }
+  animation_manager->cancel(this);
+  if (desktop().reduce_motion) {
+    set_position(target);
+    return;
+  }
+  const float duration = std::clamp(220.f + 180.f * distance, 220.f, 460.f);
+  start_animation<&AppsPager::advance_position>(position_, target, duration, animation::CubicBezier(.22f, 1.f, .36f, 1.f));
+}
+
+void AppsPager::layout_children() {
+  const float page_width = std::max(1.f, width_);
+  for (std::size_t index = 0; index < pages_.size(); ++index) {
+    pages_[index]->apply_layout_geometry(yuri::graphics::Rect::make_xywh(
+      static_cast<float>(index) * page_width - position_ * page_width, 0.f, page_width, height_));
+  }
+  Widget::layout_children();
+}
+
+void AppsPager::render(yuri::graphics::Canvas *const canvas) {
+  if (pages_.empty()) return;
+  canvas->save();
+  canvas->translate(x_, y_);
+  canvas->clip_rect(local_bounds());
+  for (auto *const page : pages_) {
+    if (page->visible()) page->render(canvas);
+  }
+  canvas->restore();
+}
+
+PageDots::PageDots(Widget *parent) : MouseWidget(parent) {
+  set_preferred_size(0.f, kDotSlot);
+}
+
+PageDots::~PageDots() {
+  animation_manager->cancel(this);
+}
+
+void PageDots::set_pages(const int count) {
+  count_ = std::max(0, count);
+  active_ = std::clamp(active_, 0, std::max(0, count_ - 1));
+  marker_ = static_cast<float>(active_);
+  pressed_ = -1;
+  animation_manager->cancel(this);
+  set_preferred_size(static_cast<float>(count_) * kDotSlot, kDotSlot);
+  request_repaint();
+}
+
+void PageDots::set_active(const int active) {
+  if (count_ <= 0) return;
+  const int next = std::clamp(active, 0, count_ - 1);
+  if (next == active_ && marker_ == static_cast<float>(next)) return;
+  active_ = next;
+  if (desktop().reduce_motion) {
+    animation_manager->cancel(this);
+    advance_marker(static_cast<float>(active_));
+    return;
+  }
+  start_animation<&PageDots::advance_marker>(marker_, static_cast<float>(active_), 360.f, animation::CubicBezier(.2f, 1.34f, .34f, 1.f));
+}
+
+void PageDots::set_selected(std::function<void(int)> selected) {
+  selected_ = std::move(selected);
+}
+
+void PageDots::advance_marker(const float position) {
+  marker_ = position;
+  request_repaint();
+}
+
+void PageDots::paint(yuri::graphics::Canvas *const canvas) {
+  if (count_ <= 0) return;
+  const bool dark = desktop().dark.get();
+  Paint idle;
+  idle.set_color(dark ? 0xff8194ad : 0xff6f8298);
+  Paint active;
+  active.set_color(dark ? 0xff77baff : 0xff115fcc);
+  const float center_y = height() * 0.5f;
+  for (int index = 0; index < count_; ++index) {
+    const float center_x = static_cast<float>(index) * kDotSlot + kDotSlot * 0.5f;
+    canvas->draw_circle(center_x, center_y, kDotRadius, idle);
+  }
+  const float marker_x = marker_ * kDotSlot + kDotSlot * 0.5f;
+  canvas->draw_round_rect(
+    yuri::graphics::Rect::make_xywh(marker_x - 24.f, center_y - kDotRadius, 48.f, kDotRadius * 2.f),
+    kDotRadius, kDotRadius, active
+  );
+}
+
+bool PageDots::on_mouse_press(const MouseButton button, const float x, const float y) {
+  (void)y;
+  if (button != MouseButton::Left || count_ <= 0) return false;
+  const int index = static_cast<int>(std::floor(x / kDotSlot));
+  if (index < 0 || index >= count_) return false;
+  pressed_ = index;
+  return true;
+}
+
+bool PageDots::on_mouse_release(const MouseButton button, const float x, const float y) {
+  (void)y;
+  if (button != MouseButton::Left) return false;
+  const int pressed = std::exchange(pressed_, -1);
+  if (pressed < 0) return true;
+  const int index = static_cast<int>(std::floor(x / kDotSlot));
+  if (index == pressed && selected_) selected_(index);
+  return true;
+}
+
+void PageDots::on_mouse_cancel(const MouseButton button) {
+  (void)button;
+  pressed_ = -1;
+}
+
+AppsPanel::AppsPanel(Widget *parent) : Widget(parent), load_(std::make_shared<AppLoadState>()) {
+  set_preferred_height(684.f);
+  set_layout(new layout::LayersLayout());
+  loading_ = dsl::mount_into(*this, dsl::VBox(24).center()(
+    icon("apps", 96.f, style::kInk, style::kInkDark).center(),
+    label("正在加载应用…", style::kBody, style::kSecondary, style::kSecondaryDark).height(52.f)
+  ));
+  ready_ = dsl::mount_into(*this, dsl::VBox(20.f)(
+    dsl::custom([this](Widget &parent) -> Widget * {
+      pager_ = new AppsPager(&parent);
+      pager_->set_launch([this](const std::size_t index) { launch(index); });
+      pager_->set_page_changed([this](const int page) { on_page_changed(page); });
+      return pager_;
+    }).height(576.f),
+    dsl::custom([this](Widget &parent) -> Widget * {
+      dots_ = new PageDots(&parent);
+      dots_->set_selected([this](const int page) { if (pager_ != nullptr) pager_->go_to(page); });
+      return dots_;
+    }).height(kDotSlot).halignment(layout::HorizontalAlignment::Center)
+  ));
+  empty_ = dsl::mount_into(*this, dsl::VBox(24).center()(
+    icon("apps", 96.f, style::kSecondary, style::kSecondaryDark).center(),
+    label("没有可启动的应用", style::kBody, style::kSecondary, style::kSecondaryDark).height(52.f)
+  ));
+  apply_state();
+  // 每次进入全部应用都先显示界面，再在后台刷新目录；旧结果按代次丢弃。
+  const auto active = combine(desktop().modal, bar_state().sheet, [](const bool open, const Sheet sheet) {
+    return open && sheet == Sheet::Apps;
+  });
+  bind(active, [this](const bool shown) {
+         if (shown == active_) return;
+         active_ = shown;
+         if (shown) {
+           start_load();
+         } else {
+           ++load_->generation;
+         }
+       });
+}
+
+AppsPanel::~AppsPanel() {
+  load_->alive = false;
+  ++load_->generation;
+}
+
+void AppsPanel::start_load() {
+  const unsigned generation = ++load_->generation;
+  if (state_ == State::Idle) {
+    state_ = State::Loading;
+    apply_state();
+  }
+  const std::weak_ptr<AppLoadState> weak = load_;
+  // 后台只调用 JNI 查询；回到 UI 线程后再次核对代次与控件存活。
+  yuri::thread_manager->post([this, weak, generation] {
+    const auto state = weak.lock();
+    if (!state || !state->alive.load() || state->generation.load() != generation) return;
+    auto catalog = AppHost::list();
+    dispatcher.post([this, weak, generation, catalog = std::move(catalog)]() mutable {
+      const auto live = weak.lock();
+      if (!live || !live->alive.load() || live->generation.load() != generation) return;
+      on_catalog(generation, std::move(catalog));
+    });
+  });
+}
+
+void AppsPanel::on_catalog(const unsigned generation, std::vector<AppEntry> catalog) {
+  const bool same = catalog.size() == catalog_.size()
+    && std::ranges::equal(catalog, catalog_, [](const AppEntry &left, const AppEntry &right) {
+         return left.label == right.label && left.component == right.component;
+       });
+  if (!same || state_ == State::Idle || state_ == State::Loading) {
+    catalog_ = std::move(catalog);
+    icons_loaded_ = false;
+    if (catalog_.empty()) {
+      state_ = State::Empty;
+      pager_->build(catalog_);
+      dots_->set_pages(0);
+      apply_state();
+      return;
+    }
+    state_ = State::Ready;
+    pager_->build(catalog_);
+    dots_->set_pages(pager_->page_count());
+    dots_->set_active(pager_->current_page());
+    apply_state();
+    start_icons(generation, catalog_);
+    return;
+  }
+  if (state_ == State::Ready && !icons_loaded_) start_icons(generation, catalog_);
+}
+
+void AppsPanel::start_icons(const unsigned generation, const std::vector<AppEntry> &catalog) {
+  // 每行六个图标加载完就交回界面，先显示的应用不必等待整页图标。
+  constexpr std::size_t kBatch = static_cast<std::size_t>(kAppColumns);
+  const std::weak_ptr<AppLoadState> weak = load_;
+  auto entries = catalog;
+  yuri::thread_manager->post([this, weak, generation, entries = std::move(entries)]() mutable {
+    for (std::size_t start = 0; start < entries.size(); start += kBatch) {
+      const auto state = weak.lock();
+      if (!state || !state->alive.load() || state->generation.load() != generation) return;
+      std::vector<std::pair<std::size_t, ImagePtr>> loaded;
+      const std::size_t end = std::min(entries.size(), start + kBatch);
+      for (std::size_t index = start; index < end; ++index) {
+        if (!state->alive.load() || state->generation.load() != generation) return;
+        const auto png = AppHost::icon(entries[index].component);
+        if (png.empty()) continue;
+        if (auto image = yuri::graphics::Image::from_encoded(png)) {
+          loaded.emplace_back(index, std::move(image));
+        }
+      }
+      if (loaded.empty()) continue;
+      dispatcher.post([this, weak, generation, loaded = std::move(loaded)]() mutable {
+        const auto live = weak.lock();
+        if (!live || !live->alive.load() || live->generation.load() != generation) return;
+        for (auto &[index, icon] : loaded) pager_->set_icon(index, std::move(icon));
+      });
+    }
+    dispatcher.post([this, weak, generation] {
+      const auto live = weak.lock();
+      if (!live || !live->alive.load() || live->generation.load() != generation) return;
+      icons_loaded_ = true;
+    });
+  });
+}
+
+void AppsPanel::launch(const std::size_t index) {
+  if (index >= catalog_.size()) return;
+  const AppEntry entry = catalog_[index];
+  desktop().command("@dismiss");
+  if (desktop().open_app) desktop().open_app(entry);
+}
+
+void AppsPanel::apply_state() {
+  if (loading_ != nullptr) loading_->set_visible(state_ == State::Loading);
+  if (ready_ != nullptr) ready_->set_visible(state_ == State::Ready);
+  if (empty_ != nullptr) empty_->set_visible(state_ == State::Empty);
+}
+
+void AppsPanel::on_page_changed(const int page) {
+  if (dots_ != nullptr) dots_->set_active(page);
 }
 
 } // namespace deepal

@@ -19,6 +19,7 @@ import deepal.dock;
 import deepal.sheets;
 import deepal.vehicle_data;
 import deepal.map_host;
+import deepal.app_host;
 import deepal.climate;
 import deepal.popup;
 
@@ -123,6 +124,7 @@ Cockpit::Cockpit(Widget *parent) : Widget(parent) {
 #endif
   sync_appearance();
   state.vehicle.set(source_.snapshot());
+  state.open_app = [this](const AppEntry &app) { deck_->open_app(app); };
   state.command = [this](std::string command) { perform(std::move(command)); };
   dsl::Layers()(
     dsl::Image().source(state.dark.map([](const bool dark) { return image(dark ? "halo-dark" : "halo-light"); })),
@@ -168,6 +170,7 @@ Cockpit::~Cockpit() {
   dismiss_overlay = {};
 #endif
   desktop().command = {};
+  desktop().open_app = {};
   yuri::timer::cancel(timer_);
   if (dismiss_) yuri::timer::cancel(*dismiss_);
 }
@@ -195,7 +198,11 @@ dsl::Create Cockpit::layout_menu() {
       )
     ), 24.f).fixed_size(660, 88);
   };
-  const auto action = deck_->selected.map([](const Panel panel) {
+  const auto action = combine(deck_->selected, deck_->app_title, [](const Panel panel, const std::string &app) {
+    if (panel == Player && !app.empty()) return std::string("独立打开应用");
+#ifdef __ANDROID__
+    if (panel == Player) return std::string("打开音乐");
+#endif
     constexpr std::string_view kTitles[] = {"车辆信息", "打开导航", "播放队列"};
     return std::string(kTitles[panel]);
   });
@@ -211,6 +218,10 @@ dsl::Create Cockpit::layout_menu() {
         row(Mode::Full, "全屏"),
         tap([this, close] {
           close();
+          if (deck_->selected.get() == Player && !deck_->app_title.get().empty()) {
+            if (!AppHost::launch()) perform("应用无法启动");
+            return;
+          }
           constexpr std::string_view kActions[] = {"@vehicle", "@map", "@music"};
           perform(std::string(kActions[deck_->selected.get()]));
         }, dsl::Border().radius(24).background(style::surface())(label(action, 32, style::kLink, style::kLinkDark, true)), 24.f).fixed_size(660, 88)
@@ -235,9 +246,23 @@ void Cockpit::perform(std::string command) {
     if (desktop().modal.get() && controls_) controls_->dismiss();
     else if (deck_->menu.get() && layout_) layout_->dismiss();
   }
-  else if (command == "@home") deck_->select(Garage, Mode::Triple);
+  else if (command == "@home") deck_->home();
   else if (command == "@vehicle") deck_->select(Garage, Mode::Full);
-  else if (command == "@music") deck_->show_queue();
+  else if (command == "@openMusic") {
+    const auto apps = AppHost::list();
+    for (const auto prefix : {"com.tinnove.qqmusic/", "com.tencent.qqmusiccar/", "com.tencent.qqmusic/", "com.netease.cloudmusic/"}) {
+      const auto found = std::ranges::find_if(apps, [prefix](const AppEntry &entry) { return entry.component.starts_with(prefix); });
+      if (found != apps.end()) return deck_->open_app(*found);
+    }
+    bar_state().open(Sheet::Apps);
+  }
+  else if (command == "@music") {
+#ifdef __ANDROID__
+    perform("@openMusic");
+#else
+    deck_->show_queue();
+#endif
+  }
   else if (command == "@seats") {
 #ifdef __ANDROID__
     if (invoke_host("openClimateSettings", "()Z", nullptr)) return;

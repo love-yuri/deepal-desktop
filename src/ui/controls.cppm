@@ -5,6 +5,7 @@ import yuri.core;
 import yuri.graphics;
 import yuri.ui;
 import deepal.vehicle_data;
+import deepal.app_host;
 
 namespace dsl = yuri::ui::dsl;
 using yuri::graphics::Color;
@@ -19,6 +20,7 @@ struct DesktopState {
   yuri::ui::Property<bool> dark { false };        // 当前主题
   yuri::ui::Property<VehicleData> vehicle;        // 平台快照
   yuri::ui::Property<bool> modal { false };       // 控制栏弹层状态
+  std::function<void(const AppEntry &)> open_app; // 应用选择
   std::function<void(std::string)> command;       // 桌面动作和短提示
 };
 

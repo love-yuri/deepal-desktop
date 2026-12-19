@@ -1,0 +1,269 @@
+module;
+#ifdef __ANDROID__
+#include <android/input.h>
+#include <android/surface_texture.h>
+#include <android/surface_texture_jni.h>
+#endif
+
+export module deepal.display_card;
+
+#ifdef __ANDROID__
+import std;
+import yuri.core;
+import yuri.ui;
+import yuri.graphics;
+import yuri.platform.android;
+import deepal.android_host;
+
+namespace deepal {
+
+using yuri::graphics::Image;
+using yuri::graphics::ImagePtr;
+using yuri::ui::Widget;
+using FrameResult = Image::External::Frame;
+
+/** 原生线程独占的缓冲队列消费者。令牌隔离应用切换与上下文重建前的回调。 */
+struct CardStream {
+  std::shared_ptr<ASurfaceTexture> surface;
+  jlong token = 0;
+  std::array<float, 16> transform {};
+  bool attached = false;
+  bool pending = false;
+  bool has_frame = false;
+  bool probe = false;
+  bool live = false;
+  bool failed = false;
+
+  /**
+   * 仅发送首帧、低频采样及渲染错误，不传输像素。
+   * @param status 非黑为 1，黑帧为 0，失败为 -1，上下文重建为 -2
+   */
+  void report(int status) {
+    if (status < 0) failed = true;
+    if (status == 1) live = true;
+    const jvalue args[] = { { .j = token }, { .i = status } };
+    invoke_host("cardSample", "(JI)Z", args);
+  }
+
+  /**
+   * 在当前 EGL 上下文中消费最新一帧，静止时重用上次纹理。
+   * @param texture 渲染器分配的外部纹理名
+   * @param fresh 首次使用此上下文
+   * @param matrix 输出纹理坐标变换
+   */
+  FrameResult acquire(unsigned texture, bool fresh, std::array<float, 16> &matrix) {
+    if (failed) return FrameResult::Skip;
+    if (fresh && attached) {
+      report(-2);
+      return FrameResult::Skip;
+    }
+    if (!texture || (!attached && ASurfaceTexture_attachToGLContext(surface.get(), texture) != 0)) {
+      report(-1);
+      return FrameResult::Skip;
+    }
+    attached = true;
+    const bool update = std::exchange(pending, false);
+    if (update) {
+      if (ASurfaceTexture_updateTexImage(surface.get()) != 0) {
+        report(-1);
+        return FrameResult::Skip;
+      }
+      ASurfaceTexture_getTransformMatrix(surface.get(), transform.data());
+      has_frame = true;
+    }
+    matrix = transform;
+    if (probe && has_frame) {
+      probe = false;
+      return FrameResult::Probe;
+    }
+    return live ? FrameResult::Draw : FrameResult::Skip;
+  }
+};
+
+/** 每个槽位只有一张卡片，所有控件指针只在原生事件循环线程使用。 */
+export class DisplayCard final : public Widget {
+public:
+  /**
+   * @param slot 导航为 0，选中的应用为 1
+   * @param parent 卡片容器
+   */
+  DisplayCard(int slot, Widget *parent) : Widget(parent), slot_(slot) {
+    cards_[slot] = this;
+    yuri::platform::android::touch_filter = route;
+  }
+
+  ~DisplayCard() override {
+    cards_[slot_] = nullptr;
+    if (!cards_[0] && !cards_[1]) {
+      yuri::platform::android::touch_filter = {};
+      capture_ = -1;
+    }
+  }
+
+  /** 清理上一应用画面，避免快速切换时显示旧内容。 */
+  void clear() {
+    stream_.reset();
+    image_.reset();
+    area_ = {};
+    output_ = {};
+    request_repaint();
+  }
+
+  /**
+   * @param canvas 目标画布，继承父级的缩放、裁剪和不透明度
+   */
+  void render(yuri::graphics::Canvas *canvas) override {
+    if (image_)
+      canvas->draw_image_rect(image_, yuri::graphics::Rect::make_xywh(x(), y(), width(), height()));
+  }
+
+  /**
+   * 布局不稳定时保留纹理和原分辨率，暂停接受新的手势。
+   * @param left 内容物理横坐标
+   * @param top 内容物理纵坐标
+   * @param width 物理宽度
+   * @param height 物理高度
+   * @param enabled 布局已稳定且无模态遮罩
+   * @param opening 用户已选择应用时的目标宽度，仅用于首次展开
+   */
+  void place(int left, int top, int width, int height, bool enabled, int opening) {
+    on_screen_ = width > 0 && height > 0;
+    const bool interactive = enabled && on_screen_;
+    const auto output_width = interactive ? width : opening;
+    const auto next = output_width > 0 && height > 0 ? std::array { output_width, height, int(interactive) }
+                                                      : std::array<int, 3> {};
+    if (output_ != next) {
+      area_ = {};
+      const jvalue args[] = { { .i = slot_ }, { .i = next[0] }, { .i = next[1] },
+                              { .z = static_cast<jboolean>(interactive) } };
+      if (!invoke_host("placeCard", "(IIIZ)Z", args)) return;
+      output_ = next;
+    }
+    area_ = interactive ? std::array { left, top, width, height } : std::array<int, 4> {};
+  }
+
+  /** 在原生事件线程接收当前槽位的纹理及帧通知。 */
+  static void notify(int slot, jlong token, std::shared_ptr<ASurfaceTexture> surface, int event) {
+    if (slot < 0 || slot >= 2) return;
+    auto *card = cards_[slot];
+    if (!card) return;
+    auto &stream = card->stream_;
+    if (surface) {
+      stream = std::make_shared<CardStream>(std::move(surface), token);
+      card->image_ = Image::from_external(
+        { [stream](auto texture, bool fresh, auto &matrix) {
+           return stream->acquire(texture, fresh, matrix);
+         },
+          [stream](bool visible) {
+            stream->report(visible ? 1 : 0);
+          } }
+      );
+    } else if (!stream || token != stream->token) {
+      return;
+    } else if (event == 0) {
+      stream.reset();
+      card->image_.reset();
+    } else if (event == 1) {
+      if (stream->pending) return;
+      stream->pending = true;
+    } else {
+      stream->probe = true;
+    }
+    if (card->on_screen_) card->request_repaint();
+  }
+
+private:
+  /** 在首指按下时确定目标，后续所有指针和取消事件均归同一会话。 */
+  static bool route(const AInputEvent *event, int ox, int oy) {
+    if ((AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) != AINPUT_SOURCE_TOUCHSCREEN)
+      return false;
+    const int action = AMotionEvent_getAction(event);
+    const int masked = action & AMOTION_EVENT_ACTION_MASK;
+    const auto count = AMotionEvent_getPointerCount(event);
+    if (masked == AMOTION_EVENT_ACTION_DOWN && count) {
+      capture_ = -1;
+      for (auto *card : cards_) {
+        if (!card || !card->stream_ || !card->stream_->live) continue;
+        const auto [left, top, w, h] = card->area_;
+        const float x = AMotionEvent_getX(event, 0) - ox - left;
+        const float y = AMotionEvent_getY(event, 0) - oy - top;
+        const float scale = card->window().render_scale();
+        const float radius = 42 * scale;
+        const float dx = std::max(0.f, radius - std::min(x, w - x));
+        const float dy = std::max(0.f, y - (h - radius));
+        if (x < 0 || y < 0 || x >= w || y >= h || dx * dx + dy * dy > radius * radius) continue;
+        // 分隔条的热区会伸入相邻卡片。
+        if (std::abs(y + 48 * scale - h * .5f) < 128 * scale && std::min(x, w - x) < 18 * scale)
+          continue;
+        capture_ = card->slot_;
+        captured_token_ = card->stream_->token;
+        break;
+      }
+    }
+    if (capture_ < 0) return false;
+    auto *card = cards_[capture_];
+    if (masked == AMOTION_EVENT_ACTION_CANCEL || masked == AMOTION_EVENT_ACTION_UP) capture_ = -1;
+    if (!card || !card->stream_ || captured_token_ != card->stream_->token || !card->area_[2])
+      return true;
+    const auto [left, top, w, h] = card->area_;
+    constexpr std::size_t kStride = 5;
+    std::array<float, 16 * kStride> points {};
+    if (count > 16) return true;
+    for (std::size_t i = 0; i < count; ++i) {
+      points[i * kStride] = static_cast<float>(AMotionEvent_getPointerId(event, i));
+      points[i * kStride + 1] = (AMotionEvent_getX(event, i) - ox - left) / w;
+      points[i * kStride + 2] = (AMotionEvent_getY(event, i) - oy - top) / h;
+      points[i * kStride + 3] = AMotionEvent_getPressure(event, i);
+      points[i * kStride + 4] = AMotionEvent_getSize(event, i);
+    }
+    with_host([&](JNIEnv *env, jobject activity) {
+      const auto id = env->GetMethodID(env->GetObjectClass(activity), "cardTouch", "(JIJJ[F)V");
+      if (!id) return false;
+      const auto size = static_cast<jsize>(count * kStride);
+      const auto data = env->NewFloatArray(size);
+      if (!data) return false;
+      env->SetFloatArrayRegion(data, 0, size, points.data());
+      env->CallVoidMethod(
+        activity,
+        id,
+        captured_token_,
+        action,
+        static_cast<jlong>(AMotionEvent_getDownTime(event) / 1000000),
+        static_cast<jlong>(AMotionEvent_getEventTime(event) / 1000000),
+        data
+      );
+      return true;
+    });
+    return true;
+  }
+
+  int slot_;
+  bool on_screen_ = false;
+  std::array<int, 4> area_ {};
+  std::array<int, 3> output_ {}; // 虚拟屏宽高和输入开关，独立于动画每帧的几何变化
+  std::shared_ptr<CardStream> stream_;
+  ImagePtr image_;
+  static inline DisplayCard *cards_[2] {};
+  static inline int capture_ = -1;
+  static inline jlong captured_token_ = 0;
+};
+
+/** Java 主线程只投递消息，所有 GL 操作均在绘制批次中执行。 */
+extern "C" JNIEXPORT void JNICALL Java_dev_deepal_desktop_DesktopActivity_cardFrame(
+  JNIEnv *env,
+  jobject,
+  jint slot,
+  jlong token,
+  jobject texture,
+  jint event
+) {
+  std::shared_ptr<ASurfaceTexture> surface;
+  if (texture)
+    surface.reset(ASurfaceTexture_fromSurfaceTexture(env, texture), ASurfaceTexture_release);
+  yuri::ui::dispatcher.post([slot, token, surface = std::move(surface), event] {
+    DisplayCard::notify(slot, token, surface, event);
+  });
+}
+
+} // namespace deepal
+#endif

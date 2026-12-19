@@ -7,6 +7,8 @@ import yuri.graphics;
 import deepal.controls;
 import deepal.split;
 import deepal.map_host;
+import deepal.app_host;
+import deepal.display_card;
 import deepal.vehicle;
 import deepal.navigation;
 import deepal.music;
@@ -37,6 +39,14 @@ public:
    * @param mode 目标模式
    */
   void select(Panel panel, Mode mode);
+
+  /** 将应用放到左侧宽卡片，保留车辆信息。 */
+  void open_app(const AppEntry &entry);
+
+  /** 退出外部应用卡片，恢复此前的三屏顺序。 */
+  void home();
+
+  Property<std::string> app_title; // 非空时音乐槽承载用户选择的应用
 
   /** 显示音乐队列，必要时恢复三屏。 */
   void show_queue();
@@ -89,6 +99,15 @@ private:
    */
   void slide_advance(float progress);
 
+  AppHost apps_;                         // 外部应用窗口
+#ifdef __ANDROID__
+  DisplayCard *map_card_ = nullptr;
+  DisplayCard *app_card_ = nullptr;
+  float opening_width_ = 0; // 点选应用后按最终宽度启动，动画期间不转发触摸
+#endif
+  Property<AppState> app_state_;
+  Property<yuri::graphics::ImagePtr> app_icon_;          // 收到应用首帧
+  std::optional<Layout> before_app_;     // 打开应用前的顺序
   MapHost &map_ = *yuri::injector->get_required_service<MapHost>(); // 系统地图宿主
   Navigation *navigation_ = nullptr;                              // 地图入口
   Music *music_ = nullptr;                                        // 音乐面板
@@ -128,8 +147,35 @@ bool same_panel_frames(const Frames &left, const Frames &right, const Panel skip
 
 Deck::Deck(Widget *parent) : Widget(parent) {
   mount_panel(Garage, dsl::Component<Vehicle>().take());
+#ifdef __ANDROID__
+  mount_panel(Map, dsl::Layers()(
+    dsl::Component<Navigation>().ref(navigation_),
+    dsl::Component<DisplayCard>(0).ref(map_card_).margin(layout::Insets(0, 96, 0, 0))
+  ).take());
+  const auto active = app_title.map([](const std::string &title) { return !title.empty(); });
+  const auto message = app_state_.map([](const AppState state) {
+    return std::string(state == AppState::External ? "此应用无法在分屏中显示" : "正在打开…");
+  });
+  mount_panel(Player, dsl::Layers()(
+    dsl::Component<Music>().ref(music_).visible(!active),
+    dsl::Border().visible(active).background(style::surface())(
+      dsl::VBox(18).width(680).center().visible(app_state_ != AppState::Visible)(
+        dsl::Image().source(app_icon_).fixed_size(136, 136).hcenter(),
+        label(app_title, style::kTitle, style::kInk, style::kInkDark, true).height(68),
+        label(message, 30, style::kSecondary, style::kSecondaryDark).height(54),
+        tap([] {
+          if (!AppHost::launch()) desktop().command("无法打开应用");
+        }, dsl::Border().background(style::kPrimary).radius(48)(label("独立打开", 32, 0xffffffff, 0xffffffff, true)), 48.f)
+          .fixed_size(328, 96).hcenter().visible(app_state_ == AppState::External)
+      )
+    ),
+    dsl::Component<DisplayCard>(1).ref(app_card_).margin(layout::Insets(0, 96, 0, 0)).visible(active),
+    close_button([this] { home(); }).align(layout::Alignment::TopRight).margin(layout::Insets(0, 4, 18, 0)).visible(active)
+  ).take());
+#else
   mount_panel(Map, dsl::Component<Navigation>().ref(navigation_).take());
   mount_panel(Player, dsl::Component<Music>().ref(music_).take());
+#endif
   for (int slot = 0; slot < 2; ++slot) dividers_[slot] = dsl::mount_into(*this, handle(slot, true));
   bind(menu, [this](bool) { mark_layout_dirty(); });
   bind(desktop().modal, [this](bool) { mark_layout_dirty(); });
@@ -226,6 +272,40 @@ void Deck::select(const Panel panel, const Mode mode) {
   settle(split_.select(panel, mode));
 }
 
+void Deck::open_app(const AppEntry &entry) {
+  if (entry.component.empty() || !apps_.select(entry.component)) {
+    desktop().command("无法启动该应用，请重新打开全部应用");
+    return;
+  }
+  if (!before_app_) before_app_ = split_.select(Garage, Mode::Triple);
+#ifdef __ANDROID__
+  app_card_->clear();
+#endif
+  app_title = entry.label.empty() ? entry.component : entry.label;
+  const auto png = AppHost::icon(entry.component);
+  app_icon_ = png.empty() ? image("icons/apps") : yuri::graphics::Image::from_encoded(png);
+  app_state_ = AppState::Waiting;
+  pending_queue_ = false;
+  settle({{Player, Garage}, Mode::WideLeft});
+#ifdef __ANDROID__
+  opening_width_ = split_.current().frames()[Player].width;
+#endif
+}
+
+void Deck::home() {
+  if (!before_app_) return select(Garage, Mode::Triple);
+  apps_.select("");
+#ifdef __ANDROID__
+  opening_width_ = 0;
+  app_card_->clear();
+#endif
+  app_title = std::string();
+  app_icon_.set({});
+  app_state_ = AppState::Waiting;
+  settle(std::move(*before_app_));
+  before_app_.reset();
+}
+
 void Deck::show_queue() {
   if (cards_[Player]->visible()) {
     music_->show_queue();
@@ -236,7 +316,8 @@ void Deck::show_queue() {
 }
 
 void Deck::tick() {
-  if (cards_[Player]->visible()) music_->tick();
+  if (before_app_) app_state_ = AppHost::state();
+  else if (cards_[Player]->visible()) music_->tick();
   const bool embedded = map_.embedded();
   if (embedded_ == embedded) return;
   embedded_ = embedded;
@@ -310,9 +391,16 @@ void Deck::layout_children() {
   if (progress_ >= 1 && std::exchange(pending_queue_, false)) music_->show_queue();
   const auto scale = window().render_scale();
   const auto pixels = [scale](const float value) { return static_cast<int>(std::round(value * scale)); };
-  const auto frame = frames_[Map];
-  const bool visible = frame.width > 0 && !dragging_ && progress_ >= 1 && !menu.get() && !desktop().modal.get();
-  map_.place(pixels(x() + frame.left), pixels(y() + 64), pixels(frame.width), pixels(height() - 64), visible);
+  const bool settled = !dragging_ && progress_ >= 1 && !menu.get() && !desktop().modal.get();
+#ifdef __ANDROID__
+  const auto place = [&](DisplayCard *card, Frame frame, float opening = 0.f) {
+    card->place(pixels(x() + frame.left), pixels(y() + 96), pixels(frame.width), pixels(height() - 96),
+                settled, pixels(opening));
+  };
+  if (settled || dragging_) opening_width_ = 0;
+  if (before_app_) place(app_card_, frames_[Player], opening_width_);
+  place(map_card_, frames_[Map]);
+#endif
 }
 
 } // namespace deepal

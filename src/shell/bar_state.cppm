@@ -18,9 +18,6 @@ struct BarState {
   /** 打开或替换当前控制面板。 */
   void open(Sheet target);
 
-  /** 关闭控制面板，恢复地图可见性。 */
-  void close();
-
   /** 请求一档调节或一次切换；不在本地预测车辆状态。 */
   void control(std::string_view key, int delta = 0);
 };
@@ -43,10 +40,6 @@ std::string temperature(const int half) {
 void BarState::open(const Sheet target) {
   sheet = target;
   desktop().modal = true;
-}
-
-void BarState::close() {
-  desktop().modal = false;
 }
 
 void BarState::control(const std::string_view key, const int delta) {

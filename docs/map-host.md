@@ -1,15 +1,22 @@
-# 中屏导航窗口（MapHost）
+# 导航和应用窗口（MapHost / AppHost）
+
+## 全部应用
+
+`AppHost` 查询 `MAIN` + `LAUNCHER`，按明确的组件标识去重，排除自身、禁用、未导出或没有启动权限的入口。C++ 按页显示系统名称与图标。点击后由 `ActivityViews` 的应用槽位承载所选应用，左侧占两份宽度，右侧为车辆卡片。关闭或点主页恢复此前顺序。只在收到画面后切换为已嵌入；系统不允许时提供“独立打开”。
+
+普通安装通过已授权的本机 ADB 启动常驻 Shell 助手。助手创建受信虚拟屏、启动入口页并注入触摸，桌面持有输出纹理。后续应用自己启动二级页面时仍能留在受信屏。无法创建受信屏时保留“独立打开”。[卡片启动耗时测量](card-startup.md)。
 
 ## 结论
 
-| 安装方式 | `MapHost::embedded()` | 中屏表现 |
+| 安装方式 | `MapHost::embedded()`（导航） | 中屏表现 |
 | --- | --- | --- |
-| 车机经安装器或 `adb install` 安装 | 固件拒绝启动到副显示器时为 `false` | Android 仅显示导航启动入口，点击后以独立任务打开；离线预览只用于 Windows |
-| 平台签名的系统应用，持有 `INJECT_EVENTS` 与 `INTERNAL_SYSTEM_WINDOW` | 可能为 `true` | 导航界面运行在本应用创建的虚拟显示器上，画面落在中屏矩形，触摸原样转发 |
+| 普通安装 + 本机 ADB（默认路径） | 本机 ADB 已授权、触摸助手握手且采样到非黑画面时为 `true` | 应用运行在 Shell 创建的受信虚拟显示器上，画面落在卡片矩形，触摸由 shell 助手注入 |
+| 平台签名的系统应用，持有 `INJECT_EVENTS`、`INTERNAL_SYSTEM_WINDOW` 与 `ADD_TRUSTED_DISPLAY` | 可能为 `true` | 保持原有直接启动 + `injectInputEvent` 路径 |
+| 普通安装、本机 ADB 不可用 | `false` | 仅显示导航启动入口，点击后以独立任务打开 |
 
-实现不预先判定安装包有没有权限，而是每次进程启动时创建虚拟显示器并请车机系统裁决（公开接口 `ActivityManager.isActivityStartAllowedOnDisplay`，与真实启动走同一处校验）。被拒绝就释放全部资源，本进程内不再尝试，只留显式外部启动入口，不伪装内嵌。
+具备上述三项权限时，桌面直接创建受信屏并用 `isActivityStartAllowedOnDisplay` 检查目标。其他情况先请求本机 ADB 授权。两条路径都检查返回的显示器 ID 和 `Display.FLAG_TRUSTED`，并在收到非黑帧后才上报已嵌入。
 
-对已分析的原厂导航，按其清单和 AOSP 14 的权限规则，预计普通安装会被拒绝。其他高德版本的清单和车机固件可能不同，最终由系统裁决。平台签名路径同样未经实车验证，没有可用的平台证书。
+对已分析的原厂导航，按其清单和 AOSP 14 的权限规则，普通安装直接启动会被拒绝，需要走本机 ADB 路径。其他高德版本的清单和车机固件可能不同，最终由系统裁决。平台签名路径没有平台证书，尚未实车验证。
 
 ## 调查到的事实
 
@@ -20,7 +27,7 @@
 
 ## 平台约束（AOSP android-14.0.0_r1）
 
-1. **启动到副显示器**。`ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay`：调用方持有 `INTERNAL_SYSTEM_WINDOW` 时放行；否则虚拟显示器属于"非受信"，要求目标 Activity 声明 `FLAG_ALLOW_EMBEDDED`（`android:allowEmbedded`），并且调用方持有 `ACTIVITY_EMBEDDING` 或已在该显示器上有窗口。不满足时启动被中止。公开接口 `ActivityManager.isActivityStartAllowedOnDisplay` 走的是同一处校验，代码用它做权威检查。
+1. **启动到副显示器**。`ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay`：调用方持有 `INTERNAL_SYSTEM_WINDOW` 时放行；否则在非受信虚拟屏上，要求目标 Activity 声明 `FLAG_ALLOW_EMBEDDED`（`android:allowEmbedded`），并且调用方持有 `ACTIVITY_EMBEDDING` 或已在该显示器上有窗口。不满足时系统可能拒绝启动或将整个任务迁移到主屏。公开接口 `ActivityManager.isActivityStartAllowedOnDisplay` 走的是同一处校验，代码用它做权威检查。
 2. **触摸注入**。`InputManagerService.injectInputEventToTarget` 直接要求调用方（或其插桩来源）持有 `INJECT_EVENTS`，没有针对调用方自建虚拟显示器的豁免。`Instrumentation.sendPointerSync` 把目标限定为本应用 uid 的窗口，不能代替。
 3. **权限保护级别**（`core/res/AndroidManifest.xml`）：
 
@@ -33,66 +40,101 @@
    | `CAPTURE_VIDEO_OUTPUT` | `signature` | 否 |
 
 4. **非受信虚拟显示器**：输入法回退到别的显示器（`DisplayContent.getImePolicy`），没有系统装饰，启动任务时不会自动置顶（`TaskDisplayArea.positionChildAt`）。导航在其中的界面能否保持 resumed 没有从源码片段得到确认，列入待实车验证。
-5. **NativeActivity 的输入模型**。`takeSurface`、`takeInputQueue` 之后主 Surface 与输入队列都归原生；`ViewRootImpl` 先把事件交给原生输入队列，原生报告已处理后视图层才可能收到。所以 Kotlin 不能靠主窗口里的视图接触摸，桌面自建的附属窗口才行。
-6. **附属窗口**。通过 `WindowManager.addView` 创建的窗口默认没有硬件加速（`ViewRootImpl.enableHardwareAcceleration` 只认 `FLAG_HARDWARE_ACCELERATED`），必须显式声明，否则 `TextureView` 永远拿不到表面。
+5. **NativeActivity 的输入模型**。主窗口使用原生输入队列。Pixel Journey 在单指转鼠标、双指转滚轮前调用 `touch_filter`。通过卡片命中测试的手势由宿主消费，其他事件继续走框架分发。
 
-## 实现
+## 画面和输入
 
 ```text
-Deck::layout_children ──布局变化──▶ MapHost::place ──仅变化时──▶ DesktopActivity.placeMap ──主线程──▶ MapHost.kt
-Cockpit::tick ──每秒──▶ Deck::tick ──▶ MapHost::embedded ◀──setMapEmbedded── MapHost.kt
-"@map" 命令   ────────▶ MapHost::launch ──▶ DesktopActivity.launchMap ──▶ MapHost.launch
+Android Activity → VirtualDisplay → Surface → SurfaceTexture
+                                                ↓ 帧通知
+Deck → DisplayCard → Image::External → GLES samplerExternalOES → 桌面图层
+          ↓
+    原生多指事件 → TouchPacket → ShellTouch / 平台授权接口 → 指定 displayId
 ```
 
-- `src/shell/deck.cppm`：将导航卡片布局按 `render_scale()` 转成物理像素，避开顶部拖柄，拖动、布局动画和模态浮层期间隐藏宿主。
-- `src/services/map_host.cppm`：导出 `deepal.map_host`，缓存最近一次布局，只有区域或可见性变化时才跨 JNI。`showing` 是原子量，原生线程只读。Windows 上三个方法都是安全空实现。
-- `android/kotlin/MapHost.kt`：只承载画面，不绘制控件。
-  - 附属窗口类型 `TYPE_APPLICATION_PANEL`，挂在主窗口 token 上，`TRANSLUCENT` 且带 `FLAG_HARDWARE_ACCELERATED`。窗口只有一个 `TextureView`，其 `Surface` 交给 `DisplayManager.createVirtualDisplay`（`PUBLIC | OWN_CONTENT_ONLY | PRESENTATION`）。创建后先请系统裁决 `isActivityStartAllowedOnDisplay`，通过才用公开的 `ActivityOptions.setLaunchDisplayId` 请求在指定显示器启动导航；被拒则立即释放。
-  - 附属窗口在导航出画之前保持近乎透明并带 `FLAG_NOT_TOUCHABLE`，不会吞掉中屏的触摸。
-  - 圆角用 `TextureView.setClipToOutline` 裁剪，半径按 `42 × 内容宽度 / 2560` 换算为物理像素。
-  - 坐标即 C++ 传来的物理像素，顶部 64 像素拖柄区不在窗口内，仍由原生处理。
-- `android/kotlin/DesktopActivity.kt`：准备 `YURI_FILES_DIR` 与 `assets/resources`，加载原生库后调用 `VehicleData.start`，`onStart`、`onStop`、`onDestroy` 转给 `MapHost`。
+- `src/shell/deck.cppm` 以 2560 设计宽度布局，导航和应用都为标题、拖柄及关闭钮预留 96 个设计单位。卡片内容绘制在父级 42 单位圆角内，布局动画沿用父级缩放。底部高度随可用窗口变化。
+- `src/services/display_card.cppm` 在原生事件线程接收带会话令牌的帧通知。每个槽位有独立的 `ASurfaceTexture`，GL 上下文当前有效时才绑定并更新，连续通知合并为一次纹理更新。Android 主线程不触碰 GL。
+- `libs/pixel-journey/src/graphics/rhi/gles/` 复用普通图片的四边形、透明度和裁剪，按需用 `GL_OES_EGL_image_external_essl3` 采样，先将左上原点转换到 GL 坐标，再乘生产者提供的纹理矩阵。画面无视频编解码或全帧 CPU 回读。外部纹理程序不可用时，桌面普通绘制仍可工作。
+- `android/kotlin/ActivityViews.kt` 在主线程创建脱离 EGL 的 `SurfaceTexture(false)`，将其 `Surface` 交给虚拟屏。虚拟屏使用 `PUBLIC | OWN_CONTENT_ONLY | PRESENTATION | DESTROY_CONTENT_ON_REMOVAL | TRUSTED`。关闭时请求结束副屏任务，避免应用迁回主屏抢占桌面。上下文重建时更换输出面，保留虚拟屏和任务。原厂 SR 仍由 `SrHost` 单独处理。
+- `DisplayCard` 只在布局稳定时接管应用区域内的首指按下，避开分隔条、圆角外部和标题。后续手势锁定同一会话，坐标减掉内容和卡片原点后按宽高归一化，Android 按虚拟屏尺寸还原。保留动作索引、指针 ID、压力、大小及时间。触点离开卡片也不会转发给其他应用。弹层、布局变化、切换应用和宿主暂停会取消进行中的手势。
+- 在共享输入焦点的系统上，主屏的按下事件可能先让卡片里的应用失焦，转发按下后又恢复焦点，打断点击。`DesktopActivity` 通过 `onTopResumedActivityChanged` 告知桌面是否位于最前。桌面让出焦点、有可交互画面且未打开桌面弹层时，`ActivityViews` 设置 `FLAG_NOT_FOCUSABLE`，主窗仍能接收指针。卡片暂停交互或关闭时恢复主窗可聚焦。打开桌面弹层时按需将桌面自身任务移到前台，让系统返回键关闭弹层。
+- `AppHost` 和 `MapHost` 负责启动入口与实际出画状态。平台具备受信显示、启动和注入权限时直接启动并使用 `DisplayTouch`。普通安装复用已握手的助手。用户点选应用后，`Deck` 在卡片展开时按目标宽度启动，动画期间保持固定的虚拟屏尺寸。原生触摸热区和 Android 输入开关在布局稳定后才启用。没有点选时不预建应用虚拟屏。
 
-状态与生命周期：
+## 本机 ADB 路径
+
+- 进入方式：在桌面选择应用（或车机上启动导航槽位）时，如果缺少任一直接路径所需权限，会申请本机 ADB。已连接则直接继续；否则弹出“本机 ADB 授权”对话框。
+- 车机已开启 ADB 5555：连接后系统会弹“允许调试”，点允许即可；桌面会在后台轮询授权状态。
+- 无线调试（如平板）：在系统“无线调试”页点“使用配对码配对设备”，保持该页，把 6 位配对码填入桌面对话框；桌面通过 Nsd 发现配对端口并执行 `adb pair`，随后连接 `_adb-tls-connect._tcp.` 端口。
+- `CardDisplays.kt` 由 Shell 助手通过 `CardDisplayProvider` 注册 Binder。注册要求 `DUMP`、Shell 或 root UID 和一次性令牌。Binder 校验桌面 UID，仅接受导航与应用两个槽位的创建、启动、改尺寸、更换输出面和释放请求。Surface 通过 Binder 跨进程传递，图像数据不经过 ADB 或触摸连接。
+- 启动时助手核对槽位和当前显示器 ID，按桌面所属用户查询公开的 MAIN/LAUNCHER 入口（导航也可使用 INFO），检查导出状态和所需权限。助手自行构造 Intent 和 ActivityOptions，通过 `IActivityTaskManager.startActivityAsUser` 启动。调用方不能传入命令、任意启动参数或用户 ID。接口不可用或系统拒绝时保留独立打开入口。
+- 助手校验触摸只能发往自己持有的显示器。旧屏释放后，排队中的尾部事件被丢弃。桌面断开连接时助手释放两个显示器，助手进程死亡时卡片撤下。
+- 触摸助手由 `app_process` 以 shell 身份执行，使用回环连接和随机令牌握手。助手按显示器校验多指序列，连接失败时回退至独立打开。再次选择应用会尝试重连。
+- 调试用 `adb logcat -s LocalAdb ActivityViews ShellTouch YuriGLES`。
 
 | 事件 | 行为 |
 | --- | --- |
-| `place(visible=false)`（拖动、弹层、收起、过渡动画） | 附属窗口设为 `INVISIBLE` 并加 `FLAG_NOT_TOUCHABLE`，触摸交还主窗口；虚拟显示器与导航任务保持不变，`embedded()` 也不变，面板不会在两种外观之间闪动 |
-| `place` 区域变化 | `updateViewLayout` 后 `VirtualDisplay.resize`，导航按分屏跟随 |
-| `onStop` / `onStart` | 同上隐藏；回前台按最近一次请求恢复 |
-| 导航应用候选 | 依次 `com.autonavi.amapauto`、`com.autonavi.minimap`、`com.tinnove.wecarnavi`；提供的原厂导航 APK 对应第三个，车上安装情况待核对 |
-| `launch()` | 结束内嵌会话，导航任务回到主显示器后以独立任务全屏打开 |
-| 失败 | 缺应用、创建失败、系统拒绝在该显示器启动、启动异常、10 秒内没有非黑画面，均记录到 `logcat -s MapHost` 并在本进程内不再尝试；会话已经出画时 `embedded()` 才会从 `true` 变回 `false` |
+| 拖动、换位、吸附、弹层 | 保留画面，暂停应用输入。拖动中按原纹理缩放，布局稳定后只在尺寸变化时调用 `resize` |
+| 收起、切回 | 保留任务，隐藏时不为该卡片请求重绘，恢复后消费最新帧 |
+| `onStop` / `onStart` | 暂停输入和帧通知，回前台按最近尺寸恢复 |
+| 切换应用、关闭或销毁 | 取消进行中的手势，使旧启动回调失效，释放显示器及输出面 |
+| 导航候选 | 依次为 `com.autonavi.amapauto`、`com.autonavi.minimap`、`com.tinnove.wecarnavi` |
+| 无权限、缺少扩展、启动失败或 10 秒未出画 | 关闭会话并保留独立打开入口 |
 
-"已出画"不以纹理更新回调为准，而是每 500 毫秒对 `TextureView.getBitmap(8, 8)` 采样，出现非黑像素才算；出画后每秒采样一次，连续 3 次全黑视为导航离开，恢复外部启动入口。单次进程最多拉起 3 次，外部启动或导航离开后 15 秒内不重新内嵌，避免循环拉起。
-
-触摸：附属窗口收到的 `MotionEvent` 复制后经 `InputEvent.setDisplayId` 与 `InputManager.injectInputEvent` 转到导航所在的显示器，只发往那一个显示器。两者都是隐藏接口，且要求 `INJECT_EVENTS`；拿不到时中屏只能查看，点一下转独立窗口。
+启动请求返回后立即检查当前纹理。等待首帧期间由 `SurfaceTexture` 新帧通知触发复核，合并待处理通知，单独保留 10 秒无画面超时。GLES 将外部纹理缩小至 8 × 8 离屏缓冲，仅回读该缩略图判断是否有非黑像素。出画后每秒至多检测一次，静态非黑画面跳过重复检测，连续三次全黑退回独立入口。非黑采样只能确认画面存在，不能确认应用业务状态。
 
 ## 所需权限与 queries
 
 | 项 | 普通安装 | 平台签名构建 |
 | --- | --- | --- |
 | `<queries>` 三个导航包 | 必须，否则 `getLaunchIntentForPackage` 返回空 | 必须 |
+| `android.permission.INTERNET` | 必须，应用内 adb server 与 `ShellTouch` 都使用回环 socket | 不需要本机 ADB 时也保留 |
 | `android.permission.INJECT_EVENTS` | 清单里已声明，但不会被授予，没有作用 | 必须，触摸转发的前提 |
-| `android.permission.INTERNAL_SYSTEM_WINDOW` | 无需声明 | 必须，否则只能嵌入声明了 `allowEmbedded` 的界面 |
-| `android.permission.ADD_TRUSTED_DISPLAY` | 无需声明 | 可选，让显示器受信（输入法留在该屏、任务可置顶） |
+| `android.permission.INTERNAL_SYSTEM_WINDOW` | 清单里已声明，但不会被授予 | 必须，否则只能嵌入声明了 `allowEmbedded` 的界面 |
+| `android.permission.ADD_TRUSTED_DISPLAY` | 清单里已声明，但不会被授予，没有作用 | 直接路径必须，允许应用在受信副屏继续启动二级页面 |
 
-普通启动不需要任何运行时权限，代码也不申请。
+普通安装不需要申请运行时权限；本机 ADB 连接需要用户在系统弹窗或无线调试配对页中确认。
+
+## 2026-12-19 平板验收
+
+在 nabu（MIUI，API 33，2560 × 1600，Adreno 640）上通过本机 ADB 5555 打开系统计算器。首次非黑帧为 1648 × 1212，窗口列表没有应用卡片附属窗口。
+
+- 在卡片内输入 `+8` 后计算器显示 `77+8 = 85`。打开分屏菜单后点遮罩关闭，底下的按键未收到点击。
+- 拖动分隔条时画面连续可见。松手后虚拟屏从 1648 × 1212 缩为 824 × 1212，退格两次恢复 `77`。拖回宽布局后显示器编号仍为 31。
+- 右上角关闭和底栏主页分别验证，副屏均被移除，焦点留在桌面。再次选择计算器可重新出画。
+- `android/test/CardTouchTest.kt` 验证宽窄布局坐标、多指抬起和重排、取消、序列化及主屏和跨屏拒绝。可用 Kotlin 编译器将测试、`android/kotlin/ShellTouch.kt` 和 `android/kotlin/CardDisplays.kt` 一同编译，编译和运行的类路径包含 SDK 34 的 `android.jar` 与 Kotlin 标准库，入口为 `dev.deepal.desktop.CardTouchTestKt`。这项测试不涉及真机注入。
+
+### 二级页面回归
+
+旧版虚拟屏 38 由桌面创建。计算器打开设置时系统记录 `Not allow to launch ... CalSettingsActivity ... on display 38`，任务 80 被移到主屏。改由 Shell 创建受信屏后，`dumpsys activity activities` 显示计算器首页、设置、隐私设置三个 Activity 都在显示器 39 的同一任务 80 中。主屏 0 仍显示桌面。在三级页将宽度由 1648 缩到 824 后，点击应用内返回箭头两次回到计算器首页，关闭卡片后副屏释放。显示器和任务编号每次启动可能不同。
+
+### 触摸与焦点回归
+
+在 nabu 上用 ADB 在主屏模拟点击计算器右上角菜单。每次先确认菜单已关闭，点击后用 `dumpsys window windows` 检查是否出现 `PopupWindow`。宽卡片点击主屏坐标 (1610, 245)，窄卡片点击 (786, 245)。95 毫秒的点击用起止位置相同的 `input swipe` 模拟。
+
+| 布局与路径 | 快速点按 | 按住 95 毫秒再松开 |
+| --- | --- | --- |
+| 修复前，宽卡片转发 | 3/6 | 2/6 |
+| 修复前，直接点虚拟屏 (1578, 55) | 未测 | 6/6 |
+| 修复后，宽卡片转发 | 6/6 | 6/6 |
+| 修复后，窄卡片转发 | 6/6 | 6/6 |
+
+分屏菜单展开后按系统返回键，计算器保留在设置页。关闭钮、轻点遮罩和按住遮罩再松开均可收起菜单，底层计算器未收到遮罩点击。关闭卡片、点击底栏主页后均确认副屏释放且焦点回到桌面。重新打开计算器，第一次点击即可打开菜单。以上测试使用系统模拟触摸，未覆盖手指实测或实车环境。
 
 ## 限制与待验证项
 
-- 平台签名路径没有实车验证，车机平台证书不在手上。
-- 每次进程启动都会短暂创建一个虚拟显示器再释放，供系统裁决。原厂导航、桌面等组件若监听显示器变化可能被触发，未实测；需要时可用持久化标记记住被拒绝的结果。
+- 无线调试配对、真机双指缩放、两个槽位同时出画和 EGL 上下文丢失恢复尚未验证。
+- 直接路径每次进程启动都会短暂创建一个虚拟显示器再请系统裁决；本机 ADB 路径创建后直接使用。原厂导航、桌面等组件若监听显示器变化可能被触发，未实测；需要时可记住被拒绝的结果。
 - 隐藏接口是否对平台签名应用放行取决于系统的隐藏 API 策略，未验证。
 - 导航入口固定 `sensorLandscape`，中屏矩形接近竖向时的显示效果未知，可能被系统加黑边。
-- 非受信显示器上输入法回退到主显示器，导航内搜索框可能弹不出键盘。
+- 输入法位置由系统策略决定。明确指定主屏或触发厂商窗口仲裁的应用仍可能跳到主屏。
 - 原厂桌面与导航都集成了 `com.tinnove.windowarbitration.sdk`，厂商窗口仲裁是否会把导航拉回主屏未知。
-- 车机没有连接到开发机，上面的结论来自本地 APK 解析与 AOSP 源码，没有 `dumpsys` 实测。
-- 黑帧采样是启发式的：导航自身显示纯黑画面超过 3 秒会被误判为离开。
+- 车机实车尚未连接；目前只在 API 33 MIUI 平板上验证了本机 ADB 5555 路径，车机上的导航和窗口仲裁行为待实车验证。
+- 黑帧采样是启发式的：应用自身持续显示纯黑画面会被误判为离开。
 
 ## 未采用的路径
 
-- **MediaProjection**：只镜像整个主屏，不能交互。
+- **Shizuku**：尚未接入；本机 ADB 已实现，Shizuku 可作为后续可选通道。
+- **MediaProjection**：不提供向副屏启动应用或跨应用注入触摸的权限。
 - **`ActivityOptions.setLaunchBounds` 自由窗口**：公开接口，但依赖车机启用 freeform，窗口永远盖在桌面上、无法随拖动隐藏，未验证，未启用。
 - **导航应用自带的 `PresentationService`**：清单中存在，是否会把地图投到副屏未知。
 
@@ -104,7 +146,7 @@ Cockpit::tick ──每秒──▶ Deck::tick ──▶ MapHost::embedded ◀�
 adb shell pm list packages | grep -E 'wecarnavi|autonavi'
 adb shell pm list features | grep -iE 'freeform|secondary_displays'
 adb shell dumpsys activity activities | grep -E '^Display #|ResumedActivity|topResumedActivity'
-adb logcat -s MapHost
+adb logcat -s LocalAdb ActivityViews ShellTouch YuriGLES
 ```
 
-普通安装应看到 `系统不允许在中屏启动导航，改用外部启动入口`，中屏显示启动入口，点击后全屏进入导航；切换 2:1、1:2、换位、回三分屏、回桌面都不应重复拉起导航，中屏触摸不应被透明窗口吞掉。若车机固件放行了启动，再继续检查导航任务所在显示器、触摸转发与黑帧日志；此时没有 `INJECT_EVENTS` 的安装包只能查看，点一下转独立窗口。
+普通安装且尚未授权时，按提示完成本机 ADB 授权。检查日志中的“本机 ADB 已连接”“受信显示器 #N”“已请求在显示器 #N 启动”和“GL 已收到非黑画面”。中屏应显示导航并可点击。切换 2:1、1:2、换位及回三分屏都不应重复拉起应用。若本机 ADB 不可用，应回退到独立打开入口。

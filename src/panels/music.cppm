@@ -1,4 +1,4 @@
-﻿export module deepal.music;
+export module deepal.music;
 
 import std;
 import yuri.ui;
@@ -9,7 +9,7 @@ import deepal.vehicle_data;
 
 export namespace deepal {
 
-/** QQ音乐面板：界面由 DSL 在构造时挂载一次，全部状态经 Property 驱动。 */
+/** 音乐面板：桌面端为本地播放演示，Android 端只提供打开系统音乐应用的入口。 */
 class Music : public yuri::ui::Widget {
 public:
   /**
@@ -18,17 +18,20 @@ public:
    */
   explicit Music(yuri::ui::Widget *parent);
 
-  /** 推进播放进度并处理自动切歌，由宿主每秒调用。 */
+  /** 推进播放进度并处理自动切歌，由宿主每秒调用；Android 不推进进度。 */
   void tick();
 
-  /** 打开播放队列浮层。 */
+  /** 打开播放队列浮层；Android 改为唤起系统音乐应用。 */
   void show_queue();
 
 protected:
+#ifndef __ANDROID__
   /** 布置背景、头部、封面、信息区和播放控制。 */
   void layout_children() override;
+#endif
 
 private:
+#ifndef __ANDROID__
   /** 单首歌曲的静态信息。 */
   struct Song {
     std::string title;       // 歌曲标题
@@ -124,6 +127,7 @@ private:
   std::chrono::steady_clock::time_point origin_ {};    // 播放计时起点
   std::chrono::steady_clock::time_point seek_hold_ {}; // 拖动进度后暂停推进的截止时刻
   bool has_origin_ = false;                            // 是否已建立计时起点
+#endif
 };
 
 } // namespace deepal
@@ -137,25 +141,26 @@ using yuri::ui::layout::HorizontalAlignment;
 using yuri::ui::layout::Insets;
 using yuri::ui::layout::VerticalAlignment;
 
+constexpr std::uint32_t kLabelDay = 0xff171834u;         // 日间主文字色
+constexpr std::uint32_t kLabelNight = 0xfff4f7ffu;       // 夜间主文字色
+constexpr std::uint32_t kLabel2Day = 0xff475364u;        // 日间次文字色
+constexpr std::uint32_t kLabel2Night = 0xffc6d1dfu;      // 夜间次文字色
+constexpr std::uint32_t kPanelTopDay = 0xffd6e4dfu;      // 日间面板渐变上端
+constexpr std::uint32_t kPanelBottomDay = 0xfff4f6efu;   // 日间面板渐变下端
+constexpr std::uint32_t kPanelTopNight = 0xff334943u;    // 夜间面板渐变上端
+constexpr std::uint32_t kPanelBottomNight = 0xff22282cu; // 夜间面板渐变下端
+#ifndef __ANDROID__
 constexpr float kWideWidth = 1100.f;     // 宽布局所需的最小面板宽度
 constexpr float kWideHeight = 700.f;     // 宽布局所需的最小面板高度
 constexpr int kStartSeconds = 86;        // 首曲初始播放秒数
 constexpr int kStartDuration = 299;      // 首曲总时长，单位秒
 constexpr int kSongCount = 4;            // 模拟曲库的歌曲数量
-constexpr std::uint32_t kLabelDay = 0xff171834u;         // 日间主文字色
-constexpr std::uint32_t kLabelNight = 0xfff4f7ffu;       // 夜间主文字色
-constexpr std::uint32_t kLabel2Day = 0xff475364u;        // 日间次文字色
-constexpr std::uint32_t kLabel2Night = 0xffc6d1dfu;      // 夜间次文字色
 constexpr std::uint32_t kFavoriteDay = 0xffdc3856u;      // 日间收藏色
 constexpr std::uint32_t kFavoriteNight = 0xffff7187u;    // 夜间收藏色
 constexpr std::uint32_t kOnPlayDay = 0xfff4f6efu;        // 日间播放按钮图标色
 constexpr std::uint32_t kOnPlayNight = 0xff22282cu;      // 夜间播放按钮图标色
 constexpr std::uint32_t kPlayBgDay = 0xff171834u;        // 日间播放按钮背景色
 constexpr std::uint32_t kPlayBgNight = 0xfff4f7ffu;      // 夜间播放按钮背景色
-constexpr std::uint32_t kPanelTopDay = 0xffd6e4dfu;      // 日间面板渐变上端
-constexpr std::uint32_t kPanelBottomDay = 0xfff4f6efu;   // 日间面板渐变下端
-constexpr std::uint32_t kPanelTopNight = 0xff334943u;    // 夜间面板渐变上端
-constexpr std::uint32_t kPanelBottomNight = 0xff22282cu; // 夜间面板渐变下端
 constexpr std::uint32_t kQueueBgDay = 0xf2ffffffu;       // 日间队列浮层背景色
 constexpr std::uint32_t kQueueBgNight = 0xf2222428u;     // 夜间队列浮层背景色
 constexpr std::uint32_t kQueueActiveDay = 0x1a2173edu;    // 日间队列当前项背景色
@@ -179,9 +184,12 @@ void Music::edit_player(Change &&change) {
   std::invoke(std::forward<Change>(change), next);
   player_ = std::move(next);
 }
+#endif
 
 Music::Music(yuri::ui::Widget *parent) :
-  yuri::ui::Widget(parent),
+  yuri::ui::Widget(parent)
+#ifndef __ANDROID__
+  ,
   songs_({
     Song { .title = "七里香", .artist = "周杰伦", .cover = "jasmine", .duration_seconds = 299 },
     Song { .title = "晴天", .artist = "周杰伦", .cover = "yeh", .duration_seconds = 269 },
@@ -190,10 +198,21 @@ Music::Music(yuri::ui::Widget *parent) :
   }),
   player_(Player { .liked = std::vector<unsigned char>(kSongCount, 0) }),
   elapsed_(kStartSeconds),
-  progress_(static_cast<float>(kStartSeconds) / static_cast<float>(kStartDuration)) {
+  progress_(static_cast<float>(kStartSeconds) / static_cast<float>(kStartDuration))
+#endif
+{
+#ifdef __ANDROID__
+  const auto open = [this] { show_queue(); };
+  dsl::Layers()(
+    gradient(kPanelTopDay, kPanelBottomDay, kPanelTopNight, kPanelBottomNight),
+    panel_entry("musicApp", "音乐", "打开音乐", open)
+  ).mount(this);
+#else
   build();
+#endif
 }
 
+#ifndef __ANDROID__
 void Music::build() {
   // 当前歌曲与播放状态的派生表达式，界面只订阅表达式，不临时读取状态
   const auto title = player_.map([this](const Player &player) { return songs_[player.current].title; });
@@ -338,8 +357,10 @@ void Music::layout_children() {
 
   Widget::layout_children();
 }
+#endif
 
 void Music::tick() {
+#ifndef __ANDROID__
   const auto now = std::chrono::steady_clock::now();
   // 暂停、没有歌曲或刚拖动过进度时不推进，只刷新计时起点
   if (!player_.get().playing || songs_.empty() || now < seek_hold_) {
@@ -363,12 +384,18 @@ void Music::tick() {
     duration = songs_[player_.get().current].duration_seconds;
   }
   set_elapsed(elapsed);
+#endif
 }
 
 void Music::show_queue() {
+#ifdef __ANDROID__
+  if (deepal::desktop().command) deepal::desktop().command("@openMusic");
+#else
   queue_open_ = true;
+#endif
 }
 
+#ifndef __ANDROID__
 void Music::toast(std::string text) const {
   if (deepal::desktop().command) deepal::desktop().command(std::move(text));
 }
@@ -454,5 +481,6 @@ void Music::set_elapsed(const int seconds) {
 void Music::close_queue() {
   queue_open_ = false;
 }
+#endif
 
 } // namespace deepal

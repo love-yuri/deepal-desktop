@@ -14,15 +14,6 @@ export namespace deepal {
 class MapHost {
 public:
   MapHost();
-  /**
-   * 更新地图的可用物理区域。
-   * @param left 左边界
-   * @param top 上边界
-   * @param width 宽度
-   * @param height 高度
-   * @param visible 是否允许展示
-   */
-  void place(int left, int top, int width, int height, bool visible);
 
   /** 获取平台报告的实际嵌入状态。 */
   [[nodiscard]] bool embedded() const;
@@ -40,7 +31,6 @@ namespace deepal {
 
 #ifdef __ANDROID__
 std::atomic_bool showing = false;    // Android 主线程报告的当前状态
-std::array<int, 5> last_bounds {};   // 当前 Activity 最近一次收到的布局
 
 /**
  * 接收系统窗口可见状态。
@@ -55,16 +45,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_deepal_desktop_DesktopActivity_setMap
 MapHost::MapHost() {
 #ifdef __ANDROID__
   showing = false;
-  last_bounds = {};
-#endif
-}
-
-void MapHost::place(const int left, const int top, const int width, const int height, const bool visible) {
-#ifdef __ANDROID__
-  const std::array<int, 5> next = visible ? std::array<int, 5>{left, top, width, height, 1} : std::array<int, 5>{};
-  if (next == last_bounds) return;
-  const jvalue args[] = {{.i = left}, {.i = top}, {.i = width}, {.i = height}, {.z = static_cast<jboolean>(visible)}};
-  if (invoke_host("placeMap", "(IIIIZ)Z", args)) last_bounds = next;
 #endif
 }
 

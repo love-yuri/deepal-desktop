@@ -479,6 +479,8 @@ function New-Apk {
 
   $packagedSo = Join-Path $PkgDir "libdeepal_desktop.so"
   Copy-Item -Force $so $packagedSo
+  $adbLib = Join-Path $Root "android\third_party\adb\$Abi\libadb.so"
+  if (-not (Test-Path $adbLib)) { throw "Local ADB binary not found for $Abi : $adbLib" }
   $prebuiltDir = Get-ChildItem (Join-Path $Ndk "toolchains\llvm\prebuilt") -Directory | Select-Object -First 1
   $llvmStrip = Join-Path $prebuiltDir.FullName "bin\llvm-strip.exe"
   if (Test-Path $llvmStrip) {
@@ -541,6 +543,9 @@ function New-Apk {
     )
     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
       $archive, $packagedSo, "lib/$Abi/libdeepal_desktop.so", [System.IO.Compression.CompressionLevel]::NoCompression
+    )
+    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+      $archive, $adbLib, "lib/$Abi/libadb.so", [System.IO.Compression.CompressionLevel]::NoCompression
     )
     $resourcesDir = Join-Path $Root "resources"
     if (Test-Path $resourcesDir) {
