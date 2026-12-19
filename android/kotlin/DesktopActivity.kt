@@ -14,6 +14,7 @@ import java.io.File
 class DesktopActivity : NativeActivity() {
     private val closeOverlay = OnBackInvokedCallback { dismissOverlay() }
     private var intercepting = false
+    private val status by lazy { StatusSignals(this) }
     private val map by lazy { MapHost(this) }
 
     /** 在加载原生库之前准备资源目录。 */
@@ -91,10 +92,12 @@ class DesktopActivity : NativeActivity() {
 
     override fun onStart() {
         super.onStart()
+        status.start()
         map.resume()
     }
 
     override fun onStop() {
+        status.stop()
         map.pause()
         super.onStop()
     }
