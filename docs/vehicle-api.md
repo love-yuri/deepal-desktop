@@ -1,0 +1,105 @@
+# 深蓝 L06 车辆数据接入
+
+## 数据路径
+
+`android/kotlin/VehicleData.kt` 在单独的定时线程上调用 `Car.createCar(context)`，用 `getCarManager(Car.PROPERTY_SERVICE)` 获得 `CarPropertyManager`。每次采样完成后间隔 1 秒，再用 `getProperty(id, areaId)` 读取可用属性。`Activity` 销毁时停止采样、断开连接并清空快照。
+
+`getPropertyList` 只查询下表八项，缓存支持的属性和门锁区域。每 30 秒刷新，`CAR_ENERGY` 授权状态变化后在下一次采样刷新。单项访问被拒时，本轮缓存期内跳过该属性，其他属性继续读取。连接或整轮采样失败时清空快照，等待 30 秒再重连。
+
+`VehicleData.publish(range, battery, gear, locked, lamps, outside)` 的 JNI 签名是 `(IIIIII)V`。`src/services/vehicle_data.cppm` 用互斥锁整体替换缓存，窗口通过注入的 `VehicleSource::snapshot()` 获取副本。UI 线程不直接调用车机服务。Windows 使用独立演示状态，门锁和大灯切换只存在于 Windows 构建。
+
+## 属性清单
+
+属性名和十进制编号取自本机 Android SDK 34 的 `optional/android.car.jar`，以 `javap -constants android.car.VehiclePropertyIds` 核对。**这些是 Android 标准接口，不是已在 L06 验证的厂商 ID**。除车门外使用全局区域 0。权限列列出应用申请或尝试的 `android.car.permission.*`，实际授权由车机决定。
+
+| UI | `VehiclePropertyIds` | ID | 解码 | 权限或限制 |
+| --- | --- | ---: | --- | --- |
+| 续航 | `RANGE_REMAINING` | 291504904 | 米除以 1000 后取整；标准定义为综合续航，不保证与表显纯电续航一致 | `CAR_ENERGY` |
+| 剩余电量 | `EV_BATTERY_LEVEL` | 291504905 | Wh，作为电量百分比的分子 | `CAR_ENERGY` |
+| 当前电池容量 | `EV_CURRENT_BATTERY_CAPACITY` | 291504909 | Wh，优先作为分母 | `CAR_ENERGY`，需平台支持 |
+| 标称电池容量 | `INFO_EV_BATTERY_CAPACITY` | 291504390 | Wh，当前容量不可用时回退 | `CAR_INFO`，AOSP 14 为 normal |
+| 选挡 | `GEAR_SELECTION` | 289408000 | `VehicleGear` 的 4/2/1/8 对应 P/R/N/D | `CAR_POWERTRAIN` |
+| 门锁 | `DOOR_LOCK` | 371198722 | 遍历属性配置的 `areaIds`，任一未锁为未锁，全部明确锁定才显示已锁 | `CONTROL_CAR_DOORS`，普通安装通常无权访问 |
+| 大灯 | `HEADLIGHTS_STATE` | 289410560 | 0 关闭、1/2 点亮、其他未知 | 尝试 `CAR_EXTERIOR_LIGHTS`，依赖车厂授权 |
+| 车外温度 | `ENV_OUTSIDE_TEMPERATURE` | 291505923 | 摄氏度，保留负温度，取整 | `CAR_EXTERIOR_ENVIRONMENT` |
+
+电量为 `round(100 × 剩余 Wh / 容量 Wh)`，限制为 0–100%，不是厂商表显 SOC；分母无效不显示百分比。未安装 `android.car`、属性状态非 `STATUS_AVAILABLE`、服务断开、没有权限或属性不支持时显示占位符、无高亮或未知状态。数值缺省 -1，挡位空串，温度 JNI 缺省 `Int.MIN_VALUE`，C++ 映射为 `std::nullopt`。
+
+## 未接通项
+
+`C:\love-yuri\deepal\桌面-反编译信息.md` 第 6、7 节表明原厂启动分发涉及 `com.wt.vehiclecenter`，`libNidSOA.so` 有行程相关 JNI。现有材料未确认可供第三方调用的服务、返回单位和行程重置规则。**本次行驶里程、时长、平均电耗在 Android 保持未知**，不能用总里程、应用运行时间或瞬时功率代替。后备箱、车窗、后视镜、门锁、大灯、空调等均未绑定写接口；界面的反馈不代表执行过车辆操作。
+
+## 驻车核对
+
+先确认车机有 `android.car` 和相应权限，再对比原厂表显。分别记录充电状态、当前续航、车外温度以及驻车挡。由驾驶员使用原厂开关改变灯光、门锁并观察本桌面，只读核对。拒绝权限后应仍能启动，不能出现 Windows 示例数值。需要厂商资料时记录实际支持的属性和区域，勿根据反编译中的混淆类名猜测参数。
+
+## 权限与保护级别
+
+下表取自 AOSP `android-14.0.0_r1` 的车服务清单 `service/AndroidManifest.xml` 和 `car-lib/api/current.txt` 里的 `@RequiresPermission` 注解，与车机的 Android 14 / API 34 对应。厂商可以改写保护级别，实车以车机上的 `pm list permissions -f` 为准。`signature|privileged` 权限只有平台签名或列入白名单的特权应用才能获得，`pm grant` 无法授予。权限名均省略前缀 `android.car.permission.`。
+
+| 权限 | 保护级别 | 读取时受保护的属性 | 普通签名应用 |
+| --- | --- | --- | --- |
+| `CAR_INFO` | normal | `INFO_EV_BATTERY_CAPACITY`、`INFO_MODEL`、`INFO_MODEL_YEAR` | 声明即得 |
+| `CAR_POWERTRAIN` | normal | `GEAR_SELECTION`、`CURRENT_GEAR`、`IGNITION_STATE`、`PARKING_BRAKE_ON` | 声明即得 |
+| `CAR_EXTERIOR_ENVIRONMENT` | normal | `ENV_OUTSIDE_TEMPERATURE` | 声明即得 |
+| `CAR_ENERGY_PORTS` | normal | `EV_CHARGE_PORT_CONNECTED`、`EV_CHARGE_PORT_OPEN` | 声明即得 |
+| `CAR_ENERGY` | dangerous | `EV_BATTERY_LEVEL`、`EV_CURRENT_BATTERY_CAPACITY`、`RANGE_REMAINING`、`EV_CHARGE_STATE`、`EV_CHARGE_TIME_REMAINING` | 需运行时授权 |
+| `CAR_SPEED` | dangerous | `PERF_VEHICLE_SPEED`、`PERF_VEHICLE_SPEED_DISPLAY` | 需运行时授权 |
+| `CAR_EXTERIOR_LIGHTS` | signature\|privileged | `HEADLIGHTS_STATE`、`HIGH_BEAM_LIGHTS_STATE`、`TURN_SIGNAL_STATE`、`HAZARD_LIGHTS_STATE` | 通常不可得 |
+| `CONTROL_CAR_EXTERIOR_LIGHTS` | signature\|privileged | `HEADLIGHTS_SWITCH`、`HIGH_BEAM_LIGHTS_SWITCH` | 通常不可得 |
+| `CONTROL_CAR_DOORS` | signature\|privileged | `DOOR_LOCK`、`DOOR_POS`、`DOOR_MOVE` | 通常不可得 |
+| `CAR_MILEAGE` | signature\|privileged | `PERF_ODOMETER` | 通常不可得 |
+| `CAR_TIRES` | signature\|privileged | `TIRE_PRESSURE` | 通常不可得 |
+| `CONTROL_CAR_CLIMATE` | signature\|privileged | `HVAC_TEMPERATURE_CURRENT`、`HVAC_TEMPERATURE_SET`、`HVAC_FAN_SPEED` | 通常不可得 |
+
+本应用运行时只请求 `CAR_ENERGY`。权限表包含调研项，不代表应用已申请全部权限。即使权限已授予，车机服务和相应属性也可能不存在。普通签名安装时门锁和大灯通常只能显示未知。
+
+## 调查过的其它数据路径
+
+以下是从原厂及第三方代码中找到的线索，未在 L06 上验证，也未用于运行时采样。
+
+| 路径 | 出处 | 不采用的原因 |
+| --- | --- | --- |
+| `libNidSOA.so` 与 `com.changan.service.*` JNI（SOA/DDS） | `C:\love-yuri\deepal\桌面-反编译信息.md` 第 7.4 节，原厂桌面清单 | 原厂私有库，未确认第三方部署条件与授权。 |
+| 原厂桌面的 `Settings.Global` 与广播 | `C:\love-yuri\deepal\桌面-反编译信息.md` 第 6 节 | 只有桌面显隐、全屏等开关，没有车辆数据。 |
+
+原厂桌面清单声明了 `CONTROL_CAR_APP_LAUNCH` 和 `CAR_CONTROL_AUDIO_VOLUME`，但仅凭声明不能确认目标固件的 Android Car 服务可用、VHAL 支持哪些属性或第三方能获得哪些权限。
+
+## 未接入的官方属性
+
+| 数据 | 属性 | 单位 | 权限 | 未接入原因 |
+| --- | --- | --- | --- | --- |
+| 本次行驶里程、行驶时间、平均电耗 | 未确认对应属性 | — | — | 未核实原厂行程小计的读取方式和重置规则，不使用车速和电量差估算。 |
+| 总里程 | `PERF_ODOMETER` `0x11600204` | km | `CAR_MILEAGE` | 特权权限，且不能代替单次行程 |
+| 充电状态、剩余充电时间 | `EV_CHARGE_STATE` `0x11400f41`、`EV_CHARGE_TIME_REMAINING` `0x11400f43` | 枚举、秒 | `CAR_ENERGY` | 普通应用可读，数据结构里没有对应字段 |
+| 充电枪连接、充电口盖 | `EV_CHARGE_PORT_CONNECTED` `0x1120030b`、`EV_CHARGE_PORT_OPEN` `0x1120030a` | 布尔 | `CAR_ENERGY_PORTS` | 普通应用可读；按用户说明 L06 没有充电口开关，数据结构里没有对应字段 |
+| 电子手刹 | `PARKING_BRAKE_ON` `0x11200402` | 布尔 | `CAR_POWERTRAIN` | 普通应用可读，界面没有对应元素 |
+| 转向灯、雾灯 | `TURN_SIGNAL_STATE` `0x11400408` 等 | 枚举 | `CAR_EXTERIOR_LIGHTS` | 特权权限 |
+| 车门开闭、后备箱 | `DOOR_POS` `0x16400b00` | 整数 | `CONTROL_CAR_DOORS` | 特权权限 |
+| 胎压 | `TIRE_PRESSURE` `0x17600309` | kPa | `CAR_TIRES` | 特权权限 |
+| 车内温度、空调设定、风量 | `HVAC_TEMPERATURE_CURRENT` `0x15600502` 等 | °C | `CONTROL_CAR_CLIMATE` | 特权权限 |
+| 车型、年款 | `INFO_MODEL`、`INFO_MODEL_YEAR` | 字符串、整数 | `CAR_INFO` | 普通应用可读，界面没有用到 |
+
+## 实车核对用的只读命令
+
+以下命令都没有在本任务中执行，供验收时在已授权的 ADB shell 中查看车机实际情况。它们只读取信息，不写入任何属性。
+
+```sh
+# 各项车况权限在车机上的保护级别
+pm list permissions -f | grep -A4 "android.car.permission"
+# 本应用实际拿到的权限
+dumpsys package dev.deepal.desktop | grep "car.permission"
+# VHAL 当前上报的续航、电量、容量、挡位、门锁、大灯、温度、车速
+dumpsys car_service --hal | grep -Ei "Property:(0x11600308|0x11600309|0x1160030d|0x11600106|0x11400400|0x11400401|0x16200b02|0x11400e00|0x11400e01|0x11600703|0x11600207)"
+```
+
+`dumpsys` 需要 shell 权限，所以只用于人工核对，应用本身不读取。
+
+## 依据
+
+- 属性编号与读权限：AOSP `packages/services/Car` 的 `car-lib/api/current.txt`（`android-14.0.0_r1`）。可在本机 SDK 的 `platforms\android-34\optional\android.car.jar` 上用 `javap -constants` 复核。
+- 单位与语义：`hardware/interfaces` 的 `automotive/vehicle/aidl_property/android/hardware/automotive/vehicle/VehicleProperty.aidl`，同一版本。
+- 保护级别：`packages/services/Car` 的 `service/AndroidManifest.xml`，同一版本。
+- 车机环境：`C:\love-yuri\deepal\vulkan.md`，型号 C518，MediaTek MT8678，Android 14 / API 34。
+- 原厂桌面：`C:\love-yuri\deepal\桌面-反编译信息.md`、`C:\love-yuri\deepal\apks\_analysis\manifest.xml`。
+- deepal-toolbox：`C:\love-yuri\deepal\deepal-toolbox\android\app\src\main\java\dev\deepal\toolbox\ambient\C518AmbientClient.kt`。

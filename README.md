@@ -38,7 +38,7 @@ build-android.bat
 1. 定位 Android SDK / NDK 与 JDK（可通过 `ANDROID_HOME`、`ANDROID_NDK_HOME`、`JAVA_HOME` 指定）
 2. 缺少依赖时下载源码并交叉编译第三方静态库到 `build/android-deps/<abi>/install`
 3. 使用 CMake + NDK 构建 `libdeepal_desktop.so`
-4. 编译 Pixel Journey 的 `YuriActivity`（Kotlin）为 `classes.dex`
+4. 编译 `android/kotlin/` 下的宿主和平台服务为 `classes.dex`，使用 SDK Platform 的 `optional/android.car.jar` 编译桩
 5. 使用 aapt2 / d8 / zipalign / apksigner 打包并签名 APK
 
 可通过参数指定 ABI 与 API 级别，例如 `build-android.bat -Abi arm64-v8a -ApiLevel 34`。

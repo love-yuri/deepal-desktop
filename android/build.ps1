@@ -371,8 +371,23 @@ function Install-KotlinCompiler {
   return $kotlinHome
 }
 
+function Get-KotlinSources {
+  $sourceDir = Join-Path $Root "android\kotlin"
+  if (-not (Test-Path $sourceDir)) {
+    Fail "Kotlin source directory not found: $sourceDir"
+  }
+  $files = @(Get-ChildItem -Path $sourceDir -Recurse -Filter *.kt | ForEach-Object { $_.FullName })
+  if ($files.Count -eq 0) {
+    Fail "No Kotlin sources found under $sourceDir"
+  }
+  return $files
+}
+
 function Invoke-KotlinCompile([string]$ActivityJar) {
-  $source = Join-Path $Root "libs\pixel-journey\android\kotlin"
+  $carJar = Join-Path (Split-Path $PlatformJar) 'optional\android.car.jar'
+  if (!(Test-Path $carJar)) { Fail "Android Automotive SDK stubs missing: $carJar" }
+  $compilePath = "$PlatformJar;$carJar"
+  $sources = Get-KotlinSources
   $kotlinHome = Get-KotlinHome
   if ($null -eq $kotlinHome) {
     # Respect an explicitly provided external kotlinc (including wrapper scripts).
@@ -389,10 +404,8 @@ function Invoke-KotlinCompile([string]$ActivityJar) {
       if ($null -ne $cmd) { $external = $cmd.Source }
     }
     if ($null -ne $external) {
-      Write-Step "Compiling YuriActivity ..."
-      Invoke-External $external @(
-        $source, "-jvm-target", "17", "-cp", $PlatformJar, "-no-reflect", "-include-runtime", "-d", $ActivityJar
-      )
+      Write-Step "Compiling Kotlin sources ..."
+      Invoke-External $external (@($sources) + @("-jvm-target", "17", "-cp", $compilePath, "-no-reflect", "-include-runtime", "-d", $ActivityJar))
       return
     }
     $kotlinHome = Install-KotlinCompiler
@@ -410,19 +423,18 @@ function Invoke-KotlinCompile([string]$ActivityJar) {
     (Join-Path $libDir "kotlinx-coroutines-core-jvm.jar"),
     (Join-Path $libDir "annotations-13.0.jar")
   ) -join ";"
-  Write-Step "Compiling YuriActivity ..."
-  Invoke-External (Join-Path $Jdk "bin\java.exe") @(
+  Write-Step "Compiling Kotlin sources ..."
+  Invoke-External (Join-Path $Jdk "bin\java.exe") (@(
     "-cp", $compilerCp,
     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
     "-kotlin-home", $kotlinHome,
     "-no-stdlib",
     "-no-reflect",
     "-jvm-target", "17",
-    "-cp", "$PlatformJar;$stdlib",
+    "-cp", "$compilePath;$stdlib",
     "-include-runtime",
-    "-d", $ActivityJar,
-    $source
-  )
+    "-d", $ActivityJar
+  ) + $sources)
 }
 
 function Build-App {
