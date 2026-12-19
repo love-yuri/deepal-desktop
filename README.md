@@ -1,10 +1,11 @@
 # deepal-desktop
 
-使用 [Pixel Journey](https://github.com/love-yuri/pixel-journey) UI 框架的 C++23 桌面应用骨架。
-当前只启动一个 480×320 的 Hello 窗口，窗口中央放置一个 `Hello World` 按钮。
+基于 [Pixel Journey](https://github.com/love-yuri/pixel-journey) 的深蓝 L06 三分屏桌面。以 `design/` 中的 2560×1300 原型为基准，内容区高度随可用窗口变化。Android 默认使用 OpenGL ES 3，Windows 预览使用 Direct3D 11。主界面由 C++23 绘制，Kotlin 仅负责系统接入。
 
-Windows 构建目前用于技术验证，后续目标平台为 Android。Android 默认使用 OpenGL ES 3
-后端，Windows 验证构建默认使用 Direct3D 11 后端。
+- 拖动分隔条，松手吸附到三屏、2:1、1:2 或全屏。拖动顶部三点换位，点击选择布局，左下角主页恢复三屏并保留顺序。点时钟切换明暗。
+- Windows 车辆数据、车控、地图与路线为演示；Android 只读 [车辆接口](docs/vehicle-api.md)，尝试在独立显示器中承载 [车机导航](docs/map-host.md)。不发送真实车控指令。
+- QQ 音乐使用原型歌曲、封面和本地播放进度，支持切歌、收藏、拖动与队列。不登录、不联网、不输出音频。空调和应用图标等未接入的功能保留原型界面。
+- 双端构建和 Windows 截图核验见 [验收记录](docs/acceptance.md)。请在驻车状态下测试，验证前不要设置为默认桌面。
 
 ## 环境要求
 
@@ -43,10 +44,20 @@ build-android.bat
 
 可通过参数指定 ABI 与 API 级别，例如 `build-android.bat -Abi arm64-v8a -ApiLevel 34`。
 
+## UI 结构
+
+`Cockpit` 用 Pixel Journey 的 `Layers` 挂载分屏、状态栏、底栏和提示，`Popup` 承载控制面板与分屏菜单。`Deck` 负责分屏几何和回弹动画，车辆、导航、音乐都是独立的 `Component`。主题、车况和控制栏状态通过依赖注入共享，`Property` 绑定控件内容；由框架定时器更新时钟、车况和播放进度。界面按事件整窗绘制，不使用周期性强制刷新。
+
 ## 项目结构
 
 ```text
-src/main.cpp        应用入口：创建 Hello 窗口与居中按钮
+src/main.cpp        应用入口与设计宽度设置
+src/shell/          座舱合成、手势分屏、顶栏和底栏
+src/panels/         车辆、导航、音乐面板
+src/services/       车辆快照与地图 JNI 桥
+src/ui/             注入的桌面属性、主题样式、DSL 组合控件及图片缓存
+resources/          独立 PNG 资源，地图预览只用于 Windows
+tools/assets/       在项目根运行 node tools/assets/export.mjs 转换图标和图片，需 Chrome
 android/            Android 清单、NativeActivity 入口、资源与 build.ps1
 android/libcxx/     随仓库提供的 libc++ std 模块源文件（NDK 未内置）
 cmake/              Android 工具链/依赖配置与 Pixel Journey 链接配置

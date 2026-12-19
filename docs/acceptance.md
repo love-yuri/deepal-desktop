@@ -1,0 +1,30 @@
+# Pixel Journey DSL 重构验收记录（2026-12-19）
+
+本次验收只使用移除 `deepal.painter` 后重新构建的程序。`src/` 不再直接使用 `Canvas`、`paint()`、手写触摸命中或强制刷新。`Deck` 等组合控件仍会按可用空间布置子控件，控件的绘制、事件分发、按压反馈和浮层由 Pixel Journey 负责。采用按需整窗绘制，未引入局部重绘。
+
+## 已执行
+
+- `build-win.bat`：Windows Release 链接成功，启动 `output/windows/deepal-desktop.exe`，以 2560×1300 和 2560×1440 客户区截图。
+- `build-android.bat`：Android API 34、arm64-v8a 构建成功，`output/android/deepal-desktop.apk` 通过 APK v3 签名校验。已核对 `classes.dex`、原生库、资源、`ANativeActivity_onCreate` 和两个 JNI 导出。Pixel Journey 的 Android 默认后端为 OpenGL ES 3，原生库依赖 `libEGL.so` 和 `libGLESv3.so`。
+- `javap -p -s`：`publish(IIIIII)V`、`setMapEmbedded(Z)V`、`placeMap(IIIIZ)Z`、`launchMap()Z` 与原生桥一致。
+- APK 内含 55 张 PNG。与项目资源相比只排除了 `map-light.png`、`map-dark.png` 两张桌面预览图。Android 不用预览图模拟导航。
+- Windows 输入回放：时钟切换明暗和还原；空调、音量、应用列表；大灯与顶栏联动；点击分隔条与三点菜单；音乐全屏、1:2、车控全屏、从车控全屏打开音乐队列；选曲、暂停与继续、收藏、拖动进度；左分隔条吸附至 2:1、主页、顶部换位及高度变化。21 张截图汇总在 `output/qa/sheet.png`。
+- Pixel Journey 的 `mouse_dispatch_test` 和 `graphics_test` 通过。新增 `dsl_touch_controls` 覆盖设计宽度换算、卡片内对齐、复合按钮、滑杆取消、拖动阈值与起始区域、失焦回滚、非布尔组合属性、模态弹层复用与 Esc。
+- 未通过全套测试构建：原有 `test/title_bar_test.cppm:31` 仍调用私有、非静态的 `Application::init`（MSVC C2248、C2352），不在本轮改动范围。
+
+## 截图对比
+
+本机 `output/qa/compare-light.png`、`output/qa/compare-dark.png` 上半为设计稿，下半为 Windows 运行截图。原尺寸截图为 `verify-light.png` 和 `verify-dark.png`。对 2560×1300 全图逐像素比较，未屏蔽地图、文字或控件。指标是这次截图的颜色偏差，不是功能完成率。
+
+| 主题 | R / G / B 各通道平均绝对误差（0–255） | 三通道偏差均不超过 15 的像素比例 |
+| --- | ---: | ---: |
+| 日间 | 4.67 / 4.12 / 3.53 | 95.54% |
+| 夜间 | 3.84 / 3.86 / 4.18 | 95.67% |
+
+主要差异：按 L06 需求将充电口换成大灯；字体与字距、阴影、预览浮层、渐变方向和运行中播放秒数与静态设计稿不完全相同。
+
+按钮按压缩放至 0.93，过渡 160 ms。分屏吸附时长 460 ms，位置曲线 `cubic-bezier(.2,1.34,.34,1)`。在 `verify-splitter-120ms.png` 与 `verify-splitter-650ms.png` 的 y=610 处，分隔条中心从约 x=1695 回到 x=1692。文件名标记回放脚本松手后的等待时长，不是呈现时间戳。抽帧只核对过渡方向和最终布局，不能证明逐帧一致或实车帧率。
+
+## 仍需真车验收
+
+本轮 `adb devices` 没有在线设备。未验证 APK 在 L06 的首次启动、中文字体、系统栏高度、GPU 帧时间、真实多点触摸、授权车况和跨应用中屏。静态检查及 Windows 结果不能替代车机验收。驻车操作步骤见 `vehicle-api.md` 和 `map-host.md`。首次验证保留原厂默认桌面，确认返回路径后再测试 HOME。

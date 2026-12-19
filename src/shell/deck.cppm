@@ -1,0 +1,259 @@
+export module deepal.deck;
+
+import std;
+import yuri.core;
+import yuri.ui;
+import yuri.graphics;
+import deepal.controls;
+import deepal.split;
+import deepal.map_host;
+import deepal.vehicle;
+import deepal.navigation;
+import deepal.music;
+
+using namespace yuri::ui;
+using components::DragHandle;
+using components::Border;
+using yuri::graphics::Rect;
+using animation::CubicBezier;
+
+export namespace deepal {
+
+/** 保留三个面板的控件树，只在分屏状态变化时重新排列。 */
+class Deck final : public Widget {
+public:
+  /**
+   * 挂载面板和分隔条。
+   * @param parent 座舱根节点
+   */
+  explicit Deck(Widget *parent);
+
+  /** 计算当前布局和地图宿主范围。 */
+  void layout_children() override;
+
+  /**
+   * 从菜单进入新布局。
+   * @param panel 选中面板
+   * @param mode 目标模式
+   */
+  void select(Panel panel, Mode mode);
+
+  /** 显示音乐队列，必要时恢复三屏。 */
+  void show_queue();
+
+  /** 刷新导航会话与播放时间。 */
+  void tick();
+
+  Property<bool> menu;              // 布局弹层
+  Property<Panel> selected {Garage}; // 弹层目标
+  Property<std::string> hint;       // 分隔条拖动提示
+
+private:
+  /**
+   * 创建面板或分隔条拖柄。
+   * @param panel 面板编号，分隔条用左侧槽号
+   * @param divider 是否用于调整宽度
+   */
+  dsl::Create handle(int panel, bool divider);
+
+  /**
+   * 放置面板内容和拖柄。
+   * @param panel 面板编号
+   * @param content 面板控件
+   */
+  void mount_panel(Panel panel, dsl::Create content);
+
+  /**
+   * 根据拖动位移预览布局。
+   * @param index 面板号或槽号
+   * @param divider 是否正在拖动分隔条
+   * @param delta 水平位移
+   */
+  void drag(int index, bool divider, float delta);
+
+  /**
+   * 提交或回滚手势并播放吸附动画。
+   * @param target 目标布局
+   */
+  void settle(Layout target);
+
+  /**
+   * 推进吸附动画。
+   * @param progress 线性进度
+   */
+  void advance(float progress);
+
+  MapHost &map_ = *yuri::injector->get_required_service<MapHost>(); // 系统地图宿主
+  Navigation *navigation_ = nullptr;                              // 地图入口
+  Music *music_ = nullptr;                                        // 音乐面板
+  std::array<Border *, 3> cards_ {};                               // 面板外框
+  std::array<Widget *, 2> dividers_ {};                           // 可拖动分隔条
+  Split split_;                                                   // 布局状态
+  Layout pending_;                                                // 松手时的目标
+  Frames frames_ = split_.current().frames();                       // 当前画面
+  Frames origin_ {};                                              // 动画起点
+  std::optional<Panel> moving_;                                   // 抬起的面板
+  float progress_ = 1;                                            // 回弹进度
+  bool dragging_ = false;                                         // 正在预览
+  bool embedded_ = false;                                         // 地图出画状态
+  bool pending_queue_ = false;                                    // 恢复三屏后再锚定队列
+};
+
+} // namespace deepal
+
+namespace deepal {
+
+Deck::Deck(Widget *parent) : Widget(parent) {
+  mount_panel(Garage, dsl::Component<Vehicle>().take());
+  mount_panel(Map, dsl::Component<Navigation>().ref(navigation_).take());
+  mount_panel(Player, dsl::Component<Music>().ref(music_).take());
+  for (int slot = 0; slot < 2; ++slot) dividers_[slot] = dsl::mount_into(*this, handle(slot, true));
+  bind(menu, [this](bool) { mark_layout_dirty(); });
+  bind(desktop().modal, [this](bool) { mark_layout_dirty(); });
+  bind(desktop().dark, [this](const bool dark) {
+    for (auto *const card : cards_) card->set_border(dark ? 0x1fc9eaff : 0x86ffffff, 2);
+  });
+}
+
+dsl::Create Deck::handle(const int index, const bool divider) {
+  return dsl::Component<DragHandle>(10.f)
+    .configure([divider](DragHandle &grip) {
+      if (!divider) {
+        dsl::Layers()(
+          dsl::Border().background(tone(0x256184b0, 0x25aecdf7)).radius(30).visible(grip.active),
+          icon("more", 44, 0xff475364, 0xffc6d1df).center()
+        ).mount(&grip);
+      } else {
+        dsl::Layers()(
+          dsl::Border().background(tone(0xff7f91a9, 0xff8194ad)).radius(4).fixed_size(8, 116).center(),
+          dsl::Border().background(tone(0xff2173ed, 0xff77baff)).radius(4).fixed_size(8, 175).center().visible(grip.active)
+        ).mount(&grip);
+      }
+    })
+    .on<&DragHandle::clicked>([this, index, divider] {
+      selected = divider ? split_.current().panels.at(index) : static_cast<Panel>(index);
+      menu = true;
+    })
+    .on<&DragHandle::dragged>([this, index, divider](const float delta) { drag(index, divider, delta); })
+    .on<&DragHandle::finished>([this](const bool cancel) {
+      if (dragging_) settle(cancel ? split_.current() : pending_);
+    }).take();
+}
+
+void Deck::mount_panel(const Panel panel, dsl::Create content) {
+  dsl::mount_into(*this, dsl::Border().radius(42).clip_content().ref(cards_[panel])(
+    dsl::Component<DragHandle>(10.f)
+      .configure([this, panel, content = std::move(content)](DragHandle &surface) mutable {
+        surface.set_activation_height(104);
+        dsl::Layers()(
+          std::move(content),
+          dsl::Layers().fixed_size(168, 60).align(layout::Alignment::TopCenter)(handle(panel, false))
+        ).mount(&surface);
+      })
+      .on<&DragHandle::dragged>([this, panel](const float delta) { drag(panel, false, delta); })
+      .on<&DragHandle::finished>([this](const bool cancel) {
+        if (dragging_) settle(cancel ? split_.current() : pending_);
+      })
+  ));
+}
+
+void Deck::drag(const int index, const bool divider, const float delta) {
+  const auto &panels = split_.current().panels;
+  if (panels.size() < 2 || progress_ < 1) return;
+  if (divider) {
+    if (index + 1 >= static_cast<int>(panels.size())) return;
+    pending_ = split_.resize(index, delta, frames_);
+    constexpr std::string_view kHints[] = {"三分屏", "2 : 1", "1 : 2", "全屏"};
+    hint = std::string(kHints[static_cast<int>(pending_.mode)]);
+  } else {
+    const auto panel = static_cast<Panel>(index);
+    const auto found = std::ranges::find(panels, panel);
+    if (found == panels.end()) return;
+    if (!moving_) {
+      moving_ = panel;
+      const auto position = std::ranges::find(children_, cards_[panel]);
+      std::rotate(position, position + 1, children_.begin() + cards_.size());
+      cards_[panel]->set_border(desktop().dark.get() ? 0xff77baff : 0xff2173ed, 5);
+    }
+    pending_ = split_.reorder(static_cast<int>(found - panels.begin()), delta, frames_);
+  }
+  dragging_ = true;
+  mark_layout_dirty();
+}
+
+void Deck::select(const Panel panel, const Mode mode) {
+  pending_queue_ = false;
+  settle(split_.select(panel, mode));
+}
+
+void Deck::show_queue() {
+  if (cards_[Player]->visible()) {
+    music_->show_queue();
+  } else {
+    select(Player, Mode::Triple);
+    pending_queue_ = true;
+  }
+}
+
+void Deck::tick() {
+  if (cards_[Player]->visible()) music_->tick();
+  const bool embedded = map_.embedded();
+  if (embedded_ == embedded) return;
+  embedded_ = embedded;
+  navigation_->set_embedded(embedded);
+}
+
+void Deck::settle(Layout target) {
+  dragging_ = false;
+  hint = std::string();
+  origin_ = frames_;
+  split_.commit(std::move(target));
+  if (moving_) cards_[*moving_]->set_border(desktop().dark.get() ? 0x1fc9eaff : 0x86ffffff, 2);
+  advance(0);
+  start_animation<&Deck::advance>(0.f, 1.f, 460.f, CubicBezier::Linear());
+}
+
+void Deck::advance(const float progress) {
+  progress_ = progress;
+  frames_ = split_.current().frames();
+  if (progress >= 1) moving_.reset();
+  else {
+    const auto blend = CubicBezier(.2f, 1.34f, .34f, 1.f).solve(progress);
+    for (const auto panel : split_.current().panels) {
+      auto &frame = frames_[panel];
+      const auto &origin = origin_[panel];
+      if (origin.width > 0) frame.left = std::lerp(origin.left, frame.left, blend);
+      frame.width = std::lerp(origin.width, frame.width, blend);
+    }
+  }
+  mark_layout_dirty();
+}
+
+void Deck::layout_children() {
+  const auto &panels = split_.current().panels;
+  for (const auto panel : {Garage, Map, Player}) {
+    auto *const card = cards_[panel];
+    const auto frame = frames_[panel];
+    const bool lifted = moving_ == panel;
+    const float scale = !lifted ? 1.f : dragging_ ? .956f : progress_ < .53f ? std::lerp(.956f, 1.017f, progress_ / .53f)
+      : progress_ < .78f ? std::lerp(1.017f, .995f, (progress_ - .53f) / .25f) : std::lerp(.995f, 1.f, (progress_ - .78f) / .22f);
+    card->set_visible(frame.width >= 1 || (lifted && dragging_));
+    card->set_visual_scale(scale);
+    card->apply_layout_geometry(Rect::make_xywh(frame.left, lifted && dragging_ ? -8.f : 0.f, std::max(0.f, frame.width), height()));
+  }
+  for (std::size_t slot = 0; slot < dividers_.size(); ++slot) {
+    auto *const divider = dividers_[slot];
+    divider->set_visible(!moving_ && slot + 1 < panels.size());
+    if (!divider->visible()) continue;
+    divider->apply_layout_geometry(Rect::make_xywh(frames_[panels[slot + 1]].left - 42, (height() - 256) / 2, 60, 256));
+  }
+  Widget::layout_children();
+  if (progress_ >= 1 && std::exchange(pending_queue_, false)) music_->show_queue();
+  const auto scale = window().render_scale();
+  const auto pixels = [scale](const float value) { return static_cast<int>(std::round(value * scale)); };
+  const auto frame = frames_[Map];
+  const bool visible = frame.width > 0 && !dragging_ && progress_ >= 1 && !menu.get() && !desktop().modal.get();
+  map_.place(pixels(x() + frame.left), pixels(y() + 64), pixels(frame.width), pixels(height() - 64), visible);
+}
+
+} // namespace deepal
