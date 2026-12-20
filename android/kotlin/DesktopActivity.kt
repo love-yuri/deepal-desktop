@@ -7,17 +7,29 @@ import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.os.Bundle
 import java.io.ByteArrayOutputStream
 import android.system.Os
+import android.view.View
+import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
+
+private const val kDesignWidth = 2560
+private const val kStatusBarDesignHeight = 94
+private const val kDisableSystemBarsAction = "com.tinnove.globalactions.ACTION_DISABLE_SYSTEM_BARS"
+private const val kEnableSystemBarsAction = "com.tinnove.globalactions.ACTION_ENABLE_SYSTEM_BARS"
 
 /** 原生桌面宿主。Android 只负责生命周期、平台窗口和服务。 */
 class DesktopActivity : NativeActivity() {
     private val closeOverlay = OnBackInvokedCallback { dismissOverlay() }
+    private val gestureExclusionLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGestureExclusion() }
+    private val systemBarGuards = AtomicInteger(0)
     private var intercepting = false
     private val status by lazy { StatusSignals(this) }
     private val sr by lazy { SrHost(this) }
@@ -36,6 +48,8 @@ class DesktopActivity : NativeActivity() {
         System.loadLibrary("deepal_desktop")
         super.onCreate(savedInstanceState)
         syncNavigationBar(resources.configuration)
+        window.decorView.addOnLayoutChangeListener(gestureExclusionLayout)
+        window.decorView.post { updateGestureExclusion() }
         // 首帧稳定后再预热本机 ADB，避免和原生桌面初始化抢资源。
         window.decorView.postDelayed({ if (!isDestroyed) LocalAdb.warmUp(this) }, 1500)
         VehicleData.start(this)
@@ -104,6 +118,50 @@ class DesktopActivity : NativeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         syncNavigationBar(newConfig)
+        window.decorView.post { updateGestureExclusion() }
+    }
+
+    /**
+     * 卡片顶部与三点拖柄落在系统手势区时会触发状态栏下拉。
+     * 只排除设计稿状态栏下方、系统强制手势区内的卡片顶边，保留状态栏本身的下拉入口。
+     * 排除区域按视图宽度换算，适配不同横屏分辨率和渲染缩放。
+     */
+    private fun updateGestureExclusion() {
+        val view = window.decorView
+        val width = view.width
+        if (width <= 0) return
+        val scale = width.toFloat() / kDesignWidth
+        val top = (kStatusBarDesignHeight * scale).roundToInt()
+        val gestureTop = view.rootWindowInsets?.getInsets(WindowInsets.Type.mandatorySystemGestures())?.top ?: 0
+        val bottom = gestureTop.coerceAtMost(view.height)
+        val rects = if (bottom > top) listOf(Rect(0, top, width, bottom)) else emptyList()
+        if (view.systemGestureExclusionRects != rects) view.systemGestureExclusionRects = rects
+    }
+
+    override fun onPause() {
+        systemBarGuards.set(0)
+        setSystemBarsEnabled(true)
+        super.onPause()
+    }
+
+    /**
+     * 拖柄按下/松开时同步原厂 AVM 同款状态栏开关，禁用顶部全屏手势和通知中心拖动；
+     * 松开、取消或离开桌面后恢复，不改变未拖动时的状态栏操作。
+     */
+    fun systemBarGuard(active: Boolean): Boolean {
+        if (active) {
+            if (systemBarGuards.incrementAndGet() == 1) setSystemBarsEnabled(false)
+        } else if (systemBarGuards.updateAndGet { maxOf(0, it - 1) } == 0) {
+            setSystemBarsEnabled(true)
+        }
+        return true
+    }
+
+    /**
+     * 原厂状态栏由 AVM 同款广播禁用/恢复：禁用后集群图标手势与顶部拖动同时失效。
+     */
+    private fun setSystemBarsEnabled(enabled: Boolean) {
+        sendBroadcast(Intent(if (enabled) kEnableSystemBarsAction else kDisableSystemBarsAction))
     }
 
     private fun syncNavigationBar(config: Configuration) {
@@ -168,8 +226,11 @@ class DesktopActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        systemBarGuards.set(0)
+        setSystemBarsEnabled(true)
         interceptBack(false)
         sr.close()
+        window.decorView.removeOnLayoutChangeListener(gestureExclusionLayout)
         activityViews.close()
         Climate.stop()
         VehicleData.stop()

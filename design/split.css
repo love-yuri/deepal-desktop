@@ -20,9 +20,21 @@ main section[inert] { opacity: 0; pointer-events: none; }
   z-index: 1;
   cursor: grab;
   touch-action: none;
+  background: none;
 }
-.handle i { width: 44px; height: 44px; color: var(--label-2); }
-.handle:hover, .handle:focus-visible { background: var(--key); }
+.handle::before {
+  content: '';
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  top: 0;
+  height: 60px;
+  border-radius: 30px;
+  background: transparent;
+  transition: background-color .16s;
+}
+.handle:hover::before, .handle:focus-visible::before, .handle:active::before { background: var(--key); }
+.handle i { position: relative; width: 44px; height: 44px; color: var(--label-2); }
 .handle:active { cursor: grabbing; scale: 1; }
 .splitter {
   position: absolute;

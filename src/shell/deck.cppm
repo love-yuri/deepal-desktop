@@ -1,3 +1,8 @@
+module;
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
+
 export module deepal.deck;
 
 import std;
@@ -13,12 +18,28 @@ import deepal.sr_host;
 import deepal.vehicle;
 import deepal.navigation;
 import deepal.music;
+import deepal.android_host;
 
 using namespace yuri::ui;
 using components::DragHandle;
 using components::Border;
 using yuri::graphics::Rect;
 using animation::CubicBezier;
+
+namespace deepal {
+
+#ifdef __ANDROID__
+/** 拖柄捕获期间暂关原厂状态栏触摸，避免顶部全屏手势把卡片拖动识别为通知中心下拉。 */
+void guard_system_bar(const bool active) {
+  jvalue arg {};
+  arg.z = active ? JNI_TRUE : JNI_FALSE;
+  invoke_host("systemBarGuard", "(Z)Z", &arg);
+}
+#else
+void guard_system_bar(const bool) {}
+#endif
+
+} // namespace deepal
 
 export namespace deepal {
 
@@ -193,8 +214,9 @@ dsl::Create Deck::handle(const int index, const bool divider) {
     .configure([divider](DragHandle &grip) {
       if (!divider) {
         dsl::Layers()(
-          dsl::Border().background(tone(0x256184b0, 0x25aecdf7)).radius(30).visible(grip.active),
-          icon("more", 44, 0xff475364, 0xffc6d1df).center()
+          dsl::Border().background(tone(0x256184b0, 0x25aecdf7)).radius(30).fixed_size(88, 60).center()
+            .visible(grip.active),
+          icon("more", 44, style::kSecondary, style::kSecondaryDark).center()
         ).mount(&grip);
       } else {
         dsl::Layers()(
@@ -206,6 +228,12 @@ dsl::Create Deck::handle(const int index, const bool divider) {
     .on<&DragHandle::clicked>([this, index, divider] {
       selected = divider ? split_.current().panels.at(index) : static_cast<Panel>(index);
       menu = true;
+    })
+    .on<&DragHandle::pressed>([divider] {
+      if (!divider) guard_system_bar(true);
+    })
+    .on<&DragHandle::released>([divider] {
+      if (!divider) guard_system_bar(false);
     })
     .on<&DragHandle::dragged>([this, index, divider](const float delta) { drag(index, divider, delta); })
     .on<&DragHandle::finished>([this](const bool cancel) {
@@ -223,6 +251,8 @@ void Deck::mount_panel(const Panel panel, dsl::Create content) {
           dsl::Layers().fixed_size(168, 88).align(layout::Alignment::TopCenter)(handle(panel, false))
         ).mount(&surface);
       })
+      .on<&DragHandle::pressed>([] { guard_system_bar(true); })
+      .on<&DragHandle::released>([] { guard_system_bar(false); })
       .on<&DragHandle::dragged>([this, panel](const float delta) { drag(panel, false, delta); })
       .on<&DragHandle::finished>([this](const bool cancel) {
         if (dragging_) settle(cancel ? split_.current() : pending_);
@@ -384,13 +414,19 @@ void Deck::layout_children() {
       : progress_ < .78f ? std::lerp(1.017f, .995f, (progress_ - .53f) / .25f) : std::lerp(.995f, 1.f, (progress_ - .78f) / .22f);
     card->set_visible(frame.width >= 1 || (lifted && dragging_));
     card->set_visual_scale(scale);
-    card->apply_layout_geometry(Rect::make_xywh(frame.left, lifted && dragging_ ? -8.f : 0.f, std::max(0.f, frame.width), height()));
+    // 位置变化只更新命中和绘制，尺寸变化才重新排列卡片子树。
+    const float width = std::max(0.f, frame.width);
+    if (card->width() != width || card->height() != height()) {
+      card->apply_layout_geometry(Rect::make_wh(width, height()));
+    }
+    card->move(frame.left, lifted && dragging_ ? -8.f : 0.f);
   }
   for (std::size_t slot = 0; slot < dividers_.size(); ++slot) {
     auto *const divider = dividers_[slot];
     divider->set_visible(!moving_ && slot + 1 < panels.size());
     if (!divider->visible()) continue;
-    divider->apply_layout_geometry(Rect::make_xywh(frames_[panels[slot + 1]].left - 42, (height() - 256) / 2, 60, 256));
+    if (divider->width() != 60 || divider->height() != 256) divider->resize(60, 256);
+    divider->move(frames_[panels[slot + 1]].left - 42, (height() - 256) / 2);
   }
   Widget::layout_children();
   if (progress_ >= 1 && std::exchange(pending_queue_, false)) music_->show_queue();
