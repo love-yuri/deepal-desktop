@@ -158,7 +158,8 @@ setInterval(() => {
 
 const titles = {
   notifications: '通知', profile: '驾驶员资料', vehicle: '车辆控制', navigation: '杭州东站',
-  queue: '播放队列', climate: '双区空调', volume: '媒体音量', phone: '蓝牙电话', apps: '全部应用'
+  queue: '播放队列', climate: '双区空调', volume: '媒体音量', phone: '蓝牙电话', apps: '全部应用',
+  settings: '设置'
 };
 const body = find('#sheetBody');
 
@@ -218,6 +219,7 @@ function openSheet(name) {
     case 'notifications': body.textContent = '暂无新通知'; break;
     case 'profile': body.textContent = '深蓝 L06 · 车主模式'; break;
     case 'phone': body.textContent = '未连接手机，请先在车机系统中配对蓝牙。'; break;
+    case 'settings': body.textContent = '设置项尚未接入'; break;
   }
   sheet.showModal();
 }

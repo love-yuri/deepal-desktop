@@ -39,6 +39,15 @@ const glyphs = {
   mapApp: `<path class='mapGreen' d='M0 0h24L0 19Z'/><path class='mapGold' d='M24 0v24L0 20Z'/><path class='paper' d='M0 12 18 0h6v5L0 23Z'/><path class='mapBlue' stroke-linejoin='round' d='m5 10 15-6-6 15-1.9-7Z'/>`,
   music: `<circle class='musicGold' cx='12' cy='12' r='11.7'/><path class='musicGreen' d='M12 4.5q2 4 5 5t1 5q-.2-3-4-3v4c0 5-10 6-9 1 0-2.4 3-4 6-4V5Z'/>`,
   phoneApp: `<path class='solid' d='M5 4q2-1 3 .5l2 3.4q.5 1-.6 2L8 11q1.7 3.2 5 5l1.2-1.4q1-1.1 2-.6l3.4 2q1.5 1 .4 3c-3 5-11-1-14-5C3 10 2 6 5 4Z'/>`,
+  settings: `<defs>
+    <linearGradient id='settingsBg' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#b4c2cb'/><stop offset='.48' stop-color='#8b9da9'/><stop offset='1' stop-color='#697988'/></linearGradient>
+    <linearGradient id='settingsGear' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#f7fbfc'/><stop offset='1' stop-color='#dbe8ec'/></linearGradient>
+  </defs>
+  <rect width='24' height='24' rx='6.5' fill='url(#settingsBg)' stroke='none'/>
+  <path fill-rule='evenodd' fill='url(#settingsGear)' stroke='url(#settingsGear)' stroke-width='.35' stroke-linejoin='round' d='M20.40 11.09L21.37 11.53L21.37 12.47L20.40 12.91L20.39 12.98L21.24 13.62L21.03 14.55L19.99 14.76L19.96 14.82L20.65 15.64L20.23 16.49L19.17 16.47L19.14 16.52L19.62 17.47L19.03 18.21L18.00 17.95L17.95 18.00L18.21 19.03L17.47 19.62L16.52 19.14L16.47 19.17L16.49 20.23L15.64 20.65L14.82 19.96L14.76 19.99L14.55 21.03L13.62 21.24L12.98 20.39L12.91 20.40L12.47 21.37L11.53 21.37L11.09 20.40L11.02 20.39L10.38 21.24L9.45 21.03L9.24 19.99L9.18 19.96L8.36 20.65L7.51 20.23L7.53 19.17L7.48 19.14L6.53 19.62L5.79 19.03L6.05 18.00L6.00 17.95L4.97 18.21L4.38 17.47L4.86 16.52L4.83 16.47L3.77 16.49L3.35 15.64L4.04 14.82L4.01 14.76L2.97 14.55L2.76 13.62L3.61 12.98L3.60 12.91L2.63 12.47L2.63 11.53L3.60 11.09L3.61 11.02L2.76 10.38L2.97 9.45L4.01 9.24L4.04 9.18L3.35 8.36L3.77 7.51L4.83 7.53L4.86 7.48L4.38 6.53L4.97 5.79L6.00 6.05L6.05 6.00L5.79 4.97L6.53 4.38L7.48 4.86L7.53 4.83L7.51 3.77L8.36 3.35L9.18 4.04L9.24 4.01L9.45 2.97L10.38 2.76L11.02 3.61L11.09 3.60L11.53 2.63L12.47 2.63L12.91 3.60L12.98 3.61L13.62 2.76L14.55 2.97L14.76 4.01L14.82 4.04L15.64 3.35L16.49 3.77L16.47 4.83L16.52 4.86L17.47 4.38L18.21 4.97L17.95 6.00L18.00 6.05L19.03 5.79L19.62 6.53L19.14 7.48L19.17 7.53L20.23 7.51L20.65 8.36L19.96 9.18L19.99 9.24L21.03 9.45L21.24 10.38L20.39 11.02ZM5.5 12a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0Z'/>
+  <circle cx='12' cy='12' r='4.3' fill='none' stroke='#ffffff' stroke-opacity='.16' stroke-width='.8'/>
+  <path d='M12 12V6.8M12 12L16.5 14.6M12 12L7.5 14.6' fill='none' stroke='url(#settingsGear)' stroke-width='1.05' stroke-linecap='round'/>
+  <circle cx='12' cy='12' r='1.25' fill='url(#settingsGear)' stroke='none'/>`,
   apps: `<g class='solid'><rect x='3' y='3' width='7.5' height='7.5' rx='2'/><rect x='13.5' y='3' width='7.5' height='7.5' rx='2'/><rect x='3' y='13.5' width='7.5' height='7.5' rx='2'/><rect x='13.5' y='13.5' width='7.5' height='7.5' rx='2'/></g>`
 };
 

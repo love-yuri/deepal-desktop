@@ -59,7 +59,7 @@ Dock::Dock(Widget *parent) : Widget(parent) {
       app("performance", [] { desktop().performance = !desktop().performance.get(); }),
       app("mapApp", [] { desktop().command("@map"); }),
       app("musicApp", [] { desktop().command("@music"); }),
-      app("phoneApp", [] { bar_state().open(Sheet::Phone); }),
+      app("settings", [] { bar_state().open(Sheet::Settings); }),
       app("apps", [] { bar_state().open(Sheet::Apps); })
     ),
     dsl::VBox(),

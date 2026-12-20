@@ -322,7 +322,8 @@ namespace deepal {
 ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = bar_state().sheet;
   const auto title = sheet.map([](const Sheet current) {
-    constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "空调控制", "媒体音量", "蓝牙电话", "全部应用"};
+    constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "空调控制", "媒体音量",
+                                           "蓝牙电话", "全部应用", "设置"};
     return std::string(kNames[static_cast<int>(current)]);
   });
   const auto message = [](const Sheet current, const std::string_view text) {
@@ -344,6 +345,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         message(Sheet::Profile, "驾驶员资料尚未接入"),
         message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),
+        message(Sheet::Settings, "设置项尚未接入"),
         climate(), apps()
       )
     )

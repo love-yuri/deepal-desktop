@@ -8,7 +8,7 @@ import deepal.climate;
 
 export namespace deepal {
 
-enum class Sheet { Notifications, Profile, Climate, Volume, Phone, Apps };
+enum class Sheet { Notifications, Profile, Climate, Volume, Phone, Apps, Settings };
 
 /** 顶栏、底栏和控制浮层共享平台读回值。 */
 struct BarState {

@@ -347,7 +347,7 @@ dsl::ImageNode
 icon(const std::string_view name, const float size, const Color day, const Color night) {
   auto source = desktop().dark.map([key = std::string(name), day, night](const bool dark) {
     constexpr std::string_view kOriginal[] = { "music", "performance", "mapApp",  "musicApp", "phoneApp",
-                                               "sun", "camera", "profile", "compass" };
+                                               "settings", "sun", "camera", "profile", "compass" };
     const bool alternative = dark && (key == "camera" || key == "compass");
     const auto color = std::ranges::contains(kOriginal, key) ? 0xffffffffu : dark ? night : day;
     return image("icons/" + key + (alternative ? "Dark" : ""), color);
