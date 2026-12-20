@@ -40,6 +40,15 @@
 
 `Climate.kt` 通过 Android Car 查询 `HVAC_TEMPERATURE_SET`、`HVAC_FAN_SPEED`、`HVAC_DEFROSTER`、`HVAC_POWER_ON`、`HVAC_AC_ON` 和 `HVAC_RECIRC_ON`。温度按 VHAL 的摄氏配置范围和步长调整；风量按该区域的最小最大档位校验；除霜严格区分前后风窗。只在用户操作、当前值有效、配置允许读写且有 `CONTROL_CAR_CLIMATE` 时写入一次。读回目标值后才确认，不重发。普通安装通常无权写入。未使用未经确认的厂商私有写入命令。门锁、大灯仍为只读。
 
+## C518 顶栏
+
+- 蜂窝制式和格数沿用原厂 SystemUI 的 MobileDataControllerImpl 和 MobileDataIcons。经 `com.incall.SVR_MNG_SERVICE` 的 ISvrManager 事务 6 获取 `com.incall.tbox.service`，再由 ITSManager 事务 62、63 每两秒读取 COPS、CSQ。制式索引 1–4 对应 2G、3G、4G、5G，格数 0–4。未读到时保留 Android 电话服务回调。蓝牙音频同时检查输入和输出设备。
+- 原厂桌面 SDK 的 EVS 消息 1010 对应循环录制查询，21008 是状态变更。实车普通安装包没有 EVS 直接查询授权，虚拟车 826279681 只对应录像开关，不能据此点亮红点。
+- 记录仪状态依赖已授权的本机 ADB 助手。助手只匹配 `com.changan.evs.appservice` 当前进程的 EVS 诊断，取 DvrCycleRecordMonitor 每约 10 秒发布的 Current State，或 DvrManager 的状态变更和查询结果。三者都来自 `getCycleRecordState()`。不采集录像文件，不保存日志，不向桌面传递原文。只表示循环录制，无法单独识别紧急片段保存。
+- 桌面每两秒读取一次三态值，样本满 15 秒失效。助手断开、日志格式不匹配或数据过期时显示“未知”。固件升级后需复核日志格式。前台结束后停止采样，无请求时助手关闭日志流。
+
+2026-12-20 在 C518 驻车时验证了两区 24.5°C、0 档、五项开关、P 挡、车外 6°C、5G、录像中，以及切回桌面后恢复录像状态。未操作空调或切换录制。行程三项当时返回 -211，继续显示不可用。解码回归见 `android/test/L06SignalsTest.kt`。
+
 ## 驻车核对
 
 先确认车机有 `android.car` 和相应权限，再对比原厂表显。分别记录充电状态、当前续航、车外温度以及驻车挡。由驾驶员使用原厂开关改变灯光、门锁并观察本桌面，只读核对。拒绝权限后应仍能启动，不能出现 Windows 示例数值。需要厂商资料时记录实际支持的属性和区域，勿根据反编译中的混淆类名猜测参数。

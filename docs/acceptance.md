@@ -37,6 +37,13 @@
   - 按住三点后包含明显垂直漂移的右向左拖动仍持续跟随到松手；拖动期间底下的其它卡片和控件不显示悬停反馈。松手后正常吸附换位，轻点三点仍打开“分屏布局”菜单，分隔条拖动仍正常。
 - 以上平板测试由 ADB 注入触摸事件完成，尚未覆盖真实手指、鼠标和实车屏幕。
 
+## 顶栏分区与右侧间距（2026-12-20）
+
+- `build-win.bat`、`build-android.bat` 通过。Windows 截图 `output/qa/range-card.cpp.png` 与 C518 2560×1440 截图 `output/qa/android-range-card.png`（顶栏裁切 `output/qa/android-range-card-top.png`）核对：左侧依次为头像、P/R/N/D 挡位、续航卡片、大灯，续航卡片上层为发动机图标、“剩余”和里程，下层绿色线表示电量百分比，轨道表示剩余部分；右侧记录仪只保留图标，依次为 5G 与信号、Wi-Fi、蓝牙、通知，分隔线后为时间和天气。两组之间保持大块空白。
+- 右侧 88×88 Wi-Fi 和通知触控区保留命中范围，间距收紧到 20，并用 23 单位负边距收回透明留白；头像、Wi-Fi 和通知的可点区域仍为 88×88。
+- 2026-12-20 构建的 `output/android/deepal-desktop.apk` 经 `adb push` 和 `pm install -r` 覆盖安装成功，`firstInstallTime` 保留 2026-12-19 09:31:42，`lastUpdateTime` 更新为 2026-12-20 14:20:09。安装后 `base.apk` 与本地 APK 的 SHA-256 均为 `b60e20f25495c026034e1bc75eafb881a21e78447a9eb78a76523367fac19e65`。
+- 车机 ADB Shell 需要厂商调试口令；本次只做只读取证与安装，未修改原厂默认桌面。
+
 ## 默认导航全屏、三指分屏与车速卡片（2026-12-20）
 
 - 布局：`Split` 默认收敛为只显示 `Map` 的全屏布局；`Mode::WideRight` 的两栏宽度改为 `{744, 1728}`，对应左侧车辆卡片占一格、右侧导航占原中右两格。`Deck::home()` 在没有外部应用时回到导航全屏；打开外部应用前保存当前布局，关闭后恢复。
@@ -44,6 +51,12 @@
 - 构建与实车：Windows Release 与 Android arm64 APK 均构建成功；14:09 通过 `adb push` + `pm install -r` 覆盖安装 SHA-256 `6a8365299995343c9889fca090741809fb158e6d9551f37244f9873311a62584`，核对已安装 `base.apk` 哈希一致。C518 2560×1440 的 `output/qa/android-nav-fullscreen-default.png` 确认默认进入导航全屏且不再出现竖屏虚拟屏的底部黑边，`output/qa/android-nav-layout-menu.png` 确认导航卡片三点仍能打开分屏布局菜单。
 - 14:22 在后续构建（已安装 `base.apk` SHA-256 `fff66d0641994eaeb8bdd2ecfa0c6165f94b5c0d1c1db946cc5ba1429e3f43db`，与本地产物一致，源码包含本次改动）上从布局菜单选择“右侧大窗”：`output/qa/android-nav-vehicle-split.png` 确认左侧车辆卡片宽 744、右侧导航占 1728，车辆卡片显示车速 `0 km/h`（P 挡），顶栏续航卡片仍显示剩余 311 km。后续构建由并行会话覆盖安装。
 - 未完成：三指左滑/右滑的手势识别本身尚未在实车用真实三指或注入多指事件核对，本机 `input tap` 只能模拟单指；目标布局和车速卡片已通过布局菜单路径核对。驻车复测时需确认从导航卡片起手的三指左滑进入车辆卡片 + 两格导航布局、三指右滑回到导航全屏，且拖动/点击导航应用时不会误触发。
+
+## 顶栏右侧图标反馈尺寸（2026-12-20）
+
+- 顶栏 Wi-Fi 与通知保留 88×88 触控区和 20 间距；可见底色改为居中的 56×56 圆形（半径 28，只比 42×42 图标外扩 7）。原型 `design/cockpit.css` 的悬停底色改用按钮 `::before`，原生由 Pixel Journey `ButtonStyle::visual_inset` 缩小背景与边框，`tap()` 新增 `inset` 参数并只用于右侧 Wi-Fi、通知，头像不变。
+- `build-win.bat`、`build-android.bat` 通过。APK SHA-256 `de958ca27fe97708b249bb482f76620872f7fe18b6023b1eda2cf084f61afd1e` 经 `adb push` 和 `pm install -r` 覆盖安装成功，安装后 `base.apk` 哈希与本地一致；`firstInstallTime` 保留 2026-12-19 09:31:42，`lastUpdateTime` 为 2026-12-20 14:55:25。
+- 本轮未在实车截取按住期间的顶栏底色，也未取得 Windows 预览的稳定悬停截图；56×56 圆形底色与 88×88 命中范围需在驻车时目视确认。
 
 ## 系统点击音效（2026-12-20）
 

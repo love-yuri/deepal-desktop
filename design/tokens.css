@@ -29,6 +29,10 @@
   --battery: #12ad76;
   --running: #008463;
   --favorite: #dc3856;
+  --gear-p: #a61e33;
+  --gear-r: #8c4500;
+  --gear-n: #104ea6;
+  --gear-d: #005e3e;
   --halo: #f7fbff;
   --sky: #cbdff5;
   --haze: #f4faff;
@@ -91,6 +95,10 @@
     --battery: #40e3a9;
     --running: #56e5ac;
     --favorite: #ff7187;
+    --gear-p: #ff7187;
+    --gear-r: #ffb454;
+    --gear-n: #9bceff;
+    --gear-d: #56e5ac;
     --halo: #202935;
     --grip: #8194ad;
     --sky: #1d304a;

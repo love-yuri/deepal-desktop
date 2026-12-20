@@ -1,4 +1,5 @@
 const glyphs = {
+  engine: `<path d='M5 9h10a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2ZM8 9V6h5v3M13 6h3M3 11H1v4h2M9 16v3m5-3v3M17 11h2l2-2v8l-2-2h-2'/>`,
   sun: `<circle class='solid' cx='12' cy='12' r='6'/><path d='M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5m0-15.6-1.5 1.5M5.7 18.3l-1.5 1.5'/>`,
   lamps: `<path d='M11 4c7 0 11 3 11 8s-4 8-11 8Q8 12 11 4ZM6 5 2 6.5M6 9.5 2 11m4 3-4 1.5m4 3L2 20'/>`,
   camera: `<rect x='1.5' y='5' width='14' height='14' rx='3'/><path d='m15.5 10 7-4v12l-7-4'/><circle class='red' cx='8.5' cy='12' r='3'/>`,

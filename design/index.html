@@ -16,18 +16,32 @@
 <body>
   <div id='cockpit'>
     <header>
-      <time>09:41</time>
-      <div class='weather'><i data-icon='sun'></i>26°C</div>
-      <span class='divider'></span>
-      <div class='gear' aria-label='当前为驻车挡'><strong>P</strong> R N D</div>
-      <i data-icon='lamps' role='img' aria-label='近光灯开启'></i>
-      <div class='connections'>
-        <i data-icon='camera' role='img' aria-label='行车记录仪开启'></i>
-        <i data-icon='bluetooth' role='img' aria-label='蓝牙已连接'></i>
-        <i data-icon='wifi' role='img' aria-label='无线网络已连接'></i>
-        <span class='cellular'>5G<i data-icon='signal'></i></span>
-        <button data-open='notifications' aria-label='通知'><i data-icon='bell'></i></button>
+      <div class='status-left'>
         <button data-open='profile' aria-label='驾驶员资料'><i data-icon='profile'></i></button>
+        <div class='gear' role='group' aria-label='当前为驻车挡'>
+          <span class='active' data-gear='P' aria-current='true'>P</span>
+          <span data-gear='R'>R</span><span data-gear='N'>N</span><span data-gear='D'>D</span>
+        </div>
+        <div class='range-top' role='img' aria-label='续航 428 公里，电量 82%'>
+          <div class='range-head'>
+            <i data-icon='engine'></i>
+            <span class='range-value'><strong>428</strong><span class='unit'>km</span></span>
+          </div>
+          <span class='range-line'><i style='width:82%'></i></span>
+        </div>
+        <i data-icon='lamps' role='img' aria-label='近光灯开启'></i>
+      </div>
+      <div class='connections'>
+        <i data-icon='camera' role='img' aria-label='行车记录仪录制中'></i>
+        <span class='cellular' role='img' aria-label='蜂窝网络 5G，信号四格'>5G<i data-icon='signal'></i></span>
+        <i data-icon='wifi' role='img' aria-label='无线网络已连接'></i>
+        <span class='bluetooth' role='img' aria-label='蓝牙音频已连接'><i data-icon='bluetooth'></i></span>
+        <button data-open='notifications' aria-label='通知'><i data-icon='bell'></i></button>
+        <span class='divider'></span>
+        <div class='clock'>
+          <time>09:41</time>
+          <div class='weather'><i data-icon='sun'></i>26°C</div>
+        </div>
       </div>
     </header>
     <main aria-label='分屏桌面'>

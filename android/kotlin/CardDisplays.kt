@@ -30,6 +30,7 @@ private const val RESIZE = CREATE + 1
 private const val REPLACE = CREATE + 2
 private const val RELEASE = CREATE + 3
 private const val LAUNCH = CREATE + 4
+private const val RECORDING = CREATE + 5
 private const val TRUSTED = 1 shl 10
 private const val DISPLAY_FLAG_TRUSTED = 1 shl 7
 private const val DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
@@ -40,6 +41,10 @@ class CardDisplayProvider : ContentProvider() {
         @Volatile private var expected: String? = null
         @Volatile internal var service: IBinder? = null
             private set
+
+        internal fun recording(): Int = service?.call(AUTHORITY, RECORDING, {}, {
+            if (dataAvail() == 4) readInt() else -1
+        }) ?: -1
 
         internal fun expect(token: String?) = synchronized(CardDisplayProvider::class.java) {
             expected = token
@@ -129,7 +134,7 @@ private class CardLauncher(private val ownerUid: Int) {
     }
 }
 
-/** 仅提供本桌面的两个槽位，不接受主屏或其他进程的显示器。 */
+/** 本桌面的两个显示槽位及 C518 记录仪只读状态。 */
 internal class ShellDisplays(private val ownerUid: Int) : Binder(), AutoCloseable {
     private class ShellContext : ContextWrapper(null) {
         override fun getPackageName() = "com.android.shell"
@@ -149,6 +154,7 @@ internal class ShellDisplays(private val ownerUid: Int) : Binder(), AutoCloseabl
             .apply { isAccessible = true }.newInstance(context)
     }
     private val screens = mutableMapOf<Int, VirtualDisplay>()
+    private val dvr = if (android.os.Build.MODEL == "C518") DvrMonitor() else null
     private var closed = false
 
     /** app_process 没有 Activity，直接使用 Android 13/14 的外部 ContentProvider 接口传递 Binder。 */
@@ -178,9 +184,15 @@ internal class ShellDisplays(private val ownerUid: Int) : Binder(), AutoCloseabl
 
     @Synchronized
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-        if (code !in CREATE..LAUNCH || reply == null) return super.onTransact(code, data, reply, flags)
+        if (code !in CREATE..RECORDING || reply == null) return super.onTransact(code, data, reply, flags)
         if (getCallingUid() != ownerUid || closed) throw SecurityException("无效的卡片会话")
         data.enforceInterface(AUTHORITY)
+        if (code == RECORDING) {
+            data.enforceNoDataAvail()
+            reply.writeNoException()
+            reply.writeInt(dvr?.state() ?: -1)
+            return true
+        }
         val slot = data.readInt()
         require(slot in 0..1)
         val identity = clearCallingIdentity()
@@ -247,6 +259,7 @@ internal class ShellDisplays(private val ownerUid: Int) : Binder(), AutoCloseabl
     @Synchronized
     override fun close() {
         closed = true
+        dvr?.close()
         screens.keys.toList().forEach { runCatching { release(it) } }
     }
 }

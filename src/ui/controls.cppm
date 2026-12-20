@@ -119,6 +119,37 @@ auto label(
     .content_align(yuri::ui::layout::Alignment::Center);
 }
 
+/**
+ * 语义色由调用方表达式提供的标签，适用于选中档位和状态反馈。
+ * @param text 文字或文字属性
+ * @param size 字号
+ * @param color 颜色属性或表达式
+ * @param bold 是否加粗
+ */
+template <typename Text, typename ColorSource>
+  requires yuri::ui::Observable<ColorSource>
+auto label_colored(const Text &text, const float size, const ColorSource &color, const bool bold = false) {
+  const auto initial = [&] {
+    if constexpr (yuri::ui::Observable<Text>)
+      return std::string(text.get());
+    else
+      return std::string(text);
+  }();
+  const bool latin = !yuri::ui::Observable<Text> && !initial.empty()
+                     && std::ranges::all_of(initial, [](const unsigned char value) {
+                          return value < 128;
+                        });
+  const auto scaled = desktop().text_scale.map([size](const float scale) {
+    const float limit = size <= 28 ? 1.2f : size <= 34 ? 1.15f : size <= 44 ? 1.1f : 1.f;
+    return size * std::clamp(scale, 1.f, limit);
+  });
+  return dsl::Label(text)
+    .font(desktop_font(size, bold, latin))
+    .size(scaled)
+    .color(color)
+    .content_align(yuri::ui::layout::Alignment::Center);
+}
+
 /** 日夜令牌沿用 design/tokens.css；文字与图标分别取强调文字色和强调色。 */
 namespace style {
 
@@ -153,14 +184,20 @@ const yuri::ui::components::ButtonStyles &touch_style();
  * @param click 点击动作
  * @param child 按钮内容
  * @param radius 触摸反馈圆角，需与内容可见圆角一致，避免反馈底色从圆角外露出
+ * @param inset 可见反馈相对触控区的内缩，用于让触控区大于图标而不放大反馈底色
  */
 template <dsl::Buildable Child>
-auto tap(std::function<void()> click, Child &&child, const float radius = 32.f) {
+auto tap(
+  std::function<void()> click,
+  Child &&child,
+  const float radius = 32.f,
+  const float inset = 0.f
+) {
   auto styles = touch_style();
-  styles.normal.radius = radius;
-  styles.hovered.radius = radius;
-  styles.pressed.radius = radius;
-  styles.disabled.radius = radius;
+  for (auto *state : { &styles.normal, &styles.hovered, &styles.pressed, &styles.disabled }) {
+    state->radius = radius;
+    state->visual_inset = inset;
+  }
   return dsl::Button("")
     .style(styles)
     .content(std::forward<Child>(child))

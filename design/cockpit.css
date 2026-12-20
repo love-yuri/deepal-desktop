@@ -52,25 +52,63 @@ i svg {
 .red { fill: var(--favorite); stroke: none; }
 [data-icon=right], [data-icon=next], .passenger .seat i { transform: scaleX(-1); }
 .divider { width: 2px; height: 36px; background: var(--separator); }
-header, .weather, .connections, .cellular, .charge, .source, .climate, nav, .transport, .sheet-head {
+header, .status-left, .connections, .clock, .weather, .cellular, .charge, .range-top, .range-head, .source, .climate, nav, .transport, .sheet-head {
   display: flex;
   align-items: center;
 }
-header { gap: 36px; padding: 0 49px 0 60px; font-weight: 600; }
+header { gap: 32px; padding: 0 40px 0 44px; font-weight: 600; }
 header time { font: 600 2.35rem var(--data); letter-spacing: -1px; }
 header i { width: 42px; height: 42px; }
 header svg, .climate svg { stroke-width: 2; }
-header button { min-width: 68px; min-height: 68px; }
+header button { min-width: var(--control); min-height: var(--control); }
+.status-left { gap: 28px; flex: 0 0 auto; }
+.connections { margin-left: auto; gap: 20px; flex: 0 0 auto; }
+.clock { gap: 32px; }
 .weather { gap: 14px; font: 500 2rem var(--data); }
 [data-icon=sun] { color: var(--sun); width: 48px; height: 48px; }
-.gear { color: var(--label-2); word-spacing: 10px; font: 500 1.75rem var(--data); }
-.gear strong { color: var(--label); font-size: 2.25rem; }
+.gear { display: flex; align-items: center; gap: 4px; font: 500 1.75rem var(--data); }
+.gear span { display: grid; place-items: center; width: 50px; height: 56px; border-radius: 18px; color: var(--label-2); }
+.gear [data-gear=P] { --gear: var(--gear-p); }
+.gear [data-gear=R] { --gear: var(--gear-r); }
+.gear [data-gear=N] { --gear: var(--gear-n); }
+.gear [data-gear=D] { --gear: var(--gear-d); }
+.gear span.active {
+  color: var(--gear);
+  background: color-mix(in srgb, var(--gear) 12%, transparent);
+  font-size: 2.25rem;
+  font-weight: 600;
+}
 [data-icon=lamps] { color: var(--running); width: 48px; height: 48px; }
-.connections { margin-left: auto; gap: 32px; }
+.range-top { min-width: 144px; flex-direction: column; align-items: stretch; gap: 4px; }
+.range-head { justify-content: center; height: 40px; gap: 10px; }
+.range-head i { width: 32px; height: 32px; color: var(--label-2); }
+.range-value { display: flex; align-items: baseline; gap: 6px; }
+.range-top strong { font: 600 2rem var(--data); }
+.range-top .unit { font: 500 var(--caption) var(--data); color: var(--label-2); }
+.range-line { display: block; height: 5px; overflow: hidden; border-radius: 3px; background: var(--separator); }
+.range-line i { display: block; height: 100%; border-radius: 3px; background: var(--battery); }
+.bluetooth { display: flex; align-items: center; }
+.connections .wifi-link { min-width: var(--control); min-height: var(--control); }
+.connections button { position: relative; margin-inline: -23px; }
+.connections button::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 56px;
+  border-radius: 28px;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  transition: background-color .16s;
+  pointer-events: none;
+}
+.connections button:hover { background-color: transparent; }
+.connections button:hover::before { background-color: var(--fill-2); }
+.connections button i { position: relative; z-index: 1; }
 [data-icon=profile] { width: 56px; height: 56px; color: var(--wheel-dark); }
 .cellular { gap: 9px; font-size: var(--caption); }
 .cellular i { width: 40px; height: 40px; }
-.connections button + button { margin-left: -14px; }
 footer {
   display: grid;
   grid-template-columns: var(--side) 1fr var(--side);

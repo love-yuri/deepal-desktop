@@ -28,12 +28,16 @@ class StatusSignals(private val context: Context) {
     private var generation = 0
     private var bars = 0
     private var started = false
+    private var vehicle: L06Status? = null
+    private var tbox: Pair<Int, Int>? = null
+    private var recording = -1
 
-    private external fun publish(wifi: Boolean, bluetooth: Boolean, generation: Int, bars: Int)
+    private external fun publish(wifi: Boolean, bluetooth: Boolean, generation: Int, bars: Int, recording: Int)
 
     private fun update() {
         if (!started) return
-        publish(wifiNetworks.isNotEmpty(), connectedAudio, if (inService) generation else 0, if (inService) bars else 0)
+        val network = tbox ?: if (inService) generation to bars else 0 to 0
+        publish(wifiNetworks.isNotEmpty(), connectedAudio, network.first, network.second, recording)
     }
 
     private val wifi = object : ConnectivityManager.NetworkCallback() {
@@ -50,7 +54,7 @@ class StatusSignals(private val context: Context) {
 
     /** 蓝牙图标代表已接入蓝牙音频，而不是仅打开了蓝牙开关。 */
     private fun updateAudio() {
-        connectedAudio = audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any {
+        connectedAudio = audio?.getDevices(AudioManager.GET_DEVICES_ALL)?.any {
             when (it.type) {
                 AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
                 AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> true
@@ -104,12 +108,23 @@ class StatusSignals(private val context: Context) {
         runCatching { networks?.registerNetworkCallback(request, wifi, main) }
         runCatching { audio?.registerAudioDeviceCallback(devices, main) }
         runCatching { phone?.registerTelephonyCallback(context.mainExecutor, radio) }
-        update()
+        if (android.os.Build.MODEL == "C518") {
+            vehicle = L06Status { signal, state ->
+                tbox = signal
+                recording = state
+                update()
+            }.also { it.start() }
+        }
+        updateAudio()
     }
 
     fun stop() {
         if (!started) return
         started = false
+        vehicle?.stop()
+        vehicle = null
+        tbox = null
+        recording = -1
         runCatching { networks?.unregisterNetworkCallback(wifi) }
         runCatching { audio?.unregisterAudioDeviceCallback(devices) }
         runCatching { phone?.unregisterTelephonyCallback(radio) }
@@ -118,6 +133,6 @@ class StatusSignals(private val context: Context) {
         inService = false
         generation = 0
         bars = 0
-        publish(false, false, 0, 0)
+        publish(false, false, 0, 0, -1)
     }
 }
