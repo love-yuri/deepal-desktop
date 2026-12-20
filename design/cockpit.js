@@ -27,12 +27,6 @@ function toggle(button) {
   return pressed;
 }
 
-find('#lock').onclick = event => {
-  const locked = toggle(event.currentTarget);
-  paintIcon(find('#lock i'), locked ? 'lock' : 'unlock');
-  notify(locked ? '车辆已上锁' : '车辆已解锁');
-};
-
 document.querySelectorAll('[data-toggle]').forEach(button => {
   button.onclick = () => {
     const active = toggle(button);
@@ -204,8 +198,7 @@ function openSheet(name) {
     case 'vehicle':
       find('.garage').querySelectorAll('[aria-pressed]').forEach(button => {
         const pressed = button.ariaPressed === 'true';
-        const label = button.id === 'lock' ? (pressed ? '解锁车辆' : '锁定车辆') :
-          button.dataset.toggle === '后视镜' ? (pressed ? '展开后视镜' : '折叠后视镜') :
+        const label = button.dataset.toggle === '后视镜' ? (pressed ? '展开后视镜' : '折叠后视镜') :
           (pressed ? '关闭' : '打开') + button.dataset.toggle;
         action(label, () => button.click());
       });

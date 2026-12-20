@@ -33,7 +33,6 @@ class DesktopActivity : NativeActivity() {
     private val systemBarGuards = AtomicInteger(0)
     private var intercepting = false
     private val status by lazy { StatusSignals(this) }
-    private val sr by lazy { SrHost(this) }
     internal val activityViews = ActivityViews(this)
     private val apps by lazy { AppHost(this) }
     private val clickAudio by lazy { getSystemService(AudioManager::class.java) }
@@ -218,23 +217,14 @@ class DesktopActivity : NativeActivity() {
     fun launchApp(): Boolean = apps.launch()
     external fun setAppState(value: Int)
 
-    external fun setSrState(state: Int)
-
-    fun placeSr(left: Int, top: Int, width: Int, height: Int, visible: Boolean): Boolean {
-        runOnUiThread { if (!isDestroyed) sr.place(left, top, width, height, visible) }
-        return true
-    }
-
     override fun onStart() {
         super.onStart()
         status.start()
         activityViews.resume()
-        sr.resume()
     }
 
     override fun onStop() {
         status.stop()
-        sr.pause()
         activityViews.pause()
         super.onStop()
     }
@@ -243,7 +233,6 @@ class DesktopActivity : NativeActivity() {
         systemBarGuards.set(0)
         setSystemBarsEnabled(true)
         interceptBack(false, false)
-        sr.close()
         window.decorView.removeOnLayoutChangeListener(gestureExclusionLayout)
         activityViews.close()
         Climate.stop()

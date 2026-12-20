@@ -2,9 +2,9 @@
 
 ## 数据路径
 
-`android/kotlin/VehicleData.kt` 分别在两个工作线程上查询原厂 `virtualcar_service` 和 Android Car，每秒合并一次，优先使用原厂返回的有效值；超过 15 秒未更新的来源作废。非车机且未安装 `android.car` 时不轮询。JNI `VehicleData.publish` 以 `(IIIFFIIIILjava/lang/String;)V` 传递里程、电量、行程时间、行程里程、能耗、挡位、门锁、灯光、温度和来源诊断。点击底栏第一个应用查看状态。
+`android/kotlin/VehicleData.kt` 分别在两个工作线程上查询原厂 `virtualcar_service` 和 Android Car，每秒合并一次，优先使用原厂返回的有效值；超过 15 秒未更新的来源作废。非车机且未安装 `android.car` 时不轮询。JNI `VehicleData.publish` 以 `(IIIFFIIII)V` 传递里程、电量、行程时间、行程里程、能耗、挡位、灯光、温度和车速。
 
-### 原厂只读通道（待 L06 实车核对）
+### 原厂车况只读通道
 
 依据原厂 `桌面.apk` 的 `com.openos.virtualcar` AIDL 桩、`VirtualCarValue` Parcel 格式、`VirtualCarCabinManager`、`VirtualCarSensorManager` 和 `com.adayo.apacard.utils.DataFormatUtil`。通过系统允许访问的 `ServiceManager.getService` 请求 `IVirtualCar`，再请求 `IVirturalCarProperty`，只查询连接和属性。接口不可访问、被拒绝或者值不匹配时，不强行绕过限制。
 
@@ -13,15 +13,17 @@
 | 电量 | 826279295、826278488 | PCU_SOC_DSP 优先，动力电池剩余 SOC 备用，仅接受 0–100 |
 | 续航 | 826279620、826278541 | 仪表纯电续航或剩余里程，排除无效值 2047 |
 | 本次纯电行程 | 826279312、826279313、826279375 | 米、分钟、电耗偏移 200 后除 10；需核对信号单位、车型支持及重置规则 |
-| 其他 | 826278449、826278785、945815826 区域 2、828375582 | 挡位、灯光、车外温度；需和仪表对照 |
+| 挡位和灯光 | 826278449、826278785 | 挡位枚举、灯光开关。C518 的灯光属性映射到 HEADLIGHTS_SWITCH，不能证明灯泡实际点亮 |
+| 车速 | 828375554 | `SENSOR_TYPE_CAR_SPEED` 的 Float 值，按 km/h 取整，仅接受 0–400（静态分析，待实车核对） |
+| 车外温度 | 945815826 区域 2 | C518 按原厂 TemperatureManagerImpl 检查 960498194 区域 4 等于 2、829437214 区域 0 第 72 字节的 0x0c 位清零，再取摄氏整数。其他车型保留 828375582 后备 |
 
 ### Android Car 后备通道
 
-`getPropertyList` 只查询下表八项，缓存支持的属性和门锁区域。每 30 秒刷新，`CAR_ENERGY` 授权状态变化后在下一次采样刷新。单项访问被拒时，本轮缓存期内跳过该属性，其他属性继续读取。连接或整轮采样失败时清空快照，等待 30 秒再重连。
+`getPropertyList` 只查询下表九项，缓存支持的属性。每 30 秒刷新，`CAR_ENERGY` 或 `CAR_SPEED` 授权状态变化后在下一次采样刷新。单项访问被拒时，本轮缓存期内跳过该属性，其他属性继续读取。连接或整轮采样失败时清空快照，等待 30 秒再重连。
 
 ## 属性清单
 
-属性名和十进制编号取自本机 Android SDK 34 的 `optional/android.car.jar`，以 `javap -constants android.car.VehiclePropertyIds` 核对。**这些是 Android 标准接口，不是已在 L06 验证的厂商 ID**。除车门外使用全局区域 0。权限列列出应用申请或尝试的 `android.car.permission.*`，实际授权由车机决定。
+属性名和十进制编号取自本机 Android SDK 34 的 `optional/android.car.jar`，以 `javap -constants android.car.VehiclePropertyIds` 核对。**这些是 Android 标准接口，不是已在 L06 验证的厂商 ID**。使用全局区域 0。权限列列出应用申请或尝试的 `android.car.permission.*`，实际授权由车机决定。
 
 | UI | `VehiclePropertyIds` | ID | 解码 | 权限或限制 |
 | --- | --- | ---: | --- | --- |
@@ -30,11 +32,11 @@
 | 当前电池容量 | `EV_CURRENT_BATTERY_CAPACITY` | 291504909 | Wh，优先作为分母 | `CAR_ENERGY`，需平台支持 |
 | 标称电池容量 | `INFO_EV_BATTERY_CAPACITY` | 291504390 | Wh，当前容量不可用时回退 | `CAR_INFO`，AOSP 14 为 normal |
 | 选挡 | `GEAR_SELECTION` | 289408000 | `VehicleGear` 的 4/2/1/8 对应 P/R/N/D | `CAR_POWERTRAIN` |
-| 门锁 | `DOOR_LOCK` | 371198722 | 遍历属性配置的 `areaIds`，任一未锁为未锁，全部明确锁定才显示已锁 | `CONTROL_CAR_DOORS`，普通安装通常无权访问 |
 | 大灯 | `HEADLIGHTS_STATE` | 289410560 | 0 关闭、1/2 点亮、其他未知 | 尝试 `CAR_EXTERIOR_LIGHTS`，依赖车厂授权 |
 | 车外温度 | `ENV_OUTSIDE_TEMPERATURE` | 291505923 | 摄氏度，保留负温度，取整 | `CAR_EXTERIOR_ENVIRONMENT` |
+| 车速 | `PERF_VEHICLE_SPEED_DISPLAY`、`PERF_VEHICLE_SPEED` | 291504648、291504647 | 按 Android Car 定义以 m/s 乘以 3.6 取整为 km/h；优先显示车速，仅接受 0–400 | `CAR_SPEED`，运行时授权 |
 
-电量为 `round(100 × 剩余 Wh / 容量 Wh)`，限制为 0–100%，不是厂商表显 SOC；分母无效不显示百分比。未安装 `android.car`、属性状态非 `STATUS_AVAILABLE`、服务断开、没有权限或属性不支持时显示占位符、无高亮或未知状态。普通非负数值缺省 -1，电耗允许负值，缺省 -1000，挡位空串，温度 JNI 缺省 `Int.MIN_VALUE`，C++ 映射为 `std::nullopt`。
+电量为 `round(100 × 剩余 Wh / 容量 Wh)`，限制为 0–100%，不是厂商表显 SOC；分母无效不显示百分比。车速无有效读数时保持 -1，车辆卡片显示 `--` 和单位。未安装 `android.car`、属性状态非 `STATUS_AVAILABLE`、服务断开、没有权限或属性不支持时显示占位符、无高亮或未知状态。普通非负数值缺省 -1，电耗允许负值，缺省 -1000，挡位空串，温度 JNI 缺省 `Int.MIN_VALUE`，C++ 映射为 `std::nullopt`。
 
 ## 空调读写
 
@@ -51,7 +53,7 @@
 
 ## 驻车核对
 
-先确认车机有 `android.car` 和相应权限，再对比原厂表显。分别记录充电状态、当前续航、车外温度以及驻车挡。由驾驶员使用原厂开关改变灯光、门锁并观察本桌面，只读核对。拒绝权限后应仍能启动，不能出现 Windows 示例数值。需要厂商资料时记录实际支持的属性和区域，勿根据反编译中的混淆类名猜测参数。
+先确认车机有 `android.car` 和相应权限，再对比原厂表显。分别记录充电状态、当前续航、车外温度以及驻车挡。由驾驶员使用原厂开关改变灯光并观察本桌面，只读核对。拒绝权限后应仍能启动，不能出现 Windows 示例数值。需要厂商资料时记录实际支持的属性和区域，勿根据反编译中的混淆类名猜测参数。
 
 ## 权限与保护级别
 
@@ -72,7 +74,7 @@
 | `CAR_TIRES` | signature\|privileged | `TIRE_PRESSURE` | 通常不可得 |
 | `CONTROL_CAR_CLIMATE` | signature\|privileged | `HVAC_TEMPERATURE_CURRENT`、`HVAC_TEMPERATURE_SET`、`HVAC_FAN_SPEED` | 通常不可得 |
 
-本应用运行时只请求 `CAR_ENERGY`。权限表包含调研项，不代表应用已申请全部权限。即使权限已授予，车机服务和相应属性也可能不存在。普通签名安装时门锁和大灯通常只能显示未知。
+本应用运行时只请求 `CAR_ENERGY` 与 `CAR_SPEED`。权限表包含调研项，不代表应用已申请全部权限。即使权限已授予，车机服务和相应属性也可能不存在。普通签名安装时大灯可能显示未知。
 
 ## 调查过的其它数据路径
 

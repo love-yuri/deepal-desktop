@@ -1,4 +1,4 @@
-﻿export module deepal.bar_state;
+export module deepal.bar_state;
 
 import std;
 import yuri.core;
@@ -8,7 +8,7 @@ import deepal.climate;
 
 export namespace deepal {
 
-enum class Sheet { Notifications, Profile, Climate, Volume, Phone, Apps, Debug };
+enum class Sheet { Notifications, Profile, Climate, Volume, Phone, Apps };
 
 /** 顶栏、底栏和控制浮层共享平台读回值。 */
 struct BarState {

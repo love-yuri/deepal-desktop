@@ -7,7 +7,6 @@ import yuri.ui;
 import yuri.graphics;
 import deepal.controls;
 import deepal.bar_state;
-import deepal.vehicle_data;
 import deepal.climate;
 import deepal.app_host;
 
@@ -28,7 +27,6 @@ public:
 private:
   dsl::Create apps();
   dsl::Create climate();
-  dsl::Create diagnostics();
 };
 
 } // namespace deepal
@@ -324,7 +322,7 @@ namespace deepal {
 ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = bar_state().sheet;
   const auto title = sheet.map([](const Sheet current) {
-    constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "空调控制", "媒体音量", "蓝牙电话", "全部应用", "车辆调试"};
+    constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "空调控制", "媒体音量", "蓝牙电话", "全部应用"};
     return std::string(kNames[static_cast<int>(current)]);
   });
   const auto message = [](const Sheet current, const std::string_view text) {
@@ -332,7 +330,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   };
   const auto width = sheet.map([](const Sheet current) {
     if (current == Sheet::Apps) return 1680.f;
-    if (current == Sheet::Debug || current == Sheet::Climate) return 1380.f;
+    if (current == Sheet::Climate) return 1380.f;
     return 740.f;
   });
   dsl::Layers()(
@@ -346,37 +344,10 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         message(Sheet::Profile, "驾驶员资料尚未接入"),
         message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),
-        diagnostics(), climate(), apps()
+        climate(), apps()
       )
     )
   ).mount(this);
-}
-
-/** 诊断面板与车辆卡片使用同一份采样结果。 */
-dsl::Create ControlSheets::diagnostics() {
-  const auto item = [](const std::string_view name, auto read) {
-    return dsl::VBox(6).center()(
-      label(name, style::kCaption, style::kSecondary, style::kSecondaryDark).height(38),
-      label(desktop().vehicle.map(read), 38, style::kInk, style::kInkDark, true).height(58)
-    );
-  };
-  const auto info = desktop().vehicle.map([](const VehicleData &v) {
-    return "车况    " + (v.diagnostic.empty() ? std::string("等待车机服务") : v.diagnostic);
-  });
-  return dsl::VBox(16).visible(bar_state().sheet == Sheet::Debug)(
-    dsl::Grid(5).spacing(16).height(112)(
-      item("动力电池", [](const VehicleData &v) { return v.battery < 0 ? "--" : std::format("{}%", v.battery); }),
-      item("剩余续航", [](const VehicleData &v) { return v.range_km < 0 ? "--" : std::format("{} km", v.range_km); }),
-      item("挡位", [](const VehicleData &v) { return v.gear.empty() ? std::string("--") : v.gear; }),
-      item("车外温度", [](const VehicleData &v) { return v.outside ? std::format("{}°C", *v.outside) : "--"; }),
-      item("门锁 / 大灯", [](const VehicleData &v) {
-        return std::format("{} / {}", v.locked < 0 ? "--" : v.locked ? "锁" : "解锁", v.lamps < 0 ? "--" : v.lamps ? "开" : "关");
-      })
-    ),
-    label(info, style::kCaption, style::kSecondary, style::kSecondaryDark).height(46).content_align(Alignment::CenterLeft),
-    dsl::Border().height(2).background(style::rule()),
-    label("空调控制", 34, style::kInk, style::kInkDark, true).height(56).content_align(Alignment::CenterLeft)
-  ).take();
 }
 
 /** 两个入口复用读回值与指令通道，不在本地切换状态。 */
@@ -420,7 +391,7 @@ dsl::Create ControlSheets::climate() {
   const auto info = state.map([](const ClimateData &v) {
     return "空调    " + (v.diagnostic.empty() ? std::string("等待读取车辆状态") : v.diagnostic);
   });
-  const auto active = bar_state().sheet.map([](const Sheet s) { return s == Sheet::Climate || s == Sheet::Debug; });
+  const auto active = bar_state().sheet.map([](const Sheet s) { return s == Sheet::Climate; });
   return dsl::VBox(20).visible(active)(
     dsl::Border().radius(32).background(style::fill()).height(184)(dsl::Grid(3).spacing(16)(
       stepper("driver", "主驾温度", &ClimateData::driver), stepper("fan", "风量", &ClimateData::fan),

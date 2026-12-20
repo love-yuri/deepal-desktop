@@ -144,7 +144,6 @@ section::after {
 .battery::before, .battery::after { content: ''; position: absolute; border-radius: 3px; }
 .battery::before { inset: 3px 11px 3px 3px; background: var(--battery); }
 .battery::after { top: 5px; right: -9px; width: 4px; height: 12px; background: currentColor; }
-#lock { position: absolute; right: 50px; top: 70px; }
 .key, .quick i { border-radius: 50%; background-color: var(--key); box-shadow: 0 4px 18px var(--key-shadow); }
 .garage::before {
   content: '';
@@ -160,7 +159,7 @@ section::after {
 .quick i { width: 102px; height: 102px; padding: 25px; }
 .quick svg { stroke-width: 1.55; }
 button[aria-pressed=true] { color: var(--accent-text); }
-.quick button[aria-pressed=true] i, #lock[aria-pressed=true] { color: var(--white); background: var(--accent-fill); }
+.quick button[aria-pressed=true] i { color: var(--white); background: var(--accent-fill); }
 .trip {
   position: absolute;
   inset: 842px 42px auto;

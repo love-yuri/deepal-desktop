@@ -20,7 +20,6 @@ import deepal.sheets;
 import deepal.vehicle_data;
 import deepal.map_host;
 import deepal.app_host;
-import deepal.sr_host;
 import deepal.climate;
 import deepal.popup;
 
@@ -85,7 +84,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_deepal_desktop_DesktopActivity_dismis
 void register_services() {
   yuri::injector->add_singleton<VehicleSource>();
   yuri::injector->add_singleton<MapHost>();
-  yuri::injector->add_singleton<SrHost>();
   yuri::injector->add_singleton<DesktopState>();
   yuri::injector->add_singleton<BarState>();
 }

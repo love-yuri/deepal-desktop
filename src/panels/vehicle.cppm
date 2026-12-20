@@ -6,22 +6,12 @@ import yuri.ui;
 import yuri.graphics;
 import deepal.controls;
 import deepal.vehicle_data;
-import deepal.bar_state;
-import deepal.sr_host;
 
 using namespace yuri::ui;
 using layout::Alignment;
 using layout::Insets;
 
 export namespace deepal {
-
-/**
- * 车辆 SR 画面在车辆面板内的区域，单位设计像素。
- * @param panel_width 面板宽度
- * @param panel_height 面板高度
- * @return 面板局部坐标，避开续航、门锁和快捷操作区
- */
-yuri::graphics::Rect sr_frame(float panel_width, float panel_height);
 
 /** 左屏车辆状态、快捷控制和本次行程。 */
 class Vehicle final : public Widget {
@@ -35,18 +25,9 @@ public:
   /** 等比放置远景，操作区始终贴底。 */
   void layout_children() override;
 
-  /**
-   * 同步平台报告的 SR 状态。
-   * @param state 最新状态
-   */
-  void set_sr(const SrState state) { sr_ = state; }
-
 private:
-  /** 续航、电池指示器与百分比。 */
-  dsl::Create range_info();
-
-  /** 门锁及其授权状态。 */
-  dsl::Create lock_button();
+  /** 当前车速与单位。 */
+  dsl::Create speed_info();
 
   /**
    * 创建一项车辆快捷操作。
@@ -59,15 +40,10 @@ private:
   /** 行程信息和分隔线。 */
   dsl::Create trip();
 
-  /** 没有渲染服务时的提示。 */
-  dsl::Create sr_notice();
-
   VehicleSource &source_ = *yuri::injector->get_required_service<VehicleSource>(); // 平台车况
   Property<VehicleData> &data_ = desktop().vehicle;                               // 共享快照
   std::array<Property<bool>, 4> active_;                                          // 快捷项显示状态
-  Property<SrState> sr_ {SrState::Connecting};                                    // 平台报告的 SR 状态
   Widget *mountains_ = nullptr;                                                   // 远景
-  Widget *notice_ = nullptr;                                                      // SR 不可用提示
 };
 
 } // namespace deepal
@@ -75,9 +51,6 @@ private:
 namespace deepal {
 
 constexpr float kWidePanel = 1100; // 面板达到此宽度切换宽布局
-constexpr float kNarrowSr = 704;   // 窄面板的 SR 画面宽度
-constexpr float kWideSr = 1280;    // 宽面板的 SR 画面宽度上限
-constexpr float kSrBottom = 424;   // SR 画面底边距面板底部，让出快捷操作区
 
 Vehicle::Vehicle(Widget *parent) : Widget(parent) {
   bind(data_, [this](const VehicleData &data) { active_[1] = data.lamps == 1; });
@@ -88,19 +61,12 @@ Vehicle::Vehicle(Widget *parent) : Widget(parent) {
     dsl::Border().background(tone(0xfff1f6fd, 0xff222b38)).height(0).flex(30)
   ));
   mountains_ = dsl::mount_into(*this, dsl::Image().image(image("mountains")).opacity(.34f));
-  notice_ = dsl::mount_into(*this, sr_notice());
   dsl::mount_into(*this, dsl::Layers()(
-    range_info(), lock_button(),
-#ifdef __ANDROID__
-    tap([] { bar_state().open(Sheet::Debug); }, dsl::Border().radius(48).background(style::surface())(
-      label("查看车况", 32, style::kLink, style::kLinkDark, true)
-    ), 48.f).fixed_size(328, 96).align(Alignment::BottomCenter).margin(Insets(0, 0, 0, 264)),
-#else
+    speed_info(),
     dsl::Grid(4).width(1240).height(180).align(Alignment::BottomCenter).margin(Insets(34, 0, 34, 247))(
       shortcut(0, "trunk", "后备箱"), shortcut(1, "lamps", "大灯"),
       shortcut(2, "window", "车窗"), shortcut(3, "mirror", "后视镜")
     ),
-#endif
     trip()
   ));
 }
@@ -109,64 +75,27 @@ void Vehicle::layout_children() {
   const bool wide = width() >= kWidePanel;
   children_.front()->apply_layout_geometry(local_bounds());
   mountains_->apply_layout_geometry(yuri::graphics::Rect::make_xywh(0, wide ? 52.f : 140.f, width(), wide ? 460.f : 315.f));
-  notice_->apply_layout_geometry(sr_frame(width(), height()));
   children_.back()->apply_layout_geometry(local_bounds());
   Widget::layout_children();
 }
 
-dsl::Create Vehicle::range_info() {
-  const auto range = data_.map([](const VehicleData &data) {
-    return data.range_km < 0 ? std::string("--") : std::to_string(data.range_km);
+dsl::Create Vehicle::speed_info() {
+  const auto speed = data_.map([](const VehicleData &data) {
+    return data.speed_kph < 0 ? std::string("--") : std::to_string(data.speed_kph);
   });
-  const auto percent = data_.map([](const VehicleData &data) {
-    return data.battery < 0 ? std::string("--") : std::format("{}%", data.battery);
-  });
-  const auto fraction = data_.map([](const VehicleData &data) { return std::clamp(data.battery, 0, 100) / 100.f; });
-  return dsl::VBox(4).align(Alignment::TopLeft).margin(Insets(56, 58, 0, 0))(
-    dsl::HBox(6).height(120)(
-      label(range, 100).flex(0), label("km", 36).margin(Insets(0, 48, 0, 0)).flex(0)
-    ),
-    dsl::HBox(14).height(44).margin(Insets(6, 0, 0, 0))(
-      dsl::HBox(2).fixed_size(67, 28).vcenter()(
-        dsl::Border().background(tone(0xff171834, 0xfff4f7ff)).radius(7).padding(3).fixed_size(61, 28)(
-          dsl::Border().background(tone(0xffdfebfa, 0xff384c68)).radius(4).padding(3)(
-            dsl::ProgressBar().colors(0, 0xff12ad76).fill(tone(0xff12ad76, 0xff40e3a9)).progress(fraction)
-          )
-        ),
-        dsl::Border().background(tone(0xff171834, 0xfff4f7ff)).radius(2).fixed_size(4, 12).vcenter()
-      ),
-      label(percent, 32).flex(0)
+  // 以数字 0 的字形高度固定底边，车速变化时单位不会上下跳动。
+  constexpr float row_height = 184;
+  constexpr float speed_size = 144;
+  const auto font = desktop_font(speed_size, true, true);
+  const float bottom = (row_height - yuri::graphics::text_bounds(font, "0").height()) / 2;
+  return dsl::VBox(4).align(Alignment::TopLeft).margin(Insets(54, 44, 0, 0))(
+    dsl::HBox(12).height(row_height).padding(Insets::from_bottom(bottom))(
+      label(speed, speed_size, style::kInk, style::kInkDark, true)
+        .font(font).content_align(Alignment::BottomCenter).flex(0),
+      label("km/h", 42, style::kSecondary, style::kSecondaryDark, true)
+        .content_align(Alignment::BottomCenter).flex(0)
     )
   ).take();
-}
-
-dsl::Create Vehicle::lock_button() {
-  const auto locked = data_.map([](const VehicleData &data) { return data.locked == 1; });
-  const auto unknown = data_.map([](const VehicleData &data) { return data.locked < 0; });
-#ifdef __ANDROID__
-  const auto state = data_.map([](const VehicleData &data) {
-    return std::string(data.locked < 0 ? "门锁未知" : data.locked ? "已上锁" : "未上锁");
-  });
-  return label(state, 26, style::kSecondary, style::kSecondaryDark).align(Alignment::TopRight)
-    .margin(Insets(0, 84, 48, 0)).take();
-#else
-  return dsl::VBox().align(Alignment::TopRight).margin(Insets(0, 70, 50, 0))(
-    tap([this] {
-#ifdef _WIN32
-      const bool closed = source_.toggle_lock();
-      data_.set(source_.snapshot());
-      desktop().command(closed ? "车辆已上锁" : "车辆已解锁");
-#else
-      desktop().command("当前仅支持查看门锁状态");
-#endif
-    }, dsl::Layers()(
-      dsl::Border().radius(44).background(tone(0xc9ffffff, 0xff3e5068))(
-        icon("unlock", 46, 0xff171834, 0xfff4f7ff).center()),
-      dsl::Border().radius(44).background(0xff115fcc).visible(locked)(icon("lock", 46, 0xfffefefe, 0xfffefefe).center())
-    ), 44.f).fixed_size(88, 88),
-    label("状态未知", 18, 0xff475364, 0xffc6d1df).visible(unknown).height(40)
-  ).take();
-#endif
 }
 
 dsl::Create Vehicle::shortcut(const std::size_t index, const std::string_view name, const std::string_view title) {
@@ -223,25 +152,6 @@ dsl::Create Vehicle::trip() {
       column("平均电耗", "kWh/100km", &VehicleData::consumption, 4)
     )
   ).take();
-}
-
-dsl::Create Vehicle::sr_notice() {
-  const auto unavailable = sr_.map([](const SrState state) { return state == SrState::Missing || state == SrState::Failed; });
-  return dsl::Layers()(
-    dsl::Border().background(tone(0xb3ffffff, 0xb32a3140)).radius(36).padding(34, 12).center()(
-      label("暂时无法显示行车环境", 26, 0xff475364, 0xffc6d1df)
-    )
-  ).visible(unavailable).take();
-}
-
-yuri::graphics::Rect sr_frame(const float panel_width, const float panel_height) {
-  const bool wide = panel_width >= kWidePanel;
-  // 宽面板两侧分别让出续航信息和门锁按钮，窄面板居中即可。
-  const float width = wide ? std::min(kWideSr, panel_width - 450) : kNarrowSr;
-  const float top = wide ? 150.f : 232.f;
-  const float left = wide ? std::clamp(panel_width * .51f - width / 2, 260.f, panel_width - 190 - width)
-                          : panel_width / 2 + 14 - width / 2;
-  return yuri::graphics::Rect::make_xywh(left, top, width, std::max(0.f, panel_height - kSrBottom - top));
 }
 
 } // namespace deepal

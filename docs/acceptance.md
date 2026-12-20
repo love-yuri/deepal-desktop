@@ -33,6 +33,7 @@
 
 - `build-android.bat`、`build-win.bat` 均通过；`mouse_dispatch_test` 全部 78 项通过，新增 `drag_handle_capture` 验证按下拖柄后独占指针、忽略其它控件的悬停/滚轮/按键、松开释放以及轻点仍触发 `clicked`。
 - API 33 平板横屏 2560×1600，ADB 安装新 APK 后核对：
+  - 车辆卡片右上角不再显示门锁状态。
   - 三点拖柄按下时的反馈胶囊缩小为 88×60，居中于原 168×88 触控区。
   - 按住三点后包含明显垂直漂移的右向左拖动仍持续跟随到松手；拖动期间底下的其它卡片和控件不显示悬停反馈。松手后正常吸附换位，轻点三点仍打开“分屏布局”菜单，分隔条拖动仍正常。
 - 以上平板测试由 ADB 注入触摸事件完成，尚未覆盖真实手指、鼠标和实车屏幕。
@@ -55,9 +56,12 @@
 
 - 布局：`Split` 默认收敛为只显示 `Map` 的全屏布局；`Mode::WideRight` 的两栏宽度改为 `{744, 1728}`，对应左侧车辆卡片占一格、右侧导航占原中右两格。`Deck::home()` 在没有外部应用时回到导航全屏；打开外部应用前保存当前布局，关闭后恢复。
 - 手势：`DisplayCard::route` 在卡片已捕获首指后，第三指按下时向应用发送 `ACTION_CANCEL`，再按三指平均位移识别横向滑动，阈值 96 设计单位且横向位移需大于纵向的 1.2 倍。向左切换到上述车辆卡片 + 两格导航布局，向右回到导航全屏；布局菜单、弹层、外部应用卡片和吸附动画期间不触发。Windows 构建不包含该 Android 分支。
+- 车速：`VehicleData` 新增 `speed_kph`。Kotlin 优先读取原厂虚拟车 `SENSOR_TYPE_CAR_SPEED`（828375554，Float，按 km/h 取整，仅接受 0–400），后备读取 Android Car `PERF_VEHICLE_SPEED_DISPLAY` / `PERF_VEHICLE_SPEED`（按定义由 m/s 乘 3.6），并新增 `CAR_SPEED` 运行时请求和清单声明。车辆卡片左上角由续航/电量改为车速和 `km/h`，无效读数显示 `--`。
 - 构建与实车：Windows Release 与 Android arm64 APK 均构建成功；14:09 通过 `adb push` + `pm install -r` 覆盖安装 SHA-256 `6a8365299995343c9889fca090741809fb158e6d9551f37244f9873311a62584`，核对已安装 `base.apk` 哈希一致。C518 2560×1440 的 `output/qa/android-nav-fullscreen-default.png` 确认默认进入导航全屏且不再出现竖屏虚拟屏的底部黑边，`output/qa/android-nav-layout-menu.png` 确认导航卡片三点仍能打开分屏布局菜单。
 - 14:22 在后续构建（已安装 `base.apk` SHA-256 `fff66d0641994eaeb8bdd2ecfa0c6165f94b5c0d1c1db946cc5ba1429e3f43db`，与本地产物一致，源码包含本次改动）上从布局菜单选择“右侧大窗”：`output/qa/android-nav-vehicle-split.png` 确认左侧车辆卡片宽 744、右侧导航占 1728，车辆卡片显示车速 `0 km/h`（P 挡），顶栏续航卡片仍显示剩余 311 km。后续构建由并行会话覆盖安装。
 - 未完成：三指左滑/右滑的手势识别本身尚未在实车用真实三指或注入多指事件核对，本机 `input tap` 只能模拟单指；目标布局和车速卡片已通过布局菜单路径核对。驻车复测时需确认从导航卡片起手的三指左滑进入车辆卡片 + 两格导航布局、三指右滑回到导航全屏，且拖动/点击导航应用时不会误触发。
+- 14:29 车速字号反馈：数值由 100 调整为 180，单位由 36 调整为 48，二者间距改为 10，区块高度 210。Windows Release 构建通过；包含本次改动的 Android 构建由并行会话产出并覆盖安装，安装后 `base.apk` 与本地 APK 的 SHA-256 均为 `bb29093120782044115ce560de038200b0edbbf530a510a022cdc1d8af96dadf`，驻车 P 挡下 `output/qa/android-nav-speed-large.png` 核对车辆卡片显示大号 `0 km/h`，未遮挡快捷操作和行程区。
+- 14:40 车速排版按 `$apple-design` 再优化：数值改为数据字体 144 粗体，单位改为 42 粗体并使用次文字色，间距 12、区块高度 184，二者在行内垂直居中。Windows Release 与 Android APK 构建通过；本地与已安装 `base.apk` 的 SHA-256 均为 `cf3e7a35e6cc10007d296beae2983dc11994e6797e1b9fb926ed730e9723edea`。C518 2560×1440 截图 `output/qa/android-nav-speed-refined.png` 核对数值暗像素中心 y=230.0、单位 y=230.5；单位在车辆卡片日间背景 `#D9E8F8` 上对比度 6.27:1，夜间渐变最浅端 `#537199` 上 3.24:1（42 粗体按大号文字 3:1 达标）。
 
 ## 顶栏右侧图标反馈尺寸（2026-12-20）
 

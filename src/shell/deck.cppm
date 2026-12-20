@@ -14,7 +14,6 @@ import deepal.split;
 import deepal.map_host;
 import deepal.app_host;
 import deepal.display_card;
-import deepal.sr_host;
 import deepal.vehicle;
 import deepal.navigation;
 import deepal.music;
@@ -131,9 +130,7 @@ private:
    */
   void slide_advance(float progress);
 
-  SrHost &sr_ = *yuri::injector->get_required_service<SrHost>();
   Vehicle *vehicle_ = nullptr;
-  SrState sr_state_ = SrState::Connecting;
   AppHost apps_;                         // 外部应用窗口
 #ifdef __ANDROID__
   DisplayCard *map_card_ = nullptr;
@@ -405,7 +402,6 @@ void Deck::tick() {
   monitor_->tick();
   if (before_app_) app_state_ = AppHost::state();
   else if (cards_[Player]->visible()) music_->tick();
-  if (const auto next = sr_.state(); std::exchange(sr_state_, next) != next) vehicle_->set_sr(next);
   const bool embedded = map_.embedded();
   if (embedded_ == embedded) return;
   embedded_ = embedded;
@@ -484,10 +480,10 @@ void Deck::layout_children() {
   if (monitor_->visible()) monitor_->place(monitor_->x(), monitor_->y());
   Widget::layout_children();
   if (progress_ >= 1 && std::exchange(pending_queue_, false)) music_->show_queue();
+#ifdef __ANDROID__
   const auto scale = window().render_scale();
   const auto pixels = [scale](const float value) { return static_cast<int>(std::round(value * scale)); };
   const bool settled = !dragging_ && progress_ >= 1 && !menu.get() && !desktop().modal.get();
-#ifdef __ANDROID__
   const auto place = [&](DisplayCard *card, Frame frame, float opening = 0.f) {
     card->place(pixels(x() + frame.left), pixels(y()), pixels(frame.width), pixels(height()),
                 settled, pixels(opening));
@@ -496,10 +492,6 @@ void Deck::layout_children() {
   if (before_app_) place(app_card_, frames_[Player], opening_width_);
   place(map_card_, frames_[Map]);
 #endif
-  const auto garage = frames_[Garage];
-  const auto sr = sr_frame(garage.width, height());
-  sr_.place(pixels(x() + garage.left + sr.left), pixels(y() + sr.top), pixels(sr.width()), pixels(sr.height()),
-            settled && garage.width >= sr.width() + 40);
 }
 
 } // namespace deepal

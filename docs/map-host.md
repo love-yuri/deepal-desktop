@@ -56,7 +56,7 @@ Deck → DisplayCard → Image::External → GLES samplerExternalOES → 桌面�
 - 桌面默认只显示导航面板并让它占满分屏区。从导航卡片起手的三指左滑切到左侧车辆卡片（744）、右侧导航占两格（1728）的布局；三指右滑回到导航全屏。三指手势由卡片触摸过滤先取消当前单指转发，再按平均位移方向识别，阈值 96 设计单位。
 - `src/services/display_card.cppm` 在原生事件线程接收带会话令牌的帧通知。每个槽位有独立的 `ASurfaceTexture`，GL 上下文当前有效时才绑定并更新，连续通知合并为一次纹理更新。Android 主线程不触碰 GL。
 - `libs/pixel-journey/src/graphics/rhi/gles/` 复用普通图片的四边形、透明度和裁剪，按需用 `GL_OES_EGL_image_external_essl3` 采样，先将左上原点转换到 GL 坐标，再乘生产者提供的纹理矩阵。画面无视频编解码或全帧 CPU 回读。外部纹理程序不可用时，桌面普通绘制仍可工作。
-- `android/kotlin/ActivityViews.kt` 在主线程创建脱离 EGL 的 `SurfaceTexture(false)`，将其 `Surface` 交给虚拟屏。虚拟屏使用 `PUBLIC | OWN_CONTENT_ONLY | PRESENTATION | DESTROY_CONTENT_ON_REMOVAL | TRUSTED`。关闭时请求结束副屏任务，避免应用迁回主屏抢占桌面。上下文重建时更换输出面，保留虚拟屏和任务。原厂 SR 仍由 `SrHost` 单独处理。
+- `android/kotlin/ActivityViews.kt` 在主线程创建脱离 EGL 的 `SurfaceTexture(false)`，将其 `Surface` 交给虚拟屏。虚拟屏使用 `PUBLIC | OWN_CONTENT_ONLY | PRESENTATION | DESTROY_CONTENT_ON_REMOVAL | TRUSTED`。关闭时请求结束副屏任务，避免应用迁回主屏抢占桌面。上下文重建时更换输出面，保留虚拟屏和任务。
 - `DisplayCard` 只在布局稳定时接管应用区域内的首指按下，避开四角裁剪区及三点、关闭钮和分隔条的实际触控区。顶部其余位置可直接操作应用。后续手势锁定同一会话，坐标减掉内容和卡片原点后按宽高归一化，Android 按虚拟屏尺寸还原。保留动作索引、指针 ID、压力、大小及时间。触点离开卡片也不会转发给其他应用。弹层、布局变化、切换应用和宿主暂停会取消进行中的手势。
 - 在共享输入焦点的系统上，主屏的按下事件可能先让卡片里的应用失焦，转发按下后又恢复焦点，打断点击。`DesktopActivity` 通过 `onTopResumedActivityChanged` 告知桌面是否位于最前。桌面让出焦点、有可交互画面且未打开桌面弹层时，`ActivityViews` 设置 `FLAG_NOT_FOCUSABLE`，主窗仍能接收指针。卡片暂停交互或关闭时恢复主窗可聚焦。打开桌面弹层时按需将桌面自身任务移到前台，让系统返回键关闭弹层。
 - `AppHost` 和 `MapHost` 负责启动入口与实际出画状态。平台具备受信显示、启动和注入权限时直接启动并使用 `DisplayTouch`。普通安装复用已握手的助手。用户点选应用后，`Deck` 在卡片展开时按目标宽度启动，动画期间保持固定的虚拟屏尺寸。原生触摸热区和 Android 输入开关在布局稳定后才启用。没有点选时不预建应用虚拟屏。
