@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.media.AudioManager
 import android.os.Bundle
 import java.io.ByteArrayOutputStream
 import android.system.Os
@@ -35,6 +36,7 @@ class DesktopActivity : NativeActivity() {
     private val sr by lazy { SrHost(this) }
     internal val activityViews = ActivityViews(this)
     private val apps by lazy { AppHost(this) }
+    private val clickAudio by lazy { getSystemService(AudioManager::class.java) }
 
     /** 在加载原生库之前准备资源目录。 */
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -175,6 +177,15 @@ class DesktopActivity : NativeActivity() {
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val scale = (resources.configuration.fontScale * 100).toInt()
         return (scale shl 8) or (if (dark) 1 else 0) or (if (ValueAnimator.areAnimatorsEnabled()) 0 else 2)
+    }
+
+    /** 按系统触摸提示音配置播放点击声；关闭提示音或静音系统流时由 AudioService 忽略。 */
+    fun clickSound(): Boolean {
+        val audio = clickAudio ?: return false
+        return runCatching {
+            audio.playSoundEffect(AudioManager.FX_KEY_CLICK)
+            true
+        }.getOrDefault(false)
     }
 
     /** 由原厂空调页处理座椅设置，不在桌面上猜测座椅的加热状态。 */

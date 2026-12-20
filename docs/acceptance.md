@@ -44,3 +44,10 @@
 - 构建与实车：Windows Release 与 Android arm64 APK 均构建成功；14:09 通过 `adb push` + `pm install -r` 覆盖安装 SHA-256 `6a8365299995343c9889fca090741809fb158e6d9551f37244f9873311a62584`，核对已安装 `base.apk` 哈希一致。C518 2560×1440 的 `output/qa/android-nav-fullscreen-default.png` 确认默认进入导航全屏且不再出现竖屏虚拟屏的底部黑边，`output/qa/android-nav-layout-menu.png` 确认导航卡片三点仍能打开分屏布局菜单。
 - 14:22 在后续构建（已安装 `base.apk` SHA-256 `fff66d0641994eaeb8bdd2ecfa0c6165f94b5c0d1c1db946cc5ba1429e3f43db`，与本地产物一致，源码包含本次改动）上从布局菜单选择“右侧大窗”：`output/qa/android-nav-vehicle-split.png` 确认左侧车辆卡片宽 744、右侧导航占 1728，车辆卡片显示车速 `0 km/h`（P 挡），顶栏续航卡片仍显示剩余 311 km。后续构建由并行会话覆盖安装。
 - 未完成：三指左滑/右滑的手势识别本身尚未在实车用真实三指或注入多指事件核对，本机 `input tap` 只能模拟单指；目标布局和车速卡片已通过布局菜单路径核对。驻车复测时需确认从导航卡片起手的三指左滑进入车辆卡片 + 两格导航布局、三指右滑回到导航全屏，且拖动/点击导航应用时不会误触发。
+
+## 系统点击音效（2026-12-20）
+
+- `tap()`、应用格子、页码圆点和未进入拖动的分屏拖柄在点击动作前调用 `click_sound()`；Android 宿主 `clickSound()` 调用 `AudioManager.playSoundEffect(AudioManager.FX_KEY_CLICK)`，由 AudioService 按系统 `sound_effects_enabled`、系统流静音和系统音效资源（本机 `dumpsys audio` 显示 SoundEffects 加载 `Effect_Tick.ogg`）处理，桌面不另设开关或音效文件。Windows 构建为空操作。空白遮罩、拖动、取消和禁用控件不触发。
+- `build-win.bat`、`build-android.bat` 通过。本轮 15:23:03 产出的 APK SHA-256 `1f6ac1c6ca2251b5bcaf9610628398addafc5510affb9b1e62e0a74a2f352bb7` 经 `adb push` 和 `pm install -r` 覆盖安装成功（`lastUpdateTime` 为 2026-12-20 15:23:55），安装后立即核对的 `base.apk` 哈希与本地一致，`firstInstallTime` 保留 2026-12-19 09:31:42。随后并行会话继续构建并覆盖安装新包（15:29:51 安装的 `base.apk` SHA-256 `fdaba3a42df89bc287680ee713d46f5b42781b7e16be8a0de56172b228a6a8e3`，其 DEX 含 `clickSound`）。
+- C518 2560×1440 驻车 P 挡、系统 `sound_effects_enabled=1`：注入点按设置入口（1430,1360）后设置面板打开，`dumpsys media.metrics` 同步新增 `audio.track.79` 的 `callerName=soundpool, event#=start`（15:27:56.979）；此前点按头像也在 15:25:17.853 新增同类事件，截图 `output/qa/android-click-settings-test.png`。点按空白遮罩关闭面板后未出现新的音效轨道事件。日志无 JNI 异常或崩溃；测试临时切换的设置已恢复为 `sound_effects_enabled=1`。上述有效核对在并行覆盖安装前的 `1f6ac...` 安装上完成。
+- 未完成：车机本轮同时存在其它前台和输入操作，关闭 `sound_effects_enabled` 的实车对照未取得可归因于桌面的结果；系统提示音关闭与系统流静音由 `AudioManager.playSoundEffect(int)` 交给 AudioService 按设置检查。驻车复测时需用耳朵确认点击声可听、关闭系统提示音后点按动作正常且静音，并复测应用格子、页码圆点、分屏拖柄和 Wi-Fi 键盘按键的点击音效。

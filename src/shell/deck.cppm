@@ -264,6 +264,7 @@ dsl::Create Deck::handle(const int index, const bool divider) {
       }
     })
     .on<&DragHandle::clicked>([this, index, divider] {
+      click_sound();
       selected = divider ? split_.current().panels.at(index) : static_cast<Panel>(index);
       menu = true;
     })

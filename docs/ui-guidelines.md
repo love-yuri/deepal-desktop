@@ -24,6 +24,7 @@
 - `sheets.md › Best practices`：“Display only one sheet at a time from the main interface.” 关闭钮、点击遮罩和系统返回均能退出。`motion.md › Providing feedback`：“Let people cancel motion.” 控制面板与分屏菜单从启动控件中心聚成水滴，拖尾收拢后铺展为面板。开合各 210 ms，遮罩同步变化，关闭沿原路径倒放，展开中取消只回放已走过的部分。`motion.md › Best practices`：“Make motion optional.” 系统禁用动画时直接开合，分屏吸附也遵循此设置。
 - `dark-mode.md › Best practices`：“Avoid offering an app-specific appearance setting.” Android 跟随系统；Windows 的时钟切换仅用于开发预览。
 - `feedback.md › Best practices`：“Consider integrating status feedback into your interface.” 缺权限、无车况和不支持嵌入需要清楚反馈。不能将等待、点按或请求成功当成实际执行成功。
+- 点击音效遵循系统触摸提示音，不提供桌面独立开关，也不内置音效文件。Android 通过 `AudioManager.playSoundEffect(AudioManager.FX_KEY_CLICK)` 请求系统音效，由系统按 `Settings.System.SOUND_EFFECTS_ENABLED`、系统流静音和系统音效资源配置决定是否播放及播放内容。普通按钮、应用格子、页码圆点和未进入拖动的分屏拖柄在点击动作前请求一次；空白遮罩、拖动、取消和禁用控件不播放。提示音关闭或系统流静音时应保持静音。Windows 预览不播放音效。
 
 ## 常驻栏与遮罩回归检查
 

@@ -1,9 +1,15 @@
+module;
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
+
 export module deepal.controls;
 
 import std;
 import yuri.core;
 import yuri.graphics;
 import yuri.ui;
+import deepal.android_host;
 import deepal.vehicle_data;
 import deepal.app_host;
 
@@ -26,6 +32,9 @@ struct DesktopState {
 
 /** 取得当前应用的座舱状态。 */
 DesktopState &desktop();
+
+/** 按系统触摸提示音设置播放一次点击音效；系统关闭提示音或静音系统流时由平台忽略。 */
+void click_sound();
 
 /**
  * 读取资源目录中的图片，白色表示保留原色。
@@ -155,7 +164,10 @@ auto tap(std::function<void()> click, Child &&child, const float radius = 32.f) 
   return dsl::Button("")
     .style(styles)
     .content(std::forward<Child>(child))
-    .on_click(std::move(click));
+    .on_click([click = std::move(click)] {
+      click_sound();
+      if (click) click();
+    });
 }
 
 /** 遮罩只接收关闭手势；不能套用普通按钮的按压缩放和底色，否则会闪出一圈窗口背景。 */
@@ -225,6 +237,12 @@ using namespace yuri::graphics;
 
 DesktopState &desktop() {
   return *yuri::injector->get_required_service<DesktopState>();
+}
+
+void click_sound() {
+#ifdef __ANDROID__
+  invoke_host("clickSound", "()Z", nullptr);
+#endif
 }
 
 const yuri::ui::components::ButtonStyles &touch_style() {

@@ -543,6 +543,7 @@ int AppsPager::current_page() const noexcept {
 
 void AppsPager::activate(const std::size_t index) {
   if (index >= catalog_size_ || !launch_) return;
+  click_sound();
   launch_(index);
 }
 
@@ -766,7 +767,10 @@ bool PageDots::on_mouse_release(const MouseButton button, const float x, const f
   const int pressed = std::exchange(pressed_, -1);
   if (pressed < 0) return true;
   const int index = static_cast<int>(std::floor(x / kDotSlot));
-  if (index == pressed && selected_) selected_(index);
+  if (index == pressed && selected_) {
+    click_sound();
+    selected_(index);
+  }
   return true;
 }
 
