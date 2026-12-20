@@ -62,8 +62,8 @@ Deck → DisplayCard → Image::External → GLES samplerExternalOES → 桌面�
 
 ## 本机 ADB 路径
 
-- 进入方式：在桌面选择应用（或车机上启动导航槽位）时，如果缺少任一直接路径所需权限，会申请本机 ADB。已连接则直接继续；否则弹出“本机 ADB 授权”对话框。
-- 车机已开启 ADB 5555：连接后系统会弹“允许调试”，点允许即可；桌面会在后台轮询授权状态。
+- 桌面后台预热本机 ADB。选择应用或启动导航槽位时，如果缺少直接创建受信屏所需的权限，就复用已握手的助手或重新连接。
+- C518 只直连本机 `[::1]:5555` 和 `127.0.0.1:5555`。APK 内置与深蓝工具箱相同的 L06 默认验证值，安装后无需额外配置。桌面收到厂商验证提示后只提交一次，在同一个 Shell 中核对 UID 并启动助手。助手握手和 Binder 注册成功后才启用卡片。连接失败时保留独立打开入口，不弹出六位配对码输入框。Android 自身的调试授权仍由系统控制。
 - 无线调试（如平板）：在系统“无线调试”页点“使用配对码配对设备”，保持该页，把 6 位配对码填入桌面对话框；桌面通过 Nsd 发现配对端口并执行 `adb pair`，随后连接 `_adb-tls-connect._tcp.` 端口。
 - `CardDisplays.kt` 由 Shell 助手通过 `CardDisplayProvider` 注册 Binder。注册要求 `DUMP`、Shell 或 root UID 和一次性令牌。Binder 校验桌面 UID，仅接受导航与应用两个槽位的创建、启动、改尺寸、更换输出面和释放请求。Surface 通过 Binder 跨进程传递，图像数据不经过 ADB 或触摸连接。
 - 启动时助手核对槽位和当前显示器 ID，按桌面所属用户查询公开的 MAIN/LAUNCHER 入口（导航也可使用 INFO），检查导出状态和所需权限。助手自行构造 Intent 和 ActivityOptions，通过 `IActivityTaskManager.startActivityAsUser` 启动。调用方不能传入命令、任意启动参数或用户 ID。接口不可用或系统拒绝时保留独立打开入口。
@@ -92,7 +92,7 @@ Deck → DisplayCard → Image::External → GLES samplerExternalOES → 桌面�
 | `android.permission.INTERNAL_SYSTEM_WINDOW` | 清单里已声明，但不会被授予 | 必须，否则只能嵌入声明了 `allowEmbedded` 的界面 |
 | `android.permission.ADD_TRUSTED_DISPLAY` | 清单里已声明，但不会被授予，没有作用 | 直接路径必须，允许应用在受信副屏继续启动二级页面 |
 
-普通安装不需要申请运行时权限；本机 ADB 连接需要用户在系统弹窗或无线调试配对页中确认。
+普通安装使用本机 ADB 无需额外申请 Android 运行时权限。其他设备按系统提示允许调试或完成无线配对。
 
 ## 2026-12-19 平板验收
 

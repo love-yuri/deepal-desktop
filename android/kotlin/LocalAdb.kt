@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.InputFilter
@@ -51,6 +52,7 @@ object LocalAdb {
     /** 应用启动时在后台尝试连接，不弹对话框；失败后等待用户选择应用时再申请。 */
     fun warmUp(activity: Activity) {
         val context = activity.applicationContext
+        if (Build.MODEL == "C518") return connectCar(context, null)
         synchronized(lock) {
             app = context
             if (ready || state != State.IDLE) return
@@ -81,6 +83,7 @@ object LocalAdb {
     /** 请求本机 ADB 能力；尚未连接时在后台尝试，并在需要时弹配对框。回调在主线程。 */
     fun ensure(activity: Activity, callback: (Boolean) -> Unit) {
         val context = activity.applicationContext
+        if (Build.MODEL == "C518") return connectCar(context, callback)
         synchronized(lock) {
             app = context
             if (ready) {
@@ -104,8 +107,33 @@ object LocalAdb {
         }
     }
 
-    /** 在当前 shell 会话执行一条命令；未就绪时返回 null。可在任意后台线程调用。 */
-    fun shell(command: String, timeoutSeconds: Long = 10): AdbResult? {
+    /** 车机固定走本机 5555。预热和应用请求共用一次握手，失败时保留独立打开入口。 */
+    private fun connectCar(context: Context, callback: ((Boolean) -> Unit)?) {
+        synchronized(lock) {
+            if (callback != null) pending.add(callback)
+            if (state != State.IDLE) return
+            state = State.CONNECTING
+        }
+        executor.execute {
+            val ok = startTouch(context)
+            main.post { complete(ok) }
+        }
+    }
+
+    private fun launchCarHelper(context: Context, command: String): Boolean {
+        val srv = adb(context)
+        for (host in listOf("::1", "127.0.0.1")) {
+            if (!canConnect(host, 5555)) continue
+            val address = endpoint(host, 5555)
+            srv.run(listOf("connect", address), timeoutSeconds = 5)
+            val target = waitForDevice(srv, address, 5000) ?: continue
+            return L06Shell.launch(srv.openShell(target), command)
+        }
+        Log.w(kAdbTag, "无法连接车机本机 ADB 5555")
+        return false
+    }
+
+    private fun shell(command: String, timeoutSeconds: Long = 10): AdbResult? {
         val context = app ?: return null
         val target = serial ?: return null
         if (!ready) return null
@@ -215,7 +243,7 @@ object LocalAdb {
     private fun complete(ok: Boolean) {
         val callbacks: List<(Boolean) -> Unit>
         synchronized(lock) {
-            if (ok) ready = true
+            ready = ok
             state = State.IDLE
             promptActivity = null
             callbacks = pending.toList()
@@ -258,13 +286,12 @@ object LocalAdb {
     }
 
     private fun waitForDevice(srv: PrivateAdbServer, address: String, timeoutMs: Long): String? {
-        val port = address.substringAfterLast(':').toIntOrNull()
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastReconnect = 0L
         while (System.currentTimeMillis() < deadline) {
             val devices = parseDevices(srv.run(listOf("devices"), timeoutSeconds = 5).output)
             val match = devices.firstOrNull { (serial, _) ->
-                serial.equals(address, ignoreCase = true) || (port != null && serial.endsWith(":$port"))
+                serial.equals(address, ignoreCase = true)
             }
             if (match != null && match.second == "device") return match.first
             val now = System.currentTimeMillis()
@@ -341,14 +368,14 @@ object LocalAdb {
         val apk = context.applicationInfo.sourceDir.replace("'", "'\\''")
         val command = "CLASSPATH='$apk' DEEPAL_TOUCH_TOKEN='$token' app_process / dev.deepal.desktop.ShellTouch " +
             "--serve $port ${context.applicationInfo.uid} >/dev/null 2>&1 </dev/null &"
-        val result = shell(command, timeoutSeconds = 8)
-        if (result == null || result.code != 0) {
-            Log.w(kAdbTag, "触摸助手启动命令失败：${result?.output?.take(160)}")
-            return false
-        }
         CardDisplayProvider.expect(token)
         return try {
-            ShellTouchClient.start(port, token) && CardDisplayProvider.service?.isBinderAlive == true
+            val launched = if (Build.MODEL == "C518") launchCarHelper(context, command)
+                else shell(command, timeoutSeconds = 8)?.code == 0
+            val connected = launched && ShellTouchClient.start(port, token) &&
+                CardDisplayProvider.service?.isBinderAlive == true
+            if (connected) Log.i(kAdbTag, "本机 ADB 已连接，触摸助手握手成功")
+            connected
         } finally {
             CardDisplayProvider.expect(null)
         }
@@ -371,13 +398,21 @@ private class PrivateAdbServer(context: Context) {
         require(binary.isFile && binary.canExecute()) { "当前设备没有可运行的本机 ADB 组件" }
     }
 
-    fun run(arguments: List<String>, stdin: String? = null, timeoutSeconds: Long = 30): AdbResult = synchronized(lock) {
+    private fun client(arguments: List<String>): Process {
         ensureServer()
-        val process = ProcessBuilder(listOf(binary.absolutePath, "-H", "127.0.0.1", "-P", localPort.toString()) + arguments)
+        return ProcessBuilder(listOf(binary.absolutePath, "-H", "127.0.0.1", "-P", localPort.toString()) + arguments)
             .directory(stateDirectory)
             .redirectErrorStream(true)
             .apply { configureEnvironment() }
             .start()
+    }
+
+    fun openShell(target: String): Process = synchronized(lock) {
+        client(listOf("-s", target, "shell", "-T"))
+    }
+
+    fun run(arguments: List<String>, stdin: String? = null, timeoutSeconds: Long = 30): AdbResult = synchronized(lock) {
+        val process = client(arguments)
         val output = StringBuilder()
         val reader = Thread {
             runCatching {
