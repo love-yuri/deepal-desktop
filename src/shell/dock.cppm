@@ -38,10 +38,17 @@ Dock::Dock(Widget *parent) : Widget(parent) {
   // 对应设计稿左右各 744 的区域：五个 88 热区、110 度数、2 分隔线、六段 32 间距。
   const auto zone = [&](std::string_view name, int ClimateData::*field) {
     const auto degrees = state.map([field](const ClimateData &data) { return temperature(data.*field); });
+    const auto writable = state.map([field](const ClimateData &data) { return data.can_change(field); });
+    const auto opacity = writable.map([](bool enabled) { return enabled ? 1.f : .42f; });
+    const auto arrow = [&](int delta) {
+      return tap([name, delta] { bar_state().control(name, delta); },
+                 icon(delta < 0 ? "left" : "right", 40, style::kInk, style::kInkDark).opacity(opacity).center())
+        .fixed_size(88, 88).vcenter().enabled(writable);
+    };
     return dsl::HBox(32).flex(0)(
-      key("left", [name] { bar_state().control(name, -1); }, 40),
+      arrow(-1),
       tap(climate, label(degrees, 48).font(desktop_font(48, false, true))).fixed_size(130, 88).margin(Insets(-10, 0)).vcenter(),
-      key("right", [name] { bar_state().control(name, 1); }, 40)
+      arrow(1)
     );
   };
   const auto seats = [] { desktop().command("@seats"); };
@@ -64,8 +71,10 @@ Dock::Dock(Widget *parent) : Widget(parent) {
     ),
     dsl::VBox(),
     dsl::HBox(32).fixed_size(744, 162)(
-      tap([] { bar_state().control("front"); }, dsl::Image().source(front).fixed_size(60, 60).center())
-        .fixed_size(88, 88).vcenter(),
+      tap([] { bar_state().control("front"); }, dsl::Image().source(front).fixed_size(60, 60).center()
+          .opacity(state.map([](const ClimateData &data) { return data.front == 1 || data.can_change(&ClimateData::front) ? 1.f : .42f; })))
+        .fixed_size(88, 88).vcenter()
+        .enabled(state.map([](const ClimateData &data) { return data.can_change(&ClimateData::front); })),
       key("seatRight", seats),
       zone("passenger", &ClimateData::passenger),
       divider(), key("volume", [] { bar_state().open(Sheet::Volume); })

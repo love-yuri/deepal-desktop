@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1100" height="440" viewBox="0 0 1100 440">
+  <defs>
+    <linearGradient id="haze" x2="0" y2="1">
+      <stop stop-color="#a5cbf2" stop-opacity="0"/><stop offset=".65" stop-color="#cee2f7"/><stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="top" x2="0" y2="1">
+      <stop stop-color="#394653"/><stop offset=".35" stop-color="#637788"/><stop offset=".4" stop-color="#899baa"/>
+      <stop offset=".44" stop-color="#566371"/><stop offset=".77" stop-color="#27303b"/><stop offset="1" stop-color="#151d28"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".18" y2="1">
+      <stop stop-color="#b5c8db"/><stop offset=".2" stop-color="#5b6c7e"/><stop offset=".58" stop-color="#2b3744"/><stop offset="1" stop-color="#111821"/>
+    </linearGradient>
+    <linearGradient id="trim" x2="0" y2="1">
+      <stop stop-color="#101926"/><stop offset=".08" stop-color="#455362"/><stop offset=".48" stop-color="#93a5b4"/>
+      <stop offset=".62" stop-color="#e5eef6"/><stop offset=".7" stop-color="#4b5869"/><stop offset="1" stop-color="#253342"/>
+    </linearGradient>
+    <linearGradient id="leather" x2="0" y2="1">
+      <stop stop-color="#556578"/><stop offset=".06" stop-color="#adbccb"/><stop offset=".26" stop-color="#e3eaf0"/>
+      <stop offset=".53" stop-color="#a1b0c1"/><stop offset="1" stop-color="#485567"/>
+    </linearGradient>
+    <linearGradient id="aluminium">
+      <stop stop-color="#627385"/><stop offset=".15" stop-color="#f3f8ff"/><stop offset=".48" stop-color="#8a98a9"/>
+      <stop offset=".8" stop-color="#eff6ff"/><stop offset="1" stop-color="#8498ac"/>
+    </linearGradient>
+    <linearGradient id="screen" x2=".3" y2="1">
+      <stop stop-color="#18273e"/><stop offset="1" stop-color="#749abc"/>
+    </linearGradient>
+    <radialGradient id="fade" cx=".5" cy=".47" r=".51">
+      <stop offset=".61" stop-color="white"/><stop offset=".81" stop-color="white" stop-opacity=".83"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="window"><rect width="1100" height="440" fill="url(#fade)"/></mask>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="190%"><feGaussianBlur stdDeviation="8"/></filter>
+    <g id="vent">
+      <rect width="92" height="22" rx="7" fill="#0a1019" stroke="#8497ae" stroke-width="1.5"/>
+      <path d="M4 7H88M4 14H88" stroke="#536278" stroke-width="2"/>
+      <rect x="42" y="4" width="8" height="14" rx="2" fill="url(#aluminium)"/>
+    </g>
+    <g id="door">
+      <path d="M0 0H100L170 143 124 221 99 313 0 383Z" fill="url(#rim)"/>
+      <path d="M70 0 134 143 110 196 93 226 0 288V0Z" fill="#bdcfe1"/>
+      <path d="M0 224 115 173 140 224 131 293 0 415Z" fill="url(#top)"/>
+      <path d="M0 279 142 216V320L0 428Z" fill="url(#leather)"/>
+      <path d="M0 280 142 216" stroke="#7ad7ff" stroke-width="3"/>
+    </g>
+  </defs>
+  <g mask="url(#window)">
+    <rect width="1100" height="164" fill="url(#haze)"/>
+    <path fill="#a8c2dd" d="M0 85 190 72 227 84 264 77 300 91 372 69 478 99 526 86 562 93 664 62 696 72 742 54 836 76 929 63 1100 72V161H0Z"/>
+    <path fill="#dbe9f5" d="M0 92 204 98 258 85 316 104 389 92 467 107 573 89 637 96 745 75 804 97 916 78 1100 93V161H0Z"/>
+    <path fill="#88a5c0" opacity=".63" d="M0 90Q293 96 490 122T870 91L1100 83V148H0Z"/>
+    <path fill="#192330" d="M0 170H1100V440H0Z"/>
+    <path fill="url(#top)" d="M79 142Q158 113 271 113Q550 109 829 113Q942 113 1021 142L999 241H101Z"/>
+    <path d="M121 164Q244 151 550 154T979 164" fill="none" stroke="#dce8ef" stroke-opacity=".56" stroke-dasharray="4 3"/>
+    <path fill="url(#trim)" d="M105 181Q550 194 995 181L979 231Q550 244 121 231Z"/>
+    <path d="M104 187Q550 199 996 187L991 211Q550 224 109 211Z" fill="#111a24"/>
+    <path d="M98 212Q550 227 1002 212" stroke="#90dfff" stroke-width="3" fill="none"/>
+    <path fill="url(#leather)" d="M92 223Q550 236 1008 223L963 321Q550 301 137 321Z"/>
+    <path d="M621 243Q805 243 978 238L953 298H627" fill="none" stroke="#364654" stroke-opacity=".7" stroke-width="2"/>
+    <path d="M645 250H924" stroke="#fff" stroke-dasharray="3 3" opacity=".73"/>
+    <use xlink:href="#door"/><use xlink:href="#door" transform="translate(1100) scale(-1 1)"/>
+    <use xlink:href="#vent" x="144" y="189"/><use xlink:href="#vent" x="864" y="189"/>
+    <path d="M459 206H641L697 440H403Z" fill="url(#aluminium)"/>
+    <path d="M466 207H634L686 440H414Z" fill="url(#rim)"/>
+    <path d="M484 271H616L640 366H460Z" fill="#131f2a" stroke="#697684" stroke-width="3"/>
+    <path d="M550 274V360" stroke="#455160" stroke-width="3"/>
+    <path d="M457 372H643L660 414H440Z" fill="url(#trim)"/>
+    <use xlink:href="#vent" transform="translate(456 219) scale(.98 1.22)"/>
+    <use xlink:href="#vent" transform="translate(554 219) scale(.98 1.22)"/>
+    <rect x="435" y="92" width="230" height="130" rx="14" fill="#06111e" opacity=".66" filter="url(#shadow)"/>
+    <rect x="435" y="80" width="230" height="134" rx="11" fill="#111824" stroke="url(#aluminium)" stroke-width="3"/>
+    <rect x="441" y="86" width="218" height="122" rx="6" fill="url(#screen)"/>
+    <path d="M441 181 486 149 507 159 546 124 559 134 568 128 618 165 659 140V203H441Z" fill="#a6c5e6"/>
+    <path d="M477 178 546 124 532 146 525 145 519 159 504 165ZM546 124 559 134 568 128 570 146 581 158Z" fill="#edf7ff"/>
+    <path d="M441 173 483 167 505 180 579 147 618 172 659 159V204H441Z" fill="#527393"/>
+    <path d="M441 188 477 172 558 192 659 168V203Q659 208 653 208H447Q441 208 441 203Z" fill="#203851"/>
+    <path d="M453 197H647" stroke="#91bbe1" stroke-width="3" stroke-dasharray="2 15"/>
+    <path d="M441 88H634L514 165 441 186Z" fill="#fff" opacity=".06"/>
+    <!-- 双辐方向盘和悬浮式仪表 -->
+    <rect x="247" y="133" width="150" height="48" rx="11" fill="#131e29" stroke="#657b91" stroke-width="3"/>
+    <path d="M259 168H386" stroke="#6386a3" stroke-width="2"/>
+    <g transform="translate(322 226)">
+      <rect x="-118" y="-13" width="236" height="10" rx="4" fill="url(#trim)"/>
+      <circle cy="12" r="91" stroke="#02091a" stroke-width="28" opacity=".55" fill="none" filter="url(#shadow)"/>
+      <path d="M-90 -12Q-61 -6 0 -15T90 -12L83 15Q56 11 29 40H-29Q-55 11-83 15Z" fill="url(#aluminium)"/>
+      <path d="M-91 -13Q-61 -9 0 -16T91 -13L83 8Q52 7 29 31H-29Q-55 7-83 8Z" fill="#19232e"/>
+      <g fill="none" stroke-width="21">
+        <circle r="91" stroke="#0b111b" stroke-width="26"/>
+        <circle r="92" stroke="url(#rim)"/>
+        <circle r="91" stroke="#1e2936" stroke-width="15"/>
+        <circle r="97" stroke="#76889c" stroke-opacity=".5" stroke-width="2"/>
+        <circle r="83" stroke="#8798ab" stroke-width="1" stroke-dasharray="3 3"/>
+      </g>
+      <rect x="-39" y="-27" width="78" height="65" rx="26" fill="url(#rim)" stroke="#172032" stroke-width="2"/>
+      <path d="M-16 -5H16L0 12Z" fill="url(#aluminium)"/><path d="M-11 -4H11L0 0Z" fill="#334354"/>
+      <path d="M-66 -3H-51M51 -3H66" stroke="#adbcca" stroke-linecap="round" stroke-width="5"/>
+    </g>
+  </g>
+</svg>

@@ -236,8 +236,7 @@ void Cockpit::tick() {
   sync_appearance();
   const auto latest = source_.snapshot();
   if (latest != desktop().vehicle.get()) desktop().vehicle.set(latest);
-  const auto climate = climate_snapshot();
-  if (climate != bar_state().climate.get()) bar_state().climate.set(climate);
+  bar_state().sync(climate_snapshot());
   status_->tick();
   deck_->tick();
 }

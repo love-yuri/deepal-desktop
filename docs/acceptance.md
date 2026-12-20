@@ -39,6 +39,13 @@
   - 按住三点后包含明显垂直漂移的右向左拖动仍持续跟随到松手；拖动期间底下的其它卡片和控件不显示悬停反馈。松手后正常吸附换位，轻点三点仍打开“分屏布局”菜单，分隔条拖动仍正常。
 - 以上平板测试由 ADB 注入触摸事件完成，尚未覆盖真实手指、鼠标和实车屏幕。
 
+## 空调预测态与 2 秒读回核对（2026-12-20）
+
+- `build-win.bat`、`build-android.bat` 通过；`android/test/L06ClimateTest.kt` 通过，覆盖界面目标值换算、范围与权限检查、离线状态，以及不等待读回即返回成功。Android Car 后备路径把 VHAL 温度步长随读回快照发布，界面预测按同一步长跳动。
+- Windows 预览通过窗口消息点击底栏风扇打开双区空调，再点击主驾升温。点击后即时截图 `output/qa/climate-click-immediate.png` 显示 24.0°，标题仍为“主驾”而非“主驾 · 只读”，右上仍为“车外 26°C”而非等待或回读提示；1.6 秒后的 `output/qa/climate-click-confirmed.png` 保持一致。2 秒超时回退与错误提示未使用演示数据触发，需在车机断开或未回报时核对。
+- 新 `output/android/deepal-desktop.apk` 经 `adb push` 和 `pm install -r` 覆盖安装成功，`firstInstallTime` 保留。安装后 `base.apk` 与本地 APK 的 SHA-256 均为 `9a4ee8d90c4098c79e7c2c6e302163e849d5f0a43a48d9bb763c365ba5fe46be`，`lastUpdateTime` 更新为 2026-12-20 13:30:32。
+- 未在实车点按空调，避免改动车辆当前空调设置；实车预测、回退和错误提示需在驻车时按 `vehicle-api.md` 核对。
+
 ## 顶栏分区与右侧间距（2026-12-20）
 
 - `build-win.bat`、`build-android.bat` 通过。Windows 截图 `output/qa/range-card.cpp.png` 与 C518 2560×1440 截图 `output/qa/android-range-card.png`（顶栏裁切 `output/qa/android-range-card-top.png`）核对：左侧依次为头像、P/R/N/D 挡位、续航卡片、大灯，续航卡片上层为发动机图标、“剩余”和里程，下层绿色线表示电量百分比，轨道表示剩余部分；右侧记录仪只保留图标，依次为 5G 与信号、Wi-Fi、蓝牙、通知，分隔线后为时间和天气。两组之间保持大块空白。

@@ -7,7 +7,7 @@ import yuri.ui;
 import yuri.graphics;
 import deepal.controls;
 import deepal.bar_state;
-import deepal.climate;
+import deepal.climate_panel;
 import deepal.app_host;
 
 using namespace yuri::ui;
@@ -26,7 +26,6 @@ public:
 
 private:
   dsl::Create apps();
-  dsl::Create climate();
 };
 
 } // namespace deepal
@@ -322,7 +321,7 @@ namespace deepal {
 ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = bar_state().sheet;
   const auto title = sheet.map([](const Sheet current) {
-    constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "空调控制", "媒体音量",
+    constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "双区空调", "媒体音量",
                                            "蓝牙电话", "全部应用", "设置"};
     return std::string(kNames[static_cast<int>(current)]);
   });
@@ -331,7 +330,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   };
   const auto width = sheet.map([](const Sheet current) {
     if (current == Sheet::Apps) return 1680.f;
-    if (current == Sheet::Climate) return 1380.f;
+    if (current == Sheet::Climate) return 2016.f;
     return 740.f;
   });
   dsl::Layers()(
@@ -339,6 +338,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
       dsl::VBox(22)(
         dsl::HBox().height(88)(
           label(title, style::kTitle, style::kInk, style::kInkDark, true).content_align(Alignment::CenterLeft),
+          climate_status(),
           close_button([] { desktop().command("@dismiss"); })
         ),
         message(Sheet::Notifications, "通知服务尚未接入"),
@@ -346,66 +346,10 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),
         message(Sheet::Settings, "设置项尚未接入"),
-        climate(), apps()
+        climate_panel(), apps()
       )
     )
   ).mount(this);
-}
-
-/** 两个入口复用读回值与指令通道，不在本地切换状态。 */
-dsl::Create ControlSheets::climate() {
-  const auto &state = bar_state().climate;
-  const auto stepper = [&](std::string_view key, std::string_view name, int ClimateData::*field) {
-    const auto text = state.map([field](const ClimateData &data) {
-      const auto value = data.*field;
-      if (value < 0) return std::string("--");
-      return field == &ClimateData::fan ? std::format("{} 档", value) : temperature(value);
-    });
-    const auto available = state.map([field](const ClimateData &data) { return data.*field >= 0; });
-    const auto step = [key, &available](int direction) {
-      return tap([key, direction] { bar_state().control(key, direction); },
-        dsl::Border().fixed_size(76, 76).radius(38).center().background(style::surface())(
-          icon(direction < 0 ? "minus" : "plus", 38, style::kLink, style::kLinkDark).center()
-            .opacity(available.map([](bool ok) { return ok ? 1.f : .5f; }))), 47.f).fixed_size(94, 94).enabled(available);
-    };
-    return dsl::Border().padding(12)(
-      dsl::VBox().center()(
-        label(name, 26, style::kSecondary, style::kSecondaryDark).height(42),
-        dsl::HBox(8).height(94)(step(-1), label(text, 38).font(desktop_font(38, true, false)).width(164), step(1))
-      )
-    );
-  };
-  const auto toggle = [&](std::string_view key, std::string_view name, int ClimateData::*field) {
-    const auto text = state.map([field, name](const ClimateData &data) {
-      if (data.*field < 0) return std::string(name);
-      return std::format("{}   {}", name, data.*field ? "开" : "关");
-    });
-    const auto background = combine(state, desktop().dark, [field](const ClimateData &data, bool dark) {
-      return data.*field == 1 ? style::kPrimary : dark ? 0x1ebec8deu : 0x1a516b8fu;
-    });
-    const auto ink = combine(state, desktop().dark, [field](const ClimateData &data, bool dark) {
-      if (data.*field < 0) return dark ? style::kSecondaryDark : style::kSecondary;
-      return data.*field == 1 ? 0xffffffffu : dark ? style::kInkDark : style::kInk;
-    });
-    return tap([key] { bar_state().control(key); }, dsl::Border().radius(50).background(background)(label(text, 28).color(ink)), 50.f)
-      .enabled(state.map([field](const ClimateData &data) { return data.*field >= 0; }));
-  };
-  const auto info = state.map([](const ClimateData &v) {
-    return "空调    " + (v.diagnostic.empty() ? std::string("等待读取车辆状态") : v.diagnostic);
-  });
-  const auto active = bar_state().sheet.map([](const Sheet s) { return s == Sheet::Climate; });
-  return dsl::VBox(20).visible(active)(
-    dsl::Border().radius(32).background(style::fill()).height(184)(dsl::Grid(3).spacing(16)(
-      stepper("driver", "主驾温度", &ClimateData::driver), stepper("fan", "风量", &ClimateData::fan),
-      stepper("passenger", "副驾温度", &ClimateData::passenger)
-    )),
-    dsl::Grid(5).spacing(14).height(100)(
-      toggle("power", "电源", &ClimateData::power), toggle("ac", "A/C", &ClimateData::ac),
-      toggle("recirc", "内循环", &ClimateData::recirc), toggle("front", "前挡除霜", &ClimateData::front),
-      toggle("rear", "后窗除霜", &ClimateData::rear)
-    ),
-    label(info, style::kCaption, style::kSecondary, style::kSecondaryDark).height(52).content_align(Alignment::CenterLeft)
-  ).take();
 }
 
 dsl::Create ControlSheets::apps() {

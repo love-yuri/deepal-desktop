@@ -194,7 +194,7 @@ class DesktopActivity : NativeActivity() {
         true
     }.getOrDefault(false)
 
-    fun climateCommand(key: String, delta: Int): Boolean = Climate.command(key, delta)
+    fun climateCommand(key: String, target: Int): Boolean = Climate.command(key, target)
 
     fun cardMemory(): Array<ByteArray> = activityViews.cardMemory()
 

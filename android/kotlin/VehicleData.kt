@@ -34,8 +34,10 @@ private const val kVcarInterface = "com.openos.virtualcar.IVirtualCar"
 private const val kVcarPropertyInterface = "com.openos.virtualcar.IVirturalCarProperty"
 private const val kVcarPropertyService = "virtualcar_property_service"
 private const val kTxGetPropertyService = 2
+private const val kTxSetValue = 2
 private const val kTxGetValue = 3
 private const val kTxIsConnected = 7
+private const val kTxGetPropertyConfig = 9
 
 // 虚拟车服务的状态码，取自 com.openos.virtualcar.StatusCode。
 private const val kStatusOk = 0
@@ -152,7 +154,8 @@ private fun decodeTrip(metresValue: Any?, minutesValue: Any?, consumptionValue: 
     return Trip(distance.toInt(), minutes, consumption)
 }
 
-internal class VirtualCarClient {
+/** 车况采样和 C518 空调各持有独立实例。写接口仅接受八个空调分区。 */
+internal class VirtualCarClient : L06Climate.Port {
     private var properties: IBinder? = null // virtualcar_property_service
     private var retryAt = 0L // 下一次允许重新取服务的时间
     private val backoff = HashMap<Long, Long>() // 各属性的退避到期时间
@@ -185,8 +188,70 @@ internal class VirtualCarClient {
         return reading
     }
 
+    override fun read(field: L06Hvac): Any? = value(SystemClock.elapsedRealtime(), field.id, field.area)
+
+    private inline fun <T> climateTransaction(code: Int, encode: (Parcel) -> Unit, decode: (Parcel) -> T): T {
+        val binder = properties ?: throw VcarUnavailable()
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(kVcarPropertyInterface)
+            encode(data)
+            if (!binder.transact(code, data, reply, 0)) throw RemoteException("virtualcar refused $code")
+            reply.readException()
+            check(reply.dataAvail() >= 4)
+            return decode(reply)
+        } catch (e: RemoteException) {
+            drop()
+            throw e
+        } finally {
+            reply.recycle()
+            data.recycle()
+        }
+    }
+
+    /** VirtualPropertyConfig 的区域为 SparseArray，空 AreaConfig 表示没有额外的上下限。 */
+    override fun config(field: L06Hvac): Map<Int, L06Climate.Limits> =
+        climateTransaction(kTxGetPropertyConfig, { it.writeInt(field.id) }) { reply ->
+            if (reply.readInt() != 1 || reply.readInt() != 3) return@climateTransaction emptyMap() // READ_WRITE
+            reply.readInt() // areaType
+            val count = reply.readInt()
+            check(count in 0..(reply.dataAvail() / 4))
+            repeat(count) { reply.readInt() }
+            reply.readString() // configString
+            check(reply.readInt() == field.id)
+            val areas = mutableMapOf<Int, L06Climate.Limits>()
+            val size = reply.readInt()
+            check(size in 1..32)
+            repeat(size) {
+                val area = reply.readInt()
+                val type = reply.readString()
+                if (type == null) {
+                    areas[area] = L06Climate.Limits(null, null)
+                } else {
+                    check(type == "com.openos.virtualcar.entity.VirtualPropertyConfig\$AreaConfig")
+                    areas[area] = L06Climate.Limits(reply.readValue(null) as Number?, reply.readValue(null) as Number?)
+                }
+            }
+            val expected = if (field.temperature) "java.lang.Float" else "java.lang.Integer"
+            check(reply.readString() == expected)
+            areas
+        }
+
+    /** IVirturalCarProperty.setValue(new VirtualCarValue(id, area, value))，只发送一次。 */
+    override fun write(field: L06Hvac, value: Number): Int = climateTransaction(kTxSetValue, { data ->
+        data.writeInt(1) // 非空 Parcelable
+        data.writeInt(field.id and 0xff00)
+        data.writeInt(field.id)
+        data.writeInt(field.area)
+        data.writeInt(kStatusOk)
+        data.writeLong(0L)
+        data.writeString(value.javaClass.name)
+        data.writeValue(value)
+    }) { it.readInt() }
+
     /** 属性服务是否已经连到车辆。 */
-    private fun connected(now: Long): Boolean {
+    override fun connected(now: Long): Boolean {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
