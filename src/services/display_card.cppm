@@ -22,6 +22,52 @@ using yuri::graphics::ImagePtr;
 using yuri::ui::Widget;
 using FrameResult = Image::External::Frame;
 
+std::function<void(int)> swipe_callback; // 三指横向滑动回调：-1 向左，+1 向右
+
+/** 正在跟踪的三指横向滑动。 */
+struct SwipeTrack {
+  bool active = false; // 已接管本次触摸
+  bool fired = false;  // 本次手势已触发切换
+  float start_x = 0;   // 起始平均横坐标
+  float start_y = 0;   // 起始平均纵坐标
+  float scale = 1;     // 设计单位到物理像素
+};
+
+SwipeTrack swipe;
+
+/** 缩放设计单位阈值。 */
+constexpr float kSwipeThreshold = 96.f;
+
+/**
+ * 注册三指横向滑动回调。
+ * @param callback 方向回调，空函数清除
+ */
+export void set_three_finger_swipe(std::function<void(int)> callback) {
+  swipe_callback = std::move(callback);
+}
+
+/**
+ * 计算所有指针的平均横坐标。
+ * @param event 触摸事件
+ * @param count 指针数量
+ */
+float average_x(const AInputEvent *event, const std::size_t count) {
+  float sum = 0;
+  for (std::size_t i = 0; i < count; ++i) sum += AMotionEvent_getX(event, i);
+  return count > 0 ? sum / static_cast<float>(count) : 0.f;
+}
+
+/**
+ * 计算所有指针的平均纵坐标。
+ * @param event 触摸事件
+ * @param count 指针数量
+ */
+float average_y(const AInputEvent *event, const std::size_t count) {
+  float sum = 0;
+  for (std::size_t i = 0; i < count; ++i) sum += AMotionEvent_getY(event, i);
+  return count > 0 ? sum / static_cast<float>(count) : 0.f;
+}
+
 /** 原生线程独占的缓冲队列消费者。令牌隔离应用切换与上下文重建前的回调。 */
 struct CardStream {
   std::shared_ptr<ASurfaceTexture> surface;
@@ -85,9 +131,11 @@ export class DisplayCard final : public Widget {
 public:
   /**
    * @param slot 导航为 0，选中的应用为 1
+   * @param overlay_hit 用卡片内的设计坐标检查桌面控件
    * @param parent 卡片容器
    */
-  DisplayCard(int slot, Widget *parent) : Widget(parent), slot_(slot) {
+  DisplayCard(int slot, std::function<bool(float, float)> overlay_hit, Widget *parent)
+    : Widget(parent), slot_(slot), overlay_hit_(std::move(overlay_hit)) {
     cards_[slot] = this;
     yuri::platform::android::touch_filter = route;
   }
@@ -177,42 +225,20 @@ public:
   }
 
 private:
-  /** 在首指按下时确定目标，后续所有指针和取消事件均归同一会话。 */
-  static bool route(const AInputEvent *event, int ox, int oy) {
-    if ((AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) != AINPUT_SOURCE_TOUCHSCREEN)
-      return false;
-    const int action = AMotionEvent_getAction(event);
-    const int masked = action & AMOTION_EVENT_ACTION_MASK;
-    const auto count = AMotionEvent_getPointerCount(event);
-    if (masked == AMOTION_EVENT_ACTION_DOWN && count) {
-      capture_ = -1;
-      for (auto *card : cards_) {
-        if (!card || !card->stream_ || !card->stream_->live) continue;
-        const auto [left, top, w, h] = card->area_;
-        const float x = AMotionEvent_getX(event, 0) - ox - left;
-        const float y = AMotionEvent_getY(event, 0) - oy - top;
-        const float scale = card->window().render_scale();
-        const float radius = 42 * scale;
-        const float dx = std::max(0.f, radius - std::min(x, w - x));
-        const float dy = std::max(0.f, y - (h - radius));
-        if (x < 0 || y < 0 || x >= w || y >= h || dx * dx + dy * dy > radius * radius) continue;
-        // 分隔条的热区会伸入相邻卡片。
-        if (std::abs(y + 48 * scale - h * .5f) < 128 * scale && std::min(x, w - x) < 18 * scale)
-          continue;
-        capture_ = card->slot_;
-        captured_token_ = card->stream_->token;
-        break;
-      }
-    }
-    if (capture_ < 0) return false;
-    auto *card = cards_[capture_];
-    if (masked == AMOTION_EVENT_ACTION_CANCEL || masked == AMOTION_EVENT_ACTION_UP) capture_ = -1;
-    if (!card || !card->stream_ || captured_token_ != card->stream_->token || !card->area_[2])
-      return true;
+  /**
+   * 把一次触摸交给卡片所在虚拟屏。
+   * @param card 目标卡片
+   * @param event 原生触摸事件
+   * @param ox 内容区域物理原点横坐标
+   * @param oy 内容区域物理原点纵坐标
+   * @param action 转发给应用的动作与指针索引
+   */
+  static void forward(DisplayCard *card, const AInputEvent *event, int ox, int oy, int action) {
     const auto [left, top, w, h] = card->area_;
+    const auto count = AMotionEvent_getPointerCount(event);
     constexpr std::size_t kStride = 5;
     std::array<float, 16 * kStride> points {};
-    if (count > 16) return true;
+    if (count > 16) return;
     for (std::size_t i = 0; i < count; ++i) {
       points[i * kStride] = static_cast<float>(AMotionEvent_getPointerId(event, i));
       points[i * kStride + 1] = (AMotionEvent_getX(event, i) - ox - left) / w;
@@ -238,10 +264,71 @@ private:
       );
       return true;
     });
+  }
+
+  /** 在首指按下时确定目标，后续所有指针和取消事件均归同一会话。 */
+  static bool route(const AInputEvent *event, int ox, int oy) {
+    if ((AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) != AINPUT_SOURCE_TOUCHSCREEN)
+      return false;
+    const int action = AMotionEvent_getAction(event);
+    const int masked = action & AMOTION_EVENT_ACTION_MASK;
+    const auto count = AMotionEvent_getPointerCount(event);
+    if (swipe.active) {
+      if (masked == AMOTION_EVENT_ACTION_MOVE && !swipe.fired && count > 0) {
+        const float dx = (average_x(event, count) - swipe.start_x) / swipe.scale;
+        const float dy = (average_y(event, count) - swipe.start_y) / swipe.scale;
+        if (std::abs(dx) >= kSwipeThreshold && std::abs(dx) > std::abs(dy) * 1.2f) {
+          swipe.fired = true;
+          if (swipe_callback) swipe_callback(dx < 0 ? -1 : 1);
+        }
+      }
+      if (masked == AMOTION_EVENT_ACTION_UP || masked == AMOTION_EVENT_ACTION_CANCEL) {
+        swipe.active = false;
+        swipe.fired = false;
+      }
+      return true;
+    }
+    if (masked == AMOTION_EVENT_ACTION_DOWN && count) {
+      capture_ = -1;
+      for (auto *card : cards_) {
+        if (!card || !card->stream_ || !card->stream_->live) continue;
+        const auto [left, top, w, h] = card->area_;
+        const float x = AMotionEvent_getX(event, 0) - ox - left;
+        const float y = AMotionEvent_getY(event, 0) - oy - top;
+        const float scale = card->window().render_scale();
+        const float radius = 42 * scale;
+        const float dx = std::max(0.f, radius - std::min(x, w - x));
+        const float dy = std::max(0.f, radius - std::min(y, h - y));
+        if (x < 0 || y < 0 || x >= w || y >= h || dx * dx + dy * dy > radius * radius) continue;
+        if (card->overlay_hit_(x / scale, y / scale)) continue;
+        capture_ = card->slot_;
+        captured_token_ = card->stream_->token;
+        break;
+      }
+    }
+    if (masked == AMOTION_EVENT_ACTION_POINTER_DOWN && count >= 3 && capture_ >= 0) {
+      auto *card = cards_[capture_];
+      if (card && card->stream_ && captured_token_ == card->stream_->token && card->area_[2])
+        forward(card, event, ox, oy, AMOTION_EVENT_ACTION_CANCEL);
+      swipe.start_x = average_x(event, count);
+      swipe.start_y = average_y(event, count);
+      swipe.scale = card ? card->window().render_scale() : 1.f;
+      swipe.fired = false;
+      swipe.active = true;
+      capture_ = -1;
+      return true;
+    }
+    if (capture_ < 0) return false;
+    auto *card = cards_[capture_];
+    if (masked == AMOTION_EVENT_ACTION_CANCEL || masked == AMOTION_EVENT_ACTION_UP) capture_ = -1;
+    if (!card || !card->stream_ || captured_token_ != card->stream_->token || !card->area_[2])
+      return true;
+    forward(card, event, ox, oy, action);
     return true;
   }
 
   int slot_;
+  std::function<bool(float, float)> overlay_hit_;
   bool on_screen_ = false;
   std::array<int, 4> area_ {};
   std::array<int, 3> output_ {}; // 虚拟屏宽高和输入开关，独立于动画每帧的几何变化

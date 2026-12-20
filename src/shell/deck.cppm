@@ -68,6 +68,15 @@ public:
   /** 退出外部应用卡片，恢复此前的三屏顺序。 */
   void home();
 
+  /**
+   * 切换默认导航全屏与左侧车辆卡片布局。
+   * @param split 是否进入左侧车辆卡片、右侧导航占两格的布局
+   */
+  void show_navigation(bool split);
+
+  /** 清理三指手势回调。 */
+  ~Deck() override;
+
   Property<std::string> app_title; // 非空时音乐槽承载用户选择的应用
 
   /** 显示音乐队列，必要时恢复三屏。 */
@@ -128,6 +137,7 @@ private:
 #ifdef __ANDROID__
   DisplayCard *map_card_ = nullptr;
   DisplayCard *app_card_ = nullptr;
+  Widget *app_close_ = nullptr;
   float opening_width_ = 0; // 点选应用后按最终宽度启动，动画期间不转发触摸
 #endif
   Property<AppState> app_state_;
@@ -137,6 +147,7 @@ private:
   Navigation *navigation_ = nullptr;                              // 地图入口
   Music *music_ = nullptr;                                        // 音乐面板
   std::array<Border *, 3> cards_ {};                               // 面板外框
+  std::array<Widget *, 3> grips_ {};                               // 顶部三点触控区
   std::array<Widget *, 2> dividers_ {};                           // 可拖动分隔条
   Split split_;                                                   // 布局状态
   Layout pending_;                                                // 松手时的目标
@@ -145,6 +156,7 @@ private:
   std::optional<Panel> moving_;                                   // 抬起的面板
   float progress_ = 1;                                            // 回弹进度
   bool dragging_ = false;                                         // 正在预览
+  std::shared_ptr<bool> life_ = std::make_shared<bool>(true);     // 手势回调存活标记
   std::optional<Frames> drag_target_;                             // 换位时其他卡片的目标位置
   Frames slide_from_ {};                                          // 换位滑移动画起点
   Frames slide_to_ {};                                            // 换位滑移动画终点
@@ -173,9 +185,19 @@ bool same_panel_frames(const Frames &left, const Frames &right, const Panel skip
 Deck::Deck(Widget *parent) : Widget(parent) {
   mount_panel(Garage, dsl::Component<Vehicle>().ref(vehicle_).take());
 #ifdef __ANDROID__
+  // 原生触摸先于控件树分发，按实际布局把浮动控件和分隔条留给桌面。
+  const auto overlay_hit = [this](Panel panel) {
+    return [this, panel](float x, float y) {
+      if (grips_[panel]->accepts_hit(x, y)) return true;
+      if (panel == Player && app_close_->accepts_hit(x, y)) return true;
+      return std::ranges::any_of(dividers_, [&](const Widget *divider) {
+        return divider->visible() && divider->accepts_hit(x + cards_[panel]->x(), y + cards_[panel]->y());
+      });
+    };
+  };
   mount_panel(Map, dsl::Layers()(
     dsl::Component<Navigation>().ref(navigation_),
-    dsl::Component<DisplayCard>(0).ref(map_card_).margin(layout::Insets(0, 96, 0, 0))
+    dsl::Component<DisplayCard>(0, overlay_hit(Map)).ref(map_card_)
   ).take());
   const auto active = app_title.map([](const std::string &title) { return !title.empty(); });
   const auto message = app_state_.map([](const AppState state) {
@@ -194,8 +216,10 @@ Deck::Deck(Widget *parent) : Widget(parent) {
           .fixed_size(328, 96).hcenter().visible(app_state_ == AppState::External)
       )
     ),
-    dsl::Component<DisplayCard>(1).ref(app_card_).margin(layout::Insets(0, 96, 0, 0)).visible(active),
-    close_button([this] { home(); }).align(layout::Alignment::TopRight).margin(layout::Insets(0, 4, 18, 0)).visible(active)
+    dsl::Component<DisplayCard>(1, overlay_hit(Player)).ref(app_card_).visible(active),
+    tap([this] { home(); }, icon("close", 38, style::kInk, style::kInkDark).center(), 44.f)
+      .fixed_size(style::kHit, style::kHit).ref(app_close_).align(layout::Alignment::TopRight)
+      .margin(layout::Insets(0, 4, 18, 0)).visible(active)
   ).take());
 #else
   mount_panel(Map, dsl::Component<Navigation>().ref(navigation_).take());
@@ -207,6 +231,20 @@ Deck::Deck(Widget *parent) : Widget(parent) {
   bind(desktop().dark, [this](const bool dark) {
     for (auto *const card : cards_) card->set_border(dark ? 0x1fc9eaff : 0x86ffffff, 2);
   });
+#ifdef __ANDROID__
+  set_three_finger_swipe([this, life = std::weak_ptr(life_)](const int direction) {
+    yuri::ui::dispatcher.post([this, life, direction] {
+      if (!life.expired()) show_navigation(direction < 0);
+    });
+  });
+#endif
+}
+
+Deck::~Deck() {
+#ifdef __ANDROID__
+  life_.reset();
+  set_three_finger_swipe({});
+#endif
 }
 
 dsl::Create Deck::handle(const int index, const bool divider) {
@@ -248,7 +286,7 @@ void Deck::mount_panel(const Panel panel, dsl::Create content) {
         surface.set_activation_height(104);
         dsl::Layers()(
           std::move(content),
-          dsl::Layers().fixed_size(168, 88).align(layout::Alignment::TopCenter)(handle(panel, false))
+          dsl::Layers().ref(grips_[panel]).fixed_size(168, style::kHit).align(layout::Alignment::TopCenter)(handle(panel, false))
         ).mount(&surface);
       })
       .on<&DragHandle::pressed>([] { guard_system_bar(true); })
@@ -311,7 +349,7 @@ void Deck::open_app(const AppEntry &entry) {
     desktop().command("无法启动该应用，请重新打开全部应用");
     return;
   }
-  if (!before_app_) before_app_ = split_.select(Garage, Mode::Triple);
+  if (!before_app_) before_app_ = split_.current();
 #ifdef __ANDROID__
   app_card_->clear();
 #endif
@@ -327,7 +365,7 @@ void Deck::open_app(const AppEntry &entry) {
 }
 
 void Deck::home() {
-  if (!before_app_) return select(Garage, Mode::Triple);
+  if (!before_app_) return select(Map, Mode::Full);
   apps_.select("");
 #ifdef __ANDROID__
   opening_width_ = 0;
@@ -338,6 +376,15 @@ void Deck::home() {
   app_state_ = AppState::Waiting;
   settle(std::move(*before_app_));
   before_app_.reset();
+}
+
+void Deck::show_navigation(const bool split) {
+  if (before_app_ || menu.get() || desktop().modal.get() || dragging_ || progress_ < 1) return;
+  const auto panels = split ? std::vector {Garage, Map} : std::vector {Map};
+  const auto mode = split ? Mode::WideRight : Mode::Full;
+  const auto &current = split_.current();
+  if (current.panels == panels && current.mode == mode) return;
+  settle(Layout {panels, mode});
 }
 
 void Deck::show_queue() {
@@ -435,7 +482,7 @@ void Deck::layout_children() {
   const bool settled = !dragging_ && progress_ >= 1 && !menu.get() && !desktop().modal.get();
 #ifdef __ANDROID__
   const auto place = [&](DisplayCard *card, Frame frame, float opening = 0.f) {
-    card->place(pixels(x() + frame.left), pixels(y() + 96), pixels(frame.width), pixels(height() - 96),
+    card->place(pixels(x() + frame.left), pixels(y()), pixels(frame.width), pixels(height()),
                 settled, pixels(opening));
   };
   if (settled || dragging_) opening_width_ = 0;

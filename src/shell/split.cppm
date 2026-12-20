@@ -18,8 +18,8 @@ struct Frame {
 using Frames = std::array<Frame, 3>;
 
 struct Layout {
-  std::vector<Panel> panels {Garage, Map, Player}; // 从左到右的可见面板
-  Mode mode = Mode::Triple;                      // 当前吸附状态
+  std::vector<Panel> panels {Map}; // 从左到右的可见面板，默认导航全屏
+  Mode mode = Mode::Full;         // 当前吸附状态
 
   /** 获取吸附后各面板位置。 */
   Frames frames() const;
@@ -72,7 +72,8 @@ namespace deepal {
 constexpr float kSpan = 2496; // 去掉外边距后的宽度
 
 Frames Layout::frames() const {
-  constexpr float kWidths[][3] = {{744, 960, 744}, {1648, 824}, {824, 1648}, {2496}};
+  // “右侧大窗”保留左侧一张卡片（744），右侧面板占另外两格（960 + 24 + 744）。
+  constexpr float kWidths[][3] = {{744, 960, 744}, {1648, 824}, {744, 1728}, {2496}};
   Frames result {};
   float left = 32;
   for (std::size_t index = 0; index < panels.size(); ++index) {
