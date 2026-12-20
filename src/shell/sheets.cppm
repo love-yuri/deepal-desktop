@@ -50,7 +50,7 @@ struct AppLoadState {
 
 class AppsPager;
 
-/** 应用格子：点击启动应用，按住横向拖动时把位移交给分页器。 */
+/** 应用格子：点击启动应用；按下不拦截，交给分页器跟进横向拖动。 */
 class AppCell final : public yuri::ui::components::Button {
 public:
   /**
@@ -67,28 +67,20 @@ public:
   void set_icon(ImagePtr icon);
 
 protected:
-  /** 记录按下位置并保留按钮按下外观。 */
+  /** 保留按钮按下外观，但不拦截事件，让分页器也能收到这次按下。 */
   bool on_mouse_press(MouseButton button, float x, float y) override;
 
-  /** 水平移动超过阈值后转为分页拖动。 */
-  bool on_mouse_move(float x, float y) override;
-
-  /** 拖动结束交给分页器吸附，否则按普通点击处理。 */
+  /** 手势被分页器判定为拖动时不触发点击，否则按普通点击处理。 */
   bool on_mouse_release(MouseButton button, float x, float y) override;
-
-  /** 手势被系统取消时结束拖动并恢复外观。 */
-  void on_mouse_cancel(MouseButton button) override;
 
 private:
   std::size_t index_;       // 应用在目录中的下标
   AppsPager *pager_;        // 所属分页器
   Property<ImagePtr> icon_; // 图标来源
-  float press_x_ = 0.f;     // 按下时的窗口横坐标
-  bool dragging_ = false;   // 是否已进入水平拖动
 };
 
 /** 应用分页区域：横向拖动、惯性切页和每页应用网格。 */
-class AppsPager final : public Widget {
+class AppsPager final : public MouseWidget {
 public:
   /** 创建空分页器。 */
   explicit AppsPager(Widget *parent);
@@ -127,26 +119,10 @@ public:
    */
   void go_to(int page);
 
-  /**
-   * 开始横向拖动。
-   * @param cursor_x 按下时的窗口横坐标
-   */
-  void begin_drag(float cursor_x);
-
-  /**
-   * 更新拖动位置。
-   * @param cursor_x 当前窗口横坐标
-   */
-  void drag_to(float cursor_x);
-
-  /**
-   * 松手并按速度惯性吸附到目标页。
-   * @param cursor_x 松手时的窗口横坐标
-   */
-  void end_drag(float cursor_x);
-
-  /** 取消拖动并回到当前页。 */
-  void cancel_drag();
+  /** 本次按压是否已进入横向拖动。 */
+  [[nodiscard]] bool is_dragging() const noexcept {
+    return dragging_;
+  }
 
   /** 获取页数量。 */
   [[nodiscard]] int page_count() const noexcept;
@@ -162,6 +138,19 @@ public:
    * @param canvas 目标画布
    */
   void render(yuri::graphics::Canvas *canvas) override;
+
+protected:
+  /** 按压立即停住正在进行的吸附；分页器在整个区域接收按下。 */
+  bool on_mouse_press(MouseButton button, float x, float y) override;
+
+  /** 水平移动超过阈值后独占指针并开始拖动。 */
+  bool on_mouse_move(float x, float y) override;
+
+  /** 松手并按速度惯性吸附到目标页。 */
+  bool on_mouse_release(MouseButton button, float x, float y) override;
+
+  /** 取消按压时结束拖动或吸附并回到当前页。 */
+  void on_mouse_cancel(MouseButton button) override;
 
 private:
   friend class AppCell;
@@ -179,10 +168,19 @@ private:
   void advance_to(float target);
 
   /**
-   * 直接设置显示位置并触发布局。
+   * 按最新指针位置更新拖动显示。
+   * @param x 分页器内的横坐标
+   */
+  void drag_to(float x);
+
+  /**
+   * 平移已布局的网格，保留格子尺寸和触摸命中位置。
    * @param position 目标位置，单位为页
    */
   void set_position(float position);
+
+  /** 只移动页面，命中检测和绘制共用页面坐标。 */
+  void position_pages();
 
   /** 推进吸附动画。 */
   void advance_position(float position);
@@ -201,6 +199,7 @@ private:
   int current_ = 0;                         // 当前页下标
   float position_ = 0.f;                    // 当前显示位置，单位为页
   float drag_raw_ = 0.f;                    // 未加阻力的拖动位置
+  float press_x_ = 0.f;                     // 按下时的指针横坐标
   float drag_last_x_ = 0.f;                 // 上次指针横坐标
   float drag_velocity_ = 0.f;               // 最近拖动速度，单位页/秒
   std::chrono::steady_clock::time_point drag_time_ {}; // 上次采样时刻
@@ -465,43 +464,22 @@ void AppCell::set_icon(ImagePtr icon) {
 
 bool AppCell::on_mouse_press(const MouseButton button, const float x, const float y) {
   if (button != MouseButton::Left || !enabled()) return false;
-  press_x_ = window().cursor_position().x;
-  dragging_ = false;
-  return Button::on_mouse_press(button, x, y);
-}
-
-bool AppCell::on_mouse_move(const float x, const float y) {
-  if (!is_pressed(MouseButton::Left)) return Button::on_mouse_move(x, y);
-  const float cursor_x = window().cursor_position().x;
-  if (!dragging_) {
-    if (std::abs(cursor_x - press_x_) < 12.f) return true;
-    dragging_ = true;
-    if (pager_ != nullptr) pager_->begin_drag(press_x_);
-  }
-  if (pager_ != nullptr) pager_->drag_to(cursor_x);
-  return true;
+  Button::on_mouse_press(button, x, y);
+  // 不拦截按下：分页器也要收到这次按下，才能在整个分页区域跟随手指拖动。
+  return false;
 }
 
 bool AppCell::on_mouse_release(const MouseButton button, const float x, const float y) {
   if (button != MouseButton::Left) return false;
-  if (dragging_) {
-    dragging_ = false;
-    if (pager_ != nullptr) pager_->end_drag(window().cursor_position().x);
+  if (pager_ != nullptr && pager_->is_dragging()) {
+    // 分页器接管了这次手势，松手由它吸附，不触发应用点击。
     update_visual_state();
     return true;
   }
   return Button::on_mouse_release(button, x, y);
 }
 
-void AppCell::on_mouse_cancel(const MouseButton button) {
-  if (dragging_) {
-    dragging_ = false;
-    if (pager_ != nullptr) pager_->cancel_drag();
-  }
-  Button::on_mouse_cancel(button);
-}
-
-AppsPager::AppsPager(Widget *parent) : Widget(parent) {
+AppsPager::AppsPager(Widget *parent) : MouseWidget(parent) {
 }
 
 AppsPager::~AppsPager() {
@@ -510,6 +488,7 @@ AppsPager::~AppsPager() {
 
 void AppsPager::build(const std::vector<AppEntry> &catalog) {
   animation_manager->cancel(this);
+  if (has_mouse_grab()) release_mouse();
   for (auto *const page : pages_) remove_widget(page);
   pages_.clear();
   cells_.clear();
@@ -517,6 +496,7 @@ void AppsPager::build(const std::vector<AppEntry> &catalog) {
   current_ = 0;
   position_ = 0.f;
   dragging_ = false;
+  drag_raw_ = 0.f;
   drag_velocity_ = 0.f;
   const int count = static_cast<int>((catalog.size() + static_cast<std::size_t>(kAppPageSize) - 1) / static_cast<std::size_t>(kAppPageSize));
   const auto placeholder = image("icons/apps");
@@ -575,22 +555,70 @@ void AppsPager::go_to(const int page) {
   advance_to(static_cast<float>(current_));
 }
 
-void AppsPager::begin_drag(const float cursor_x) {
-  if (pages_.empty()) return;
+bool AppsPager::on_mouse_press(const MouseButton button, const float x, const float y) {
+  (void)y;
+  if (button != MouseButton::Left || pages_.empty() || !enabled()) return false;
+  // 按下即停住正在进行的吸附，画面留在当前位置，不必等动画结束就能继续滑动。
   animation_manager->cancel(this);
-  dragging_ = true;
+  dragging_ = false;
+  press_x_ = x;
+  drag_last_x_ = x;
   drag_raw_ = position_;
-  drag_last_x_ = cursor_x;
   drag_velocity_ = 0.f;
   drag_time_ = std::chrono::steady_clock::now();
+  return true;
 }
 
-void AppsPager::drag_to(const float cursor_x) {
+bool AppsPager::on_mouse_move(const float x, const float y) {
+  (void)y;
+  if (pages_.empty() || !is_pressed(MouseButton::Left)) return false;
+  if (!dragging_) {
+    if (std::abs(x - press_x_) < 12.f) return true;
+    dragging_ = true;
+    // 拖动开始后独占指针，Android 不再把斜向滑动转成滚轮或按其它手指取消本次拖动。
+    grab_mouse();
+    drag_time_ = std::chrono::steady_clock::now();
+  }
+  drag_to(x);
+  return true;
+}
+
+bool AppsPager::on_mouse_release(const MouseButton button, const float x, const float y) {
+  (void)x;
+  (void)y;
+  if (button != MouseButton::Left || pages_.empty()) return false;
+  const bool dragged = dragging_;
+  dragging_ = false;
+  if (has_mouse_grab()) release_mouse();
+  const auto now = std::chrono::steady_clock::now();
+  // 松手前已停顿则不带速度，避免旧速度让页面多翻一页。
+  if (std::chrono::duration<float>(now - drag_time_).count() > 0.08f) drag_velocity_ = 0.f;
+  const int last_page = static_cast<int>(pages_.size()) - 1;
+  // 没有拖动时只按当前显示位置就近吸附（例如按下打断了吸附动画）；拖动时才计入惯性。
+  const float projected = dragged ? drag_raw_ + drag_velocity_ * 0.32f : position_;
+  const int target = std::clamp(static_cast<int>(std::lround(projected)), 0, last_page);
+  const bool changed = target != current_;
+  current_ = target;
+  if (changed && page_changed_) page_changed_(current_);
+  advance_to(static_cast<float>(current_));
+  return true;
+}
+
+void AppsPager::on_mouse_cancel(const MouseButton button) {
+  (void)button;
+  if (dragging_ || has_mouse_grab()) {
+    dragging_ = false;
+    if (has_mouse_grab()) release_mouse();
+  }
+  if (!pages_.empty()) advance_to(static_cast<float>(current_));
+}
+
+void AppsPager::drag_to(const float x) {
   if (!dragging_ || pages_.empty()) return;
   const auto now = std::chrono::steady_clock::now();
   const float dt = std::chrono::duration<float>(now - drag_time_).count();
-  const float dx = cursor_x - drag_last_x_;
-  drag_last_x_ = cursor_x;
+  const float dx = x - drag_last_x_;
+  drag_last_x_ = x;
   drag_time_ = now;
   if (dt > 0.0005f) {
     // 负位移表示手指向左，内容向前翻页；平滑瞬时速度减少松手时的抖动。
@@ -601,33 +629,6 @@ void AppsPager::drag_to(const float cursor_x) {
   set_position(resisted(drag_raw_));
 }
 
-void AppsPager::end_drag(const float cursor_x) {
-  (void)cursor_x;
-  if (!dragging_) return;
-  dragging_ = false;
-  const auto now = std::chrono::steady_clock::now();
-  // 松手前已停顿则不带速度，避免旧速度让页面多翻一页。
-  if (std::chrono::duration<float>(now - drag_time_).count() > 0.08f) drag_velocity_ = 0.f;
-  const int last_page = static_cast<int>(pages_.size()) - 1;
-  if (last_page <= 0) {
-    if (page_changed_) page_changed_(0);
-    advance_to(0.f);
-    return;
-  }
-  const float projected = drag_raw_ + drag_velocity_ * 0.32f;
-  const int target = std::clamp(static_cast<int>(std::lround(projected)), 0, last_page);
-  const bool changed = target != current_;
-  current_ = target;
-  if (changed && page_changed_) page_changed_(current_);
-  advance_to(static_cast<float>(current_));
-}
-
-void AppsPager::cancel_drag() {
-  if (!dragging_) return;
-  dragging_ = false;
-  advance_to(static_cast<float>(current_));
-}
-
 float AppsPager::resisted(const float raw) const noexcept {
   const float last_page = static_cast<float>(std::max<std::size_t>(0, pages_.size() - 1));
   if (raw < 0.f) return raw * 0.35f;
@@ -636,8 +637,16 @@ float AppsPager::resisted(const float raw) const noexcept {
 }
 
 void AppsPager::set_position(const float position) {
+  if (position_ == position) return;
   position_ = position;
-  mark_layout_dirty();
+  position_pages();
+}
+
+void AppsPager::position_pages() {
+  const float page_width = std::max(1.f, width_);
+  for (std::size_t index = 0; index < pages_.size(); ++index) {
+    pages_[index]->move((static_cast<float>(index) - position_) * page_width, 0.f);
+  }
 }
 
 void AppsPager::advance_position(const float position) {
@@ -662,10 +671,13 @@ void AppsPager::advance_to(const float target) {
 
 void AppsPager::layout_children() {
   const float page_width = std::max(1.f, width_);
-  for (std::size_t index = 0; index < pages_.size(); ++index) {
-    pages_[index]->apply_layout_geometry(yuri::graphics::Rect::make_xywh(
-      static_cast<float>(index) * page_width - position_ * page_width, 0.f, page_width, height_));
+  for (auto *const page : pages_) {
+    // 先在原点定尺寸，避免浮点偏移引入微小宽度变化、触发网格重新测量。
+    if (page->width() != page_width || page->height() != height_) {
+      page->apply_layout_geometry(yuri::graphics::Rect::make_wh(page_width, height_));
+    }
   }
+  position_pages();
   Widget::layout_children();
 }
 
@@ -675,7 +687,7 @@ void AppsPager::render(yuri::graphics::Canvas *const canvas) {
   canvas->translate(x_, y_);
   canvas->clip_rect(local_bounds());
   for (auto *const page : pages_) {
-    if (page->visible()) page->render(canvas);
+    if (page->x() < width_ && page->x() + page->width() > 0.f && page->visible()) page->render(canvas);
   }
   canvas->restore();
 }
