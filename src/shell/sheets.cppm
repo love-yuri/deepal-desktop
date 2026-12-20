@@ -9,6 +9,7 @@ import deepal.controls;
 import deepal.bar_state;
 import deepal.climate_panel;
 import deepal.app_host;
+import deepal.wifi;
 
 using namespace yuri::ui;
 using yuri::graphics::Color;
@@ -24,8 +25,14 @@ class ControlSheets final : public Widget {
 public:
   explicit ControlSheets(Widget *parent);
 
+  /** 同步当前面板的低频平台状态。 */
+  void tick();
+
 private:
   dsl::Create apps();
+  dsl::Create wifi();
+
+  WifiPanel *wifi_ = nullptr; // 自绘 Wi-Fi 面板
 };
 
 } // namespace deepal
@@ -322,7 +329,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = bar_state().sheet;
   const auto title = sheet.map([](const Sheet current) {
     constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "双区空调", "媒体音量",
-                                           "蓝牙电话", "全部应用", "设置"};
+                                           "蓝牙电话", "全部应用", "设置", "Wi-Fi"};
     return std::string(kNames[static_cast<int>(current)]);
   });
   const auto message = [](const Sheet current, const std::string_view text) {
@@ -330,6 +337,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   };
   const auto width = sheet.map([](const Sheet current) {
     if (current == Sheet::Apps) return 1680.f;
+    if (current == Sheet::Wifi) return 1720.f;
     if (current == Sheet::Climate) return 2016.f;
     return 740.f;
   });
@@ -346,10 +354,21 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),
         message(Sheet::Settings, "设置项尚未接入"),
-        climate_panel(), apps()
+        climate_panel(), apps(), wifi()
       )
     )
   ).mount(this);
+}
+
+void ControlSheets::tick() {
+  if (wifi_ != nullptr) wifi_->tick();
+}
+
+dsl::Create ControlSheets::wifi() {
+  return dsl::Component<WifiPanel>()
+    .visible(bar_state().sheet == Sheet::Wifi)
+    .ref(wifi_)
+    .take();
 }
 
 dsl::Create ControlSheets::apps() {

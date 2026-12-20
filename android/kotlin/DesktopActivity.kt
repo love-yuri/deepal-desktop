@@ -21,6 +21,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
+private const val kWifiPermissionRequest = 0x5749
 private const val kDesignWidth = 2560
 private const val kStatusBarDesignHeight = 94
 private const val kDisableSystemBarsAction = "com.tinnove.globalactions.ACTION_DISABLE_SYSTEM_BARS"
@@ -55,6 +56,7 @@ class DesktopActivity : NativeActivity() {
         window.decorView.postDelayed({ if (!isDestroyed) LocalAdb.warmUp(this) }, 1500)
         VehicleData.start(this)
         Climate.start(this)
+        WifiController.start(this)
     }
 
     /** 保留 assets 的目录层次。 */
@@ -140,6 +142,11 @@ class DesktopActivity : NativeActivity() {
         if (view.systemGestureExclusionRects != rects) view.systemGestureExclusionRects = rects
     }
 
+    override fun onResume() {
+        super.onResume()
+        WifiController.resume()
+    }
+
     override fun onPause() {
         systemBarGuards.set(0)
         setSystemBarsEnabled(true)
@@ -196,6 +203,37 @@ class DesktopActivity : NativeActivity() {
 
     fun climateCommand(key: String, target: Int): Boolean = Climate.command(key, target)
 
+    /** 打开 Wi-Fi 面板或点按刷新时触发扫描。 */
+    fun wifiScan(): Boolean {
+        WifiController.requestScan()
+        return true
+    }
+
+    /** 请求附近设备与定位权限，结果回到 Activity 后重新扫描。 */
+    fun wifiRequestPermissions(): Boolean {
+        runOnUiThread {
+            if (!isDestroyed) requestPermissions(WifiController.requiredPermissions(), kWifiPermissionRequest)
+        }
+        return true
+    }
+
+    /** 将面板中的口令交给系统网络请求；不记录也不回显密码。 */
+    fun wifiConnect(ssid: ByteArray, security: Int, password: ByteArray, requestId: Int): Boolean {
+        WifiController.requestConnect(String(ssid, Charsets.UTF_8), security, String(password, Charsets.UTF_8), requestId)
+        return true
+    }
+
+    /** 设备允许时尝试开启 Wi-Fi；拒绝时由快照返回提示。 */
+    fun wifiEnable(): Boolean {
+        WifiController.requestEnable()
+        return true
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == kWifiPermissionRequest) WifiController.onPermissionsResult()
+    }
+
     fun cardMemory(): Array<ByteArray> = activityViews.cardMemory()
 
     fun appList(): Array<ByteArray> = apps.list().map { it.toByteArray() }.toTypedArray()
@@ -237,6 +275,7 @@ class DesktopActivity : NativeActivity() {
         activityViews.close()
         Climate.stop()
         VehicleData.stop()
+        WifiController.stop()
         super.onDestroy()
     }
 }

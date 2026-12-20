@@ -257,6 +257,7 @@ dialog {
   padding: 36px 48px 56px;
   box-shadow: var(--shadow);
 }
+dialog[data-sheet=wifi] { width: 1720px; }
 dialog::backdrop { background: var(--overlay); }
 .sheet-head { justify-content: space-between; margin-bottom: 26px; }
 h2 { font-size: var(--title); margin: 0; }
@@ -264,6 +265,107 @@ h2 { font-size: var(--title); margin: 0; }
 #sheetBody button { background: var(--fill-2); }
 #sheetBody button:hover { box-shadow: inset 0 0 0 3px var(--accent); }
 #sheetBody label { display: grid; grid-template-columns: 1fr auto; }
+
+.wifi-layout {
+  display: grid;
+  grid-template-columns: 580px 1012px;
+  gap: 32px;
+  height: 820px;
+  text-align: left;
+}
+.wifi-left { display: grid; grid-template-rows: 34px 136px 64px 540px; gap: 16px; }
+.wifi-current-label { color: var(--label-2); font-size: var(--caption); align-self: end; }
+.wifi-card {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 24px;
+  border-radius: 28px;
+  background: var(--fill-2);
+}
+.wifi-card i { width: 46px; height: 46px; color: var(--accent-text); }
+.wifi-card b { display: block; font-size: var(--body); font-weight: 600; }
+.wifi-card small { color: var(--label-2); font-size: var(--caption); }
+.wifi-section { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.wifi-section h3 { margin: 0; font-size: var(--body); }
+.wifi-section .wifi-refresh {
+  min-height: 64px;
+  padding: 0 28px;
+  border-radius: 24px;
+  color: var(--accent-text);
+  font-size: var(--caption);
+  font-weight: 600;
+}
+.wifi-list { height: 540px; overflow: auto; display: grid; align-content: start; gap: 8px; }
+#sheetBody .wifi-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 96px;
+  padding: 0 20px;
+  border-radius: 24px;
+  background: transparent;
+  text-align: left;
+}
+#sheetBody .wifi-row:hover { background: var(--fill-2); box-shadow: none; }
+#sheetBody .wifi-row.selected { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.wifi-row.selected b { color: var(--accent-text); font-weight: 600; }
+.wifi-bars { display: flex; align-items: flex-end; justify-content: center; gap: 3px; width: 40px; height: 36px; }
+.wifi-bars i { width: 6px; border-radius: 2px; background: var(--label); }
+.wifi-bars i.off { background: var(--separator); }
+.wifi-row .meta { flex: 1; display: grid; gap: 2px; }
+.wifi-row .meta b { font-size: 1.875rem; font-weight: 500; }
+.wifi-row .meta small { color: var(--label-2); font-size: var(--caption); }
+.wifi-row .wifi-lock { width: 28px; height: 28px; color: var(--label-2); }
+.wifi-detail { display: grid; grid-template-rows: 76px 84px 32px 1fr 84px; gap: 12px; height: 820px; }
+.wifi-detail-head { display: grid; align-content: center; gap: 2px; }
+.wifi-detail-head h3 { margin: 0; font-size: 2.375rem; }
+.wifi-detail-head p { margin: 0; color: var(--label-2); font-size: var(--caption); }
+.wifi-password {
+  display: grid;
+  grid-template-columns: 1fr 136px;
+  gap: 12px;
+  height: 84px;
+}
+.wifi-password span {
+  display: flex;
+  align-items: center;
+  padding: 0 24px;
+  border-radius: 24px;
+  background: var(--fill-2);
+  font: 500 2.125rem var(--data);
+}
+.wifi-password button { border-radius: 24px; color: var(--accent-text); font-size: var(--caption); font-weight: 600; }
+.wifi-feedback { align-self: center; color: var(--label-2); font-size: var(--caption); }
+.wifi-keyboard { display: grid; gap: 8px; align-content: start; justify-items: center; }
+.kb-row { display: flex; gap: 4px; }
+.kb-row button {
+  display: grid;
+  place-items: center;
+  width: 88px;
+  min-width: 88px;
+  height: 88px;
+  min-height: 88px;
+  border-radius: 18px;
+  background: var(--fill-2);
+  font: 500 2rem var(--data);
+}
+.kb-row button.wide { width: 140px; min-width: 140px; font: 500 1.75rem var(--font); }
+.kb-row button.xwide { width: 168px; min-width: 168px; font: 500 1.75rem var(--font); }
+.kb-row button.space { width: 756px; min-width: 756px; font: 500 1.75rem var(--font); }
+.kb-row button.active { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.wifi-actions { display: flex; align-items: center; gap: 16px; }
+.wifi-actions .wifi-cancel { width: 200px; min-width: 200px; border-radius: 36px; color: var(--label); font-size: 1.875rem; font-weight: 600; }
+#sheetBody .wifi-actions .wifi-connect {
+  margin-left: auto;
+  width: 260px;
+  min-width: 260px;
+  border-radius: 36px;
+  background: var(--accent-fill);
+  color: var(--white);
+  font-size: 1.875rem;
+  font-weight: 600;
+}
 #toast {
   position: absolute;
   bottom: 182px;

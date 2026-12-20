@@ -5,10 +5,11 @@ import yuri.core;
 import yuri.ui;
 import deepal.controls;
 import deepal.climate;
+import deepal.wifi_host;
 
 export namespace deepal {
 
-enum class Sheet { Notifications, Profile, Climate, Volume, Phone, Apps, Settings };
+enum class Sheet { Notifications, Profile, Climate, Volume, Phone, Apps, Settings, Wifi };
 
 /** 顶栏、底栏和控制浮层共享平台读回值。 */
 struct BarState {
@@ -104,6 +105,7 @@ std::string temperature(const int half) {
 }
 
 void BarState::open(const Sheet target) {
+  if (target == Sheet::Wifi) wifi_refresh();
   sheet = target;
   desktop().modal = true;
 }

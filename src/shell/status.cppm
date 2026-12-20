@@ -178,7 +178,11 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
           bar(1, 6), bar(2, 10), bar(3, 14), bar(4, 19)
         )
       ),
-      symbol("wifi").opacity(connection_opacity(&Connections::wifi)),
+      tap([] { bar_state().open(Sheet::Wifi); },
+          symbol("wifi").opacity(connection_opacity(&Connections::wifi)).center(),
+          kIconFeedbackRadius,
+          kIconFeedbackInset)
+        .fixed_size(88, 88).margin(Insets(-23, 0)).vcenter(),
       symbol("bluetooth").opacity(connection_opacity(&Connections::bluetooth)),
       tap([] { bar_state().open(Sheet::Notifications); },
           symbol("bell").center(),

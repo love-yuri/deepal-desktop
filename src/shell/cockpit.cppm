@@ -62,6 +62,7 @@ private:
   Deck *deck_ = nullptr;                                                           // 分屏区
   Modal *controls_ = nullptr;
   Modal *layout_ = nullptr;
+  ControlSheets *sheets_ = nullptr;                                                // 控制面板内容
   StatusBar *status_ = nullptr;                                                    // 顶部状态栏
   Property<std::string> toast_;                                                     // 轻提示
   std::shared_ptr<bool> life_ = std::make_shared<bool>();                           // 投递生命周期
@@ -133,8 +134,8 @@ Cockpit::Cockpit(Widget *parent) : Widget(parent) {
     dsl::Component<Dock>().height(162).valignment(layout::VerticalAlignment::Bottom)
   ).mount(this);
   dsl::Popup(state.modal).placement(Placement::Cover).modal().dismiss_on_escape().dismiss_on_focus_lost()
-    .content(dsl::Component<Modal>().ref(controls_).configure([](Modal &view) {
-      view.mount(desktop().modal, dsl::Component<ControlSheets>().center().take());
+    .content(dsl::Component<Modal>().ref(controls_).configure([this](Modal &view) {
+      view.mount(desktop().modal, dsl::Component<ControlSheets>().center().ref(sheets_).take());
     })).install(*parent);
   dsl::mount_into(*this, capsule(deck_->hint, false))->set_hit_test_mode(HitTestMode::Ignore);
 #ifdef __ANDROID__
@@ -238,6 +239,7 @@ void Cockpit::tick() {
   if (latest != desktop().vehicle.get()) desktop().vehicle.set(latest);
   bar_state().sync(climate_snapshot());
   status_->tick();
+  if (sheets_ != nullptr) sheets_->tick();
   deck_->tick();
 }
 

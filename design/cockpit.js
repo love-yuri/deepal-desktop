@@ -159,7 +159,7 @@ setInterval(() => {
 const titles = {
   notifications: '通知', profile: '驾驶员资料', vehicle: '车辆控制', navigation: '杭州东站',
   queue: '播放队列', climate: '双区空调', volume: '媒体音量', phone: '蓝牙电话', apps: '全部应用',
-  settings: '设置'
+  settings: '设置', wifi: 'Wi-Fi'
 };
 const body = find('#sheetBody');
 
@@ -184,9 +184,59 @@ function slider(label, key, min, max, step, unit) {
   body.append(row);
 }
 
+function wifiBars(level) {
+  const heights = [10, 16, 22, 28];
+  return `<span class='wifi-bars'>${heights.map((height, index) =>
+    `<i class='${index < level ? '' : 'off'}' style='height:${height}px'></i>`).join('')}</span>`;
+}
+
+function wifiSheet() {
+  const networks = [
+    { ssid: 'DEEPAL-5G', level: 4, caption: 'WPA2 加密 · 已连接', icon: 'lock' },
+    { ssid: 'DEEPAL-Guest', level: 3, caption: '开放网络', icon: 'unlock' },
+    { ssid: 'HOME-2.4G', level: 3, caption: 'WPA2 加密', icon: 'lock', selected: true },
+    { ssid: 'Studio-5G', level: 2, caption: 'WPA3 加密', icon: 'lock' },
+    { ssid: 'WeakNet', level: 1, caption: 'WPA2 加密', icon: 'lock' }
+  ];
+  const rows = networks.map(net => `
+    <button class='wifi-row${net.selected ? ' selected' : ''}'>
+      ${wifiBars(net.level)}
+      <span class='meta'><b>${net.ssid}</b><small>${net.caption}</small></span>
+      <i class='wifi-lock' data-icon='${net.icon}'></i>
+    </button>`).join('');
+  const keys = [
+    ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+    ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l']
+  ].map(row => `<div class='kb-row'>${row.map(key => `<button>${key}</button>`).join('')}</div>`).join('');
+  return `
+    <div class='wifi-layout'>
+      <div class='wifi-left'>
+        <div class='wifi-current-label'>当前连接</div>
+        <div class='wifi-card'><i data-icon='wifi'></i><div><b>DEEPAL-5G</b><small>IP 192.168.1.42</small></div></div>
+        <div class='wifi-section'><h3>附近网络</h3><button class='wifi-refresh'>刷新列表</button></div>
+        <div class='wifi-list'>${rows}</div>
+      </div>
+      <div class='wifi-detail'>
+        <div class='wifi-detail-head'><h3>HOME-2.4G</h3><p>WPA2 加密</p></div>
+        <div class='wifi-password'><span>••••••••</span><button>显示</button></div>
+        <div class='wifi-feedback'></div>
+        <div class='wifi-keyboard'>
+          ${keys}
+          <div class='kb-row'>
+            <button class='wide'>大写</button><button>z</button><button>x</button><button>c</button>
+            <button>v</button><button>b</button><button>n</button><button>m</button><button class='wide'>删除</button>
+          </div>
+          <div class='kb-row'><button class='xwide'>符号</button><button class='space'>空格</button></div>
+        </div>
+        <div class='wifi-actions'><button class='wifi-cancel'>取消</button><button class='wifi-connect'>连接</button></div>
+      </div>
+    </div>`;
+}
+
 function openSheet(name) {
   find('#sheetTitle').textContent = titles[name];
   body.replaceChildren();
+  sheet.dataset.sheet = name;
   switch (name) {
     case 'climate':
       slider('主驾', 'driver', 16, 32, .5, '°C');
@@ -220,6 +270,10 @@ function openSheet(name) {
     case 'profile': body.textContent = '深蓝 L06 · 车主模式'; break;
     case 'phone': body.textContent = '未连接手机，请先在车机系统中配对蓝牙。'; break;
     case 'settings': body.textContent = '设置项尚未接入'; break;
+    case 'wifi':
+      body.innerHTML = wifiSheet();
+      body.querySelectorAll('[data-icon]').forEach(element => paintIcon(element, element.dataset.icon));
+      break;
   }
   sheet.showModal();
 }
