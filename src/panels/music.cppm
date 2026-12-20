@@ -1,3 +1,8 @@
+module;
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
+
 export module deepal.music;
 
 import std;
@@ -6,10 +11,14 @@ import yuri.core;
 import yuri.graphics;
 import deepal.controls;
 import deepal.vehicle_data;
+import deepal.media_data;
+#ifdef __ANDROID__
+import deepal.android_host;
+#endif
 
 export namespace deepal {
 
-/** 音乐面板：桌面端为本地播放演示，Android 端只提供打开系统音乐应用的入口。 */
+/** 音乐面板：Windows 使用本地演示曲库，Android 读取系统媒体会话中正在播放的歌曲。 */
 class Music : public yuri::ui::Widget {
 public:
   /**
@@ -18,20 +27,21 @@ public:
    */
   explicit Music(yuri::ui::Widget *parent);
 
-  /** 推进播放进度并处理自动切歌，由宿主每秒调用；Android 不推进进度。 */
+  /** 推进播放进度、读取 Android 媒体会话，由宿主每秒调用。 */
   void tick();
 
   /** 打开播放队列浮层；Android 改为唤起系统音乐应用。 */
   void show_queue();
 
 protected:
-#ifndef __ANDROID__
   /** 布置背景、头部、封面、信息区和播放控制。 */
   void layout_children() override;
-#endif
 
 private:
-#ifndef __ANDROID__
+#ifdef __ANDROID__
+  /** 将系统媒体会话快照同步到界面属性。 */
+  void sync_media();
+#else
   /** 单首歌曲的静态信息。 */
   struct Song {
     std::string title;       // 歌曲标题
@@ -51,8 +61,8 @@ private:
     bool operator==(const Player &) const = default;
   };
 
-  /** 创建背景、头部、封面、信息区、传输行和队列浮层。 */
-  void build();
+  /** 创建播放队列浮层。 */
+  void build_queue();
 
   /**
    * 发出提示文字。
@@ -60,38 +70,11 @@ private:
    */
   void toast(std::string text) const;
 
-  /** 切换当前歌曲的收藏状态。 */
-  void toggle_favorite();
-
-  /** 切换列表循环与随机播放。 */
-  void toggle_shuffle();
-
-  /** 切换播放与暂停。 */
-  void toggle_play();
-
   /**
    * 切换到指定歌曲并从头播放。
    * @param index 目标歌曲下标
    */
   void select_song(std::size_t index);
-
-  /** 切换到下一首。 */
-  void next_song();
-
-  /** 进度回到开头，已不足三秒时切换到上一首。 */
-  void previous_song();
-
-  /**
-   * 按进度比例跳转播放位置。
-   * @param progress 0 到 1 的进度比例
-   */
-  void seek(float progress);
-
-  /**
-   * 写入已播放秒数并同步进度比例。
-   * @param seconds 已播放秒数
-   */
-  void set_elapsed(int seconds);
 
   /** 关闭播放队列浮层。 */
   void close_queue();
@@ -114,6 +97,54 @@ private:
 
   const std::vector<Song> songs_;                      // 模拟曲库
   yuri::ui::Property<Player> player_;                  // 播放状态
+  std::chrono::steady_clock::time_point origin_ {};    // 播放计时起点
+  bool has_origin_ = false;                            // 是否已建立计时起点
+#endif
+
+  /** 创建背景、头部、封面、信息区和传输行。 */
+  void build();
+
+  /** 切换当前歌曲的收藏状态。 */
+  void toggle_favorite();
+
+  /** 切换列表循环与随机播放；Android 没有对应会话能力，不提供该入口。 */
+  void toggle_shuffle();
+
+  /** 切换播放与暂停。 */
+  void toggle_play();
+
+  /** 切换到下一首。 */
+  void next_song();
+
+  /** 进度回到开头，已不足三秒时切换到上一首。 */
+  void previous_song();
+
+  /**
+   * 按进度比例跳转播放位置。
+   * @param progress 0 到 1 的进度比例
+   */
+  void seek(float progress);
+
+  /**
+   * 写入已播放秒数并同步进度比例。
+   * @param seconds 已播放秒数
+   */
+  void set_elapsed(int seconds);
+
+  yuri::ui::Property<std::string> title_;              // 当前歌曲标题
+  yuri::ui::Property<std::string> artist_;             // 当前歌手
+  yuri::ui::Property<std::string> app_name_ { "音乐" }; // 播放应用名称
+  yuri::ui::Property<int> duration_seconds_ { -1 };    // 总时长，-1 表示未知
+  yuri::ui::Property<yuri::graphics::ImagePtr> artwork_; // 当前封面
+  yuri::ui::Property<bool> has_artwork_ { false };     // 是否有可用封面
+  yuri::ui::Property<bool> playing_ { false };         // 是否正在播放
+  yuri::ui::Property<bool> liked_ { false };           // 是否已收藏
+  yuri::ui::Property<bool> favorite_supported_ { false }; // 当前来源是否支持收藏
+  yuri::ui::Property<bool> shuffle_ { false };         // 是否随机播放
+  yuri::ui::Property<bool> shuffle_supported_ { false }; // 是否显示播放模式入口
+  yuri::ui::Property<bool> available_ { false };       // 是否有可展示的播放会话
+  yuri::ui::Property<std::string> unavailable_text_;   // 不可用状态说明
+  yuri::ui::Property<std::string> unavailable_action_; // 不可用状态按钮文字
   yuri::ui::Property<int> elapsed_;                    // 已播放秒数
   yuri::ui::Property<float> progress_;                 // 播放进度比例
   yuri::ui::Property<bool> queue_open_ { false };      // 播放队列浮层是否打开
@@ -121,12 +152,15 @@ private:
   yuri::ui::Widget *background_ = nullptr;             // 渐变背景
   yuri::ui::Widget *header_ = nullptr;                 // 应用名与收藏行
   yuri::ui::Widget *cover_shadow_ = nullptr;           // 封面投影
-  yuri::ui::Widget *cover_ = nullptr;                  // 当前封面
+  yuri::ui::Widget *cover_ = nullptr;                  // 当前封面或占位图
   yuri::ui::Widget *info_ = nullptr;                   // 歌名、歌手与进度
   yuri::ui::Widget *transport_ = nullptr;              // 传输按钮行
-  std::chrono::steady_clock::time_point origin_ {};    // 播放计时起点
-  std::chrono::steady_clock::time_point seek_hold_ {}; // 拖动进度后暂停推进的截止时刻
-  bool has_origin_ = false;                            // 是否已建立计时起点
+  yuri::ui::Widget *unavailable_ = nullptr;            // 不可用状态
+  std::chrono::steady_clock::time_point seek_hold_ {};  // 拖动进度后暂停推进的截止时刻
+#ifdef __ANDROID__
+  MediaSource media_;                                  // 系统媒体会话缓存
+  std::string artwork_key_;                            // 已解码封面的缓存键
+  int media_permission_ = -1;                          // 1 已授权读取，0 未授权，-1 尚未查询
 #endif
 };
 
@@ -149,35 +183,59 @@ constexpr std::uint32_t kPanelTopDay = 0xffd6e4dfu;      // 日间面板渐变�
 constexpr std::uint32_t kPanelBottomDay = 0xfff4f6efu;   // 日间面板渐变下端
 constexpr std::uint32_t kPanelTopNight = 0xff334943u;    // 夜间面板渐变上端
 constexpr std::uint32_t kPanelBottomNight = 0xff22282cu; // 夜间面板渐变下端
-#ifndef __ANDROID__
-constexpr float kWideWidth = 1100.f;     // 宽布局所需的最小面板宽度
-constexpr float kWideHeight = 700.f;     // 宽布局所需的最小面板高度
-constexpr int kStartSeconds = 86;        // 首曲初始播放秒数
-constexpr int kStartDuration = 299;      // 首曲总时长，单位秒
-constexpr int kSongCount = 4;            // 模拟曲库的歌曲数量
+constexpr float kWideWidth = 1100.f;                     // 宽布局所需的最小面板宽度
+constexpr float kWideHeight = 700.f;                     // 宽布局所需的最小面板高度
 constexpr std::uint32_t kFavoriteDay = 0xffdc3856u;      // 日间收藏色
 constexpr std::uint32_t kFavoriteNight = 0xffff7187u;    // 夜间收藏色
 constexpr std::uint32_t kOnPlayDay = 0xfff4f6efu;        // 日间播放按钮图标色
 constexpr std::uint32_t kOnPlayNight = 0xff22282cu;      // 夜间播放按钮图标色
 constexpr std::uint32_t kPlayBgDay = 0xff171834u;        // 日间播放按钮背景色
 constexpr std::uint32_t kPlayBgNight = 0xfff4f7ffu;      // 夜间播放按钮背景色
+constexpr std::uint64_t kActionSetRating = 128;          // Android PlaybackState.ACTION_SET_RATING
+
+#ifdef __ANDROID__
+constexpr int kMediaToggle = 0;    // 播放与暂停
+constexpr int kMediaNext = 1;      // 下一首
+constexpr int kMediaPrevious = 2;  // 上一首
+constexpr int kMediaLike = 3;      // 收藏与取消收藏
+
+/** 向当前系统播放会话发送传输控制命令；执行结果以会话回报为准。 */
+void send_media_command(const int action) {
+  jvalue arg {};
+  arg.i = action;
+  invoke_host("mediaCommand", "(I)Z", &arg);
+}
+
+/** 请求当前系统播放会话跳转到指定毫秒。 */
+void send_media_seek(const std::int64_t position_ms) {
+  jvalue arg {};
+  arg.j = static_cast<jlong>(position_ms);
+  invoke_host("mediaSeek", "(J)Z", &arg);
+}
+#else
+constexpr int kStartSeconds = 86;        // 首曲初始播放秒数
+constexpr int kStartDuration = 299;      // 首曲总时长，单位秒
+constexpr int kSongCount = 4;            // 模拟曲库的歌曲数量
 constexpr std::uint32_t kQueueBgDay = 0xf2ffffffu;       // 日间队列浮层背景色
 constexpr std::uint32_t kQueueBgNight = 0xf2222428u;     // 夜间队列浮层背景色
-constexpr std::uint32_t kQueueActiveDay = 0x1a2173edu;    // 日间队列当前项背景色
+constexpr std::uint32_t kQueueActiveDay = 0x1a2173edu;   // 日间队列当前项背景色
 constexpr std::uint32_t kQueueActiveNight = 0x2a77baffu; // 夜间队列当前项背景色
 constexpr std::uint32_t kOverlayDay = 0x660b1829u;       // 日间队列遮罩色
 constexpr std::uint32_t kOverlayNight = 0x88000000u;     // 夜间队列遮罩色
+#endif
 
 /**
  * 格式化播放时间。
- * @param total_seconds 总秒数
- * @return mm:ss 文本
+ * @param total_seconds 总秒数，负数表示未知
+ * @return mm:ss 文本；未知时为 --:--
  */
 [[nodiscard]] std::string format_time(const int total_seconds) {
+  if (total_seconds < 0) return "--:--";
   const int clamped = std::max(0, total_seconds);
   return std::format("{:02}:{:02}", clamped / 60, clamped % 60);
 }
 
+#ifndef __ANDROID__
 template <typename Change>
 void Music::edit_player(Change &&change) {
   auto next = player_.get();
@@ -196,81 +254,98 @@ Music::Music(yuri::ui::Widget *parent) :
     Song { .title = "搁浅", .artist = "周杰伦", .cover = "jasmine", .duration_seconds = 239 },
     Song { .title = "她的睫毛", .artist = "周杰伦", .cover = "yeh", .duration_seconds = 232 },
   }),
-  player_(Player { .liked = std::vector<unsigned char>(kSongCount, 0) }),
-  elapsed_(kStartSeconds),
-  progress_(static_cast<float>(kStartSeconds) / static_cast<float>(kStartDuration))
+  player_(Player { .liked = std::vector<unsigned char>(kSongCount, 0) })
 #endif
 {
 #ifdef __ANDROID__
-  const auto open = [this] { show_queue(); };
-  dsl::Layers()(
-    gradient(kPanelTopDay, kPanelBottomDay, kPanelTopNight, kPanelBottomNight),
-    panel_entry("musicApp", "音乐", "打开音乐", open)
-  ).mount(this);
+  build();
+  tick();
 #else
+  available_ = true;
+  favorite_supported_ = true;
+  shuffle_supported_ = true;
+  app_name_ = "QQ音乐";
+  elapsed_ = kStartSeconds;
+  progress_ = static_cast<float>(kStartSeconds) / static_cast<float>(kStartDuration);
+  // 模拟曲库的当前歌曲与播放状态由 Player 统一驱动，界面只订阅派生属性。
+  bind(player_, [this](const Player &player) {
+    const auto &song = songs_[player.current];
+    title_ = song.title;
+    artist_ = song.artist;
+    duration_seconds_ = song.duration_seconds;
+    artwork_ = deepal::image(song.cover);
+    has_artwork_ = true;
+    playing_ = player.playing;
+    liked_ = player.liked[player.current] != 0;
+    shuffle_ = player.shuffle;
+  });
   build();
 #endif
 }
 
-#ifndef __ANDROID__
 void Music::build() {
-  // 当前歌曲与播放状态的派生表达式，界面只订阅表达式，不临时读取状态
-  const auto title = player_.map([this](const Player &player) { return songs_[player.current].title; });
-  const auto artist = player_.map([this](const Player &player) { return songs_[player.current].artist; });
-  const auto cover = player_.map([this](const Player &player) { return deepal::image(songs_[player.current].cover); });
-  const auto total = player_.map([this](const Player &player) {
-    return format_time(songs_[player.current].duration_seconds);
-  });
-  const auto is_liked = player_.map([](const Player &player) { return player.liked[player.current] != 0; });
-  const auto is_playing = player_.map([](const Player &player) { return player.playing; });
-  const auto is_shuffle = player_.map([](const Player &player) { return player.shuffle; });
+  const auto total = duration_seconds_.map([](const int seconds) { return format_time(seconds); });
   const auto elapsed = elapsed_.map([](const int seconds) { return format_time(seconds); });
 
   background_ = dsl::mount_into(*this, deepal::gradient(kPanelTopDay, kPanelBottomDay, kPanelTopNight, kPanelBottomNight));
 
-  // 头部：应用图标与名称靠左，收藏按钮靠右
+  // 头部：应用图标与名称靠左，收藏按钮靠右；Android 当前来源不支持收藏时隐藏。
   header_ = dsl::mount_into(*this, dsl::HBox(13.f)(
     deepal::icon("music", 46.f).margin(Insets(0.f, 2.f, 0.f, 0.f)).valignment(VerticalAlignment::Center),
-    deepal::label("QQ音乐", 30.f, kLabelDay, kLabelNight, true).margin(Insets(0.f, 2.f, 0.f, 0.f)).align(Alignment::CenterLeft),
+    deepal::label(app_name_, 30.f, kLabelDay, kLabelNight, true).margin(Insets(0.f, 2.f, 0.f, 0.f)).align(Alignment::CenterLeft),
     dsl::VBox().flex(1.f),
     deepal::tap([this] { toggle_favorite(); },
-      dsl::When(is_liked).keep_alive().center()
+      dsl::When(liked_).keep_alive().center()
         .then(deepal::icon("heartFilled", 40.f, kFavoriteDay, kFavoriteNight).center())
         .otherwise(deepal::icon("heart", 40.f, kLabelDay, kLabelNight).center()))
-      .fixed_size(88.f, 88.f)));
+      .fixed_size(88.f, 88.f).visible(favorite_supported_)
+  ).visible(available_));
 
-  // 封面与投影由 layout_children 按面板尺寸定位，封面随当前歌曲切换
-  cover_shadow_ = dsl::mount_into(*this, dsl::Image().image(deepal::image("cover-shadow")));
-  cover_ = dsl::mount_into(*this, dsl::Image().radius(32.f).image(cover));
+  // 封面与投影由 layout_children 按面板尺寸定位，封面随当前歌曲切换。
+  cover_shadow_ = dsl::mount_into(*this, dsl::Image().image(deepal::image("cover-shadow")).visible(available_));
+#ifdef __ANDROID__
+  // 没有专辑图时保留中性底和音乐图标，不冒充真实封面。
+  cover_ = dsl::mount_into(*this, dsl::Layers().visible(available_)(
+    dsl::Border().radius(32.f).background(tone(0xffdbe5f1, 0xff2a3544)),
+    deepal::icon("music", 176.f).opacity(0.55f).center().visible(!has_artwork_),
+    dsl::Image().radius(32.f).image(artwork_).visible(has_artwork_)
+  ));
+#else
+  cover_ = dsl::mount_into(*this, dsl::Image().radius(32.f).image(artwork_).visible(available_));
+#endif
 
-  // 信息区：歌名与歌手按宽窄布局切换字号，进度条固定在底部，剩余空间由弹性空白吸收
+  // 信息区：歌名与歌手按宽窄布局切换字号，进度条固定在底部，剩余空间由弹性空白吸收。
   info_ = dsl::mount_into(*this, dsl::VBox()(
     dsl::When(wide_).keep_alive().flex(0)
-      .then(deepal::label(title, 64.f, kLabelDay, kLabelNight, true).height(88.f))
-      .otherwise(deepal::label(title, 44.f, kLabelDay, kLabelNight, true).height(60.f)),
+      .then(deepal::label(title_, 64.f, kLabelDay, kLabelNight, true).height(88.f))
+      .otherwise(deepal::label(title_, 44.f, kLabelDay, kLabelNight, true).height(60.f)),
     dsl::When(wide_).keep_alive().flex(0)
-      .then(deepal::label(artist, 38.f, kLabel2Day, kLabel2Night).height(50.f).margin(Insets(0.f, -4.f, 0.f, 0.f)))
-      .otherwise(deepal::label(artist, 30.f, kLabel2Day, kLabel2Night).height(40.f).margin(Insets(0.f, 8.f, 0.f, 0.f))),
+      .then(deepal::label(artist_, 38.f, kLabel2Day, kLabel2Night).height(50.f).margin(Insets(0.f, -4.f, 0.f, 0.f)))
+      .otherwise(deepal::label(artist_, 30.f, kLabel2Day, kLabel2Night).height(40.f).margin(Insets(0.f, 8.f, 0.f, 0.f))),
     dsl::VBox().flex(1.f),
     deepal::slider(progress_, [this](const float value) { seek(value); }).height(52.f).flex(0),
     dsl::HBox()(
       deepal::label(elapsed, 24.f, kLabel2Day, kLabel2Night).align(Alignment::CenterLeft),
       dsl::VBox().flex(1.f),
-      deepal::label(total, 24.f, kLabel2Day, kLabel2Night).align(Alignment::CenterRight)).height(28.f).flex(0)));
+      deepal::label(total, 24.f, kLabel2Day, kLabel2Night).align(Alignment::CenterRight)).height(28.f).flex(0)
+  ).visible(available_));
 
-  // 传输行：两侧伸缩空白让上一首、播放、下一首始终居中，播放模式与队列按钮贴两端
+  // 传输行：两侧各占一格让上一首、播放、下一首始终居中，播放模式与队列按钮贴两端。
+  // Android 不提供播放模式切换，左端保留同宽占位以维持按钮组居中。
   transport_ = dsl::mount_into(*this, dsl::HBox()(
-    deepal::tap([this] { toggle_shuffle(); },
-      dsl::When(is_shuffle).keep_alive().center()
-        .then(deepal::icon("shuffle", 40.f, kLabelDay, kLabelNight).center())
-        .otherwise(deepal::icon("repeat", 40.f, kLabelDay, kLabelNight).center()))
-      .fixed_size(88.f, 88.f).vcenter(),
+    dsl::Layers()(
+      deepal::tap([this] { toggle_shuffle(); },
+        dsl::When(shuffle_).keep_alive().center()
+          .then(deepal::icon("shuffle", 40.f, kLabelDay, kLabelNight).center())
+          .otherwise(deepal::icon("repeat", 40.f, kLabelDay, kLabelNight).center()))
+        .fixed_size(88.f, 88.f).visible(shuffle_supported_)
+    ).fixed_size(88.f, 88.f).vcenter(),
     dsl::VBox().flex(1.f),
     deepal::tap([this] { previous_song(); }, deepal::icon("prev", 60.f, kLabelDay, kLabelNight).center())
       .fixed_size(88.f, 88.f).valignment(VerticalAlignment::Center).margin(Insets(0.f, 0.f, 24.f, 0.f)),
     deepal::tap([this] { toggle_play(); },
-      dsl::Border().radius(58.f).background(deepal::tone(kPlayBgDay, kPlayBgNight))(
-        dsl::When(is_playing).keep_alive().center()
+      dsl::Border().radius(58.f).background(tone(kPlayBgDay, kPlayBgNight))(
+        dsl::When(playing_).keep_alive().center()
           .then(deepal::icon("pause", 70.f, kOnPlayDay, kOnPlayNight).center())
           .otherwise(deepal::icon("play", 70.f, kOnPlayDay, kOnPlayNight).center())), 58.f)
       .fixed_size(116.f, 116.f).margin(Insets(24.f, 0.f, 24.f, 0.f)),
@@ -278,8 +353,31 @@ void Music::build() {
       .fixed_size(88.f, 88.f).valignment(VerticalAlignment::Center).margin(Insets(24.f, 0.f, 0.f, 0.f)),
     dsl::VBox().flex(1.f),
     deepal::tap([this] { show_queue(); }, deepal::icon("queue", 40.f, kLabelDay, kLabelNight).center())
-      .fixed_size(88.f, 88.f).vcenter()));
+      .fixed_size(88.f, 88.f).vcenter()
+  ).visible(available_));
 
+#ifdef __ANDROID__
+  // 未授权或没有可读会话时只展示说明和下一步动作，不显示演示歌曲。
+  unavailable_ = dsl::mount_into(*this, dsl::Layers().visible(!available_)(
+    dsl::VBox(24).center()(
+      deepal::icon("musicApp", 132.f).radius(36.f).hcenter(),
+      deepal::label("音乐", style::kTitle, kLabelDay, kLabelNight, true).height(68.f),
+      deepal::label(unavailable_text_, 30.f, kLabel2Day, kLabel2Night).height(44.f),
+      deepal::tap([this] {
+        if (media_permission_ < 1) desktop().command("@mediaAccess");
+        else show_queue();
+      }, dsl::Border().radius(48).background(style::surface())(
+        deepal::label(unavailable_action_, style::kBody, style::kLink, style::kLinkDark, true)), 48.f)
+        .fixed_size(328.f, 96.f).hcenter()
+    )
+  ));
+#else
+  build_queue();
+#endif
+}
+
+#ifndef __ANDROID__
+void Music::build_queue() {
   const auto close = [this] { close_queue(); };
   dsl::Popup(queue_open_).placement(Placement::Cover).dismiss_on_escape().dismiss_on_focus_lost()
     .dismiss_on_outside_press().content(dsl::Layers()(
@@ -299,7 +397,9 @@ void Music::build() {
         )
     )).install(*this);
 }
+#endif
 
+#ifndef __ANDROID__
 yuri::ui::dsl::Create Music::make_queue_row(const Song &song, const std::size_t index) {
   // 当前项背景、标题前缀与加粗都由同一个“是否当前项”表达式驱动
   const auto is_current = player_.map([index](const Player &player) { return player.current == index; });
@@ -320,6 +420,7 @@ yuri::ui::dsl::Create Music::make_queue_row(const Song &song, const std::size_t 
         deepal::label(format_time(song.duration_seconds), 24.f, kLabel2Day, kLabel2Night).valignment(VerticalAlignment::Center).halignment(HorizontalAlignment::Right))), 18.f)
     .height(96.f).margin(Insets(4.f, 0.f, 4.f, 0.f)).take();
 }
+#endif
 
 void Music::layout_children() {
   const float panel_width = Widget::width();
@@ -355,12 +456,18 @@ void Music::layout_children() {
     wide ? panel_width * 0.52f : 66.f, info_top, wide ? controls_width : std::max(0.f, panel_width - 132.f),
     std::max(0.f, info_bottom - info_top)));
 
-  Widget::layout_children();
-}
+#ifdef __ANDROID__
+  if (unavailable_ != nullptr)
+    unavailable_->apply_layout_geometry(yuri::graphics::Rect::make_xywh(0.f, 0.f, panel_width, panel_height));
 #endif
 
+  Widget::layout_children();
+}
+
 void Music::tick() {
-#ifndef __ANDROID__
+#ifdef __ANDROID__
+  sync_media();
+#else
   const auto now = std::chrono::steady_clock::now();
   // 暂停、没有歌曲或刚拖动过进度时不推进，只刷新计时起点
   if (!player_.get().playing || songs_.empty() || now < seek_hold_) {
@@ -387,6 +494,75 @@ void Music::tick() {
 #endif
 }
 
+#ifdef __ANDROID__
+void Music::sync_media() {
+  const auto data = media_.snapshot();
+  media_permission_ = data.permission;
+  const bool ready = data.permission > 0 && data.available;
+  if (!ready) {
+    available_ = false;
+    title_ = std::string();
+    artist_ = std::string();
+    app_name_ = "音乐";
+    duration_seconds_ = -1;
+    has_artwork_ = false;
+    artwork_.set({});
+    artwork_key_.clear();
+    playing_ = false;
+    liked_ = false;
+    favorite_supported_ = false;
+    elapsed_ = 0;
+    progress_ = 0.f;
+    if (data.permission < 0) {
+      unavailable_text_ = "正在读取正在播放的音乐";
+      unavailable_action_ = "打开音乐";
+    } else if (data.permission == 0) {
+      unavailable_text_ = "需要允许读取正在播放的音乐";
+      unavailable_action_ = "去授权";
+    } else {
+      unavailable_text_ = "暂无正在播放的音乐";
+      unavailable_action_ = "打开音乐";
+    }
+    return;
+  }
+
+  available_ = true;
+  title_ = data.title.empty() ? "未知歌曲" : data.title;
+  artist_ = data.artist.empty() ? "未知歌手" : data.artist;
+  app_name_ = data.app_name.empty() ? "音乐" : data.app_name;
+  duration_seconds_ = data.duration_ms > 0 ? static_cast<int>(data.duration_ms / 1000) : -1;
+  playing_ = data.playing;
+  liked_ = data.rating_heart > 0;
+  favorite_supported_ = (data.actions & kActionSetRating) != 0;
+
+  if (data.artwork_key != artwork_key_) {
+    artwork_key_ = data.artwork_key;
+    if (data.artwork && !data.artwork->empty()) {
+      auto image = yuri::graphics::Image::from_encoded(*data.artwork);
+      has_artwork_ = image != nullptr;
+      artwork_ = std::move(image);
+    } else {
+      has_artwork_ = false;
+      artwork_.set({});
+    }
+  }
+
+  // 发布时已由 Kotlin 估算过一次位置，这里只补偿发布后经过的时间。
+  const auto now = std::chrono::steady_clock::now();
+  auto position_ms = data.position_ms;
+  if (data.playing && data.speed > 0.f) {
+    const auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(now - data.at).count();
+    if (delta > 0)
+      position_ms += static_cast<std::int64_t>(std::llround(static_cast<double>(delta) * data.speed));
+  }
+  if (data.duration_ms > 0)
+    position_ms = std::clamp<std::int64_t>(position_ms, 0, data.duration_ms);
+  else
+    position_ms = std::max<std::int64_t>(0, position_ms);
+  if (now >= seek_hold_) set_elapsed(static_cast<int>(position_ms / 1000));
+}
+#endif
+
 void Music::show_queue() {
 #ifdef __ANDROID__
   if (deepal::desktop().command) deepal::desktop().command("@openMusic");
@@ -395,12 +571,10 @@ void Music::show_queue() {
 #endif
 }
 
-#ifndef __ANDROID__
-void Music::toast(std::string text) const {
-  if (deepal::desktop().command) deepal::desktop().command(std::move(text));
-}
-
 void Music::toggle_favorite() {
+#ifdef __ANDROID__
+  send_media_command(kMediaLike);
+#else
   bool liked = false;
   edit_player([&liked](Player &player) {
     auto &flag = player.liked[player.current];
@@ -408,18 +582,24 @@ void Music::toggle_favorite() {
     liked = flag != 0;
   });
   toast(liked ? "已收藏" : "已取消收藏");
+#endif
 }
 
 void Music::toggle_shuffle() {
+#ifndef __ANDROID__
   bool shuffle = false;
   edit_player([&shuffle](Player &player) {
     player.shuffle = !player.shuffle;
     shuffle = player.shuffle;
   });
   toast(shuffle ? "随机播放" : "列表循环");
+#endif
 }
 
 void Music::toggle_play() {
+#ifdef __ANDROID__
+  send_media_command(kMediaToggle);
+#else
   bool playing = false;
   edit_player([&playing](Player &player) {
     player.playing = !player.playing;
@@ -427,8 +607,61 @@ void Music::toggle_play() {
   });
   has_origin_ = false;
   toast(playing ? "继续播放" : "已暂停");
+#endif
 }
 
+void Music::next_song() {
+#ifdef __ANDROID__
+  send_media_command(kMediaNext);
+#else
+  if (songs_.empty()) return;
+  const auto current = player_.get().current;
+  auto target = (current + 1) % songs_.size();
+  // 随机播放时跳过当前歌曲，步长取自单调时钟
+  if (player_.get().shuffle && songs_.size() > 1) {
+    const auto entropy = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    target = (current + 1 + entropy % (songs_.size() - 1)) % songs_.size();
+  }
+  select_song(target);
+#endif
+}
+
+void Music::previous_song() {
+#ifdef __ANDROID__
+  send_media_command(kMediaPrevious);
+#else
+  if (songs_.empty()) return;
+  if (elapsed_.get() > 3) {
+    set_elapsed(0);
+    has_origin_ = false;
+    return;
+  }
+  select_song((player_.get().current + songs_.size() - 1) % songs_.size());
+#endif
+}
+
+void Music::seek(const float progress) {
+  const int duration = duration_seconds_.get();
+  if (duration <= 0) return;
+  const int seconds = static_cast<int>(std::lround(std::clamp(progress, 0.f, 1.f) * static_cast<float>(duration)));
+  set_elapsed(seconds);
+  // 进度条只在拖动时回调，松手后短暂停止推进，避免圆点被播放进度拉回
+  seek_hold_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+#ifdef __ANDROID__
+  send_media_seek(static_cast<std::int64_t>(seconds) * 1000);
+#else
+  has_origin_ = false;
+#endif
+}
+
+void Music::set_elapsed(const int seconds) {
+  const int duration = duration_seconds_.get();
+  const int clamped = duration > 0 ? std::clamp(seconds, 0, duration) : std::max(0, seconds);
+  elapsed_ = clamped;
+  progress_ = duration <= 0 ? 0.f : static_cast<float>(clamped) / static_cast<float>(duration);
+}
+
+#ifndef __ANDROID__
 void Music::select_song(const std::size_t index) {
   if (songs_.empty()) return;
   const auto target = index % songs_.size();
@@ -441,45 +674,12 @@ void Music::select_song(const std::size_t index) {
   progress_ = 0.f;
 }
 
-void Music::next_song() {
-  if (songs_.empty()) return;
-  const auto current = player_.get().current;
-  auto target = (current + 1) % songs_.size();
-  // 随机播放时跳过当前歌曲，步长取自单调时钟
-  if (player_.get().shuffle && songs_.size() > 1) {
-    const auto entropy = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-    target = (current + 1 + entropy % (songs_.size() - 1)) % songs_.size();
-  }
-  select_song(target);
-}
-
-void Music::previous_song() {
-  if (songs_.empty()) return;
-  if (elapsed_.get() > 3) {
-    set_elapsed(0);
-    has_origin_ = false;
-    return;
-  }
-  select_song((player_.get().current + songs_.size() - 1) % songs_.size());
-}
-
-void Music::seek(const float progress) {
-  const auto duration = static_cast<float>(songs_[player_.get().current].duration_seconds);
-  set_elapsed(static_cast<int>(std::lround(std::clamp(progress, 0.f, 1.f) * duration)));
-  // 进度条只在拖动时回调，松手后短暂停止推进，避免圆点被播放进度拉回
-  seek_hold_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
-  has_origin_ = false;
-}
-
-void Music::set_elapsed(const int seconds) {
-  const int duration = songs_[player_.get().current].duration_seconds;
-  const int clamped = std::clamp(seconds, 0, duration);
-  elapsed_ = clamped;
-  progress_ = duration <= 0 ? 0.f : static_cast<float>(clamped) / static_cast<float>(duration);
-}
-
 void Music::close_queue() {
   queue_open_ = false;
+}
+
+void Music::toast(std::string text) const {
+  if (deepal::desktop().command) deepal::desktop().command(std::move(text));
 }
 #endif
 

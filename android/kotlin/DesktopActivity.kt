@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Bundle
+import android.provider.Settings
 import java.io.ByteArrayOutputStream
 import android.system.Os
 import android.view.View
@@ -57,6 +58,7 @@ class DesktopActivity : NativeActivity() {
         VehicleData.start(this)
         Climate.start(this)
         WifiController.start(this)
+        AndroidMedia.start(this)
     }
 
     /** 保留 assets 的目录层次。 */
@@ -203,6 +205,26 @@ class DesktopActivity : NativeActivity() {
 
     fun climateCommand(key: String, target: Int): Boolean = Climate.command(key, target)
 
+    /** 音乐卡片的传输控制；只下发命令，结果以媒体会话回报为准。 */
+    fun mediaCommand(action: Int): Boolean = AndroidMedia.command(action)
+
+    /** 音乐卡片拖动进度条后的跳转请求。 */
+    fun mediaSeek(positionMs: Long): Boolean = AndroidMedia.seek(positionMs)
+
+    /** 打开系统通知使用权设置，用户允许后桌面会重新读取正在播放的音乐。 */
+    fun openMediaAccessSettings(): Boolean {
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            val component = ComponentName(this, MediaNotificationService::class.java).flattenToString()
+            val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component)
+            if (runCatching { startActivity(detail) }.isFailure) {
+                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            }
+        }
+        return true
+    }
+
     /** 打开 Wi-Fi 面板或点按刷新时触发扫描。 */
     fun wifiScan(): Boolean {
         WifiController.requestScan()
@@ -276,6 +298,7 @@ class DesktopActivity : NativeActivity() {
         Climate.stop()
         VehicleData.stop()
         WifiController.stop()
+        AndroidMedia.stop()
         super.onDestroy()
     }
 }

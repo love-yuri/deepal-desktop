@@ -268,6 +268,12 @@ void Cockpit::perform(std::string command) {
     deck_->show_queue();
 #endif
   }
+  else if (command == "@mediaAccess") {
+#ifdef __ANDROID__
+    if (invoke_host("openMediaAccessSettings", "()Z", nullptr)) return;
+#endif
+    perform("无法打开通知使用权设置");
+  }
   else if (command == "@seats") {
 #ifdef __ANDROID__
     if (invoke_host("openClimateSettings", "()Z", nullptr)) return;
