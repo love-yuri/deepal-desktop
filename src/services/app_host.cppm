@@ -33,6 +33,9 @@ public:
   /** 请求独立启动当前目标。 */
   static bool launch();
 
+  /** 导航与应用卡片各一组名称和常驻内存，仅读取后台缓存。 */
+  static std::array<std::string, 4> card_memory();
+
   /** 读取实际出画状态。 */
   static AppState state();
 };
@@ -56,6 +59,23 @@ std::string read_bytes(JNIEnv *env, jbyteArray bytes) {
   return result;
 }
 #endif
+
+std::array<std::string, 4> AppHost::card_memory() {
+  std::array<std::string, 4> result {"导航卡片", "未嵌入", "应用卡片", "未嵌入"};
+#ifdef __ANDROID__
+  const bool ok = with_host([&](JNIEnv *env, jobject activity) {
+    const auto method = env->GetMethodID(env->GetObjectClass(activity), "cardMemory", "()[[B");
+    if (!method) return false;
+    const auto rows = static_cast<jobjectArray>(env->CallObjectMethod(activity, method));
+    if (!rows || env->GetArrayLength(rows) != 4) return false;
+    for (int i = 0; i < 4; ++i)
+      result[i] = read_bytes(env, static_cast<jbyteArray>(env->GetObjectArrayElement(rows, i)));
+    return true;
+  });
+  if (!ok) result = {"导航卡片", "不可用", "应用卡片", "不可用"};
+#endif
+  return result;
+}
 
 std::vector<AppEntry> AppHost::list() {
   std::vector<AppEntry> items;

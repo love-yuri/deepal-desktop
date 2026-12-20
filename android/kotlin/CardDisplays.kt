@@ -31,6 +31,7 @@ private const val REPLACE = CREATE + 2
 private const val RELEASE = CREATE + 3
 private const val LAUNCH = CREATE + 4
 private const val RECORDING = CREATE + 5
+private const val MEMORY = CREATE + 6
 private const val TRUSTED = 1 shl 10
 private const val DISPLAY_FLAG_TRUSTED = 1 shl 7
 private const val DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
@@ -45,6 +46,12 @@ class CardDisplayProvider : ContentProvider() {
         internal fun recording(): Int = service?.call(AUTHORITY, RECORDING, {}, {
             if (dataAvail() == 4) readInt() else -1
         }) ?: -1
+
+        internal fun memoryKiB(navigation: Int, app: Int): LongArray =
+            checkNotNull(service).call(AUTHORITY, MEMORY, { writeInt(navigation); writeInt(app) }, {
+                check(dataAvail() == 16)
+                longArrayOf(readLong(), readLong())
+            })
 
         internal fun expect(token: String?) = synchronized(CardDisplayProvider::class.java) {
             expected = token
@@ -154,6 +161,7 @@ internal class ShellDisplays(private val ownerUid: Int) : Binder(), AutoCloseabl
             .apply { isAccessible = true }.newInstance(context)
     }
     private val screens = mutableMapOf<Int, VirtualDisplay>()
+    private val packages = mutableMapOf<Int, String>()
     private val dvr = if (android.os.Build.MODEL == "C518") DvrMonitor() else null
     private var closed = false
 
@@ -182,8 +190,36 @@ internal class ShellDisplays(private val ownerUid: Int) : Binder(), AutoCloseabl
     @Synchronized
     fun owns(id: Int) = id > 0 && screens.values.any { it.display.displayId == id }
 
-    @Synchronized
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        if (code != MEMORY || reply == null) return displayTransaction(code, data, reply, flags)
+        data.enforceInterface(AUTHORITY)
+        // 仅接受本会话的显示器 ID。包名来自助手实际启动的入口，调用方不能指定 PID 或包名。
+        val targets = synchronized(this) {
+            if (getCallingUid() != ownerUid || closed) throw SecurityException("无效的卡片会话")
+            List(2) { slot ->
+                val id = data.readInt()
+                packages[slot]?.takeIf { id > 0 && screens[slot]?.display?.displayId == id }
+            }
+        }
+        data.enforceNoDataAvail()
+        // 进程查询和文件读取不持有显示与触摸共用的锁。
+        val identity = clearCallingIdentity()
+        try {
+            val processes = if (targets.all { it == null }) emptyList() else runCatching {
+                val manager = android.app.ActivityManager::class.java.getMethod("getService").invoke(null)
+                val method = Class.forName("android.app.IActivityManager").getMethod("getRunningAppProcesses")
+                cardProcesses(method.invoke(manager) as? List<*>)
+            }.getOrDefault(emptyList())
+            reply.writeNoException()
+            for (name in targets) reply.writeLong(name?.let { CardRss.sumKiB(it, ownerUid / 100000, processes) } ?: -1L)
+            return true
+        } finally {
+            restoreCallingIdentity(identity)
+        }
+    }
+
+    @Synchronized
+    private fun displayTransaction(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
         if (code !in CREATE..RECORDING || reply == null) return super.onTransact(code, data, reply, flags)
         if (getCallingUid() != ownerUid || closed) throw SecurityException("无效的卡片会话")
         data.enforceInterface(AUTHORITY)
@@ -237,6 +273,7 @@ internal class ShellDisplays(private val ownerUid: Int) : Binder(), AutoCloseabl
                     val component = ComponentName.CREATOR.createFromParcel(data)
                     data.enforceNoDataAvail()
                     launcher.launch(component, id, slot == 0)
+                    packages[slot] = component.packageName
                 }
             }
             reply.writeNoException()
@@ -251,6 +288,7 @@ internal class ShellDisplays(private val ownerUid: Int) : Binder(), AutoCloseabl
     }
 
     private fun release(slot: Int) {
+        packages.remove(slot)
         val screen = screens.remove(slot) ?: return
         val surface = screen.surface
         try { screen.release() } finally { surface?.release() }

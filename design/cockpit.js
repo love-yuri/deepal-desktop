@@ -229,6 +229,36 @@ function openSheet(name) {
   sheet.showModal();
 }
 
+// 离线原型没有原生窗口的测量数据，仅预览布局和拖动。
+const monitor = find('#monitor');
+const monitorButton = find('#performanceButton');
+function showMonitor(open) {
+  monitor.hidden = !open;
+  monitorButton.setAttribute('aria-expanded', String(open));
+}
+monitorButton.onclick = () => showMonitor(monitor.hidden);
+monitor.querySelector('button').onclick = () => showMonitor(false);
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !sheet.open) showMonitor(false);
+});
+monitor.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0 || event.target.closest('button')) return;
+  const scale = cockpit.getBoundingClientRect().width / cockpit.offsetWidth;
+  const left = monitor.offsetLeft - event.clientX / scale;
+  const top = monitor.offsetTop - event.clientY / scale;
+  const minY = find('header').offsetHeight;
+  const maxY = find('footer').offsetTop - monitor.offsetHeight;
+  monitor.setPointerCapture(event.pointerId);
+  monitor.onpointermove = move => {
+    if (!monitor.hasPointerCapture(move.pointerId)) return;
+    const x = Math.min(cockpit.offsetWidth - monitor.offsetWidth, Math.max(0, left + move.clientX / scale));
+    const y = Math.min(maxY, Math.max(minY, top + move.clientY / scale));
+    monitor.style.left = x + 'px';
+    monitor.style.top = y + 'px';
+  };
+};
+monitor.onlostpointercapture = () => { monitor.onpointermove = null; };
+
 document.querySelectorAll('[data-open]').forEach(button => {
   button.onclick = () => openSheet(button.dataset.open);
 });

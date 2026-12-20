@@ -25,6 +25,7 @@ struct DesktopState {
   bool reduce_motion = false;                     // 尊重系统关闭动画的偏好
   yuri::ui::Property<bool> dark { false };        // 当前主题
   yuri::ui::Property<VehicleData> vehicle;        // 平台快照
+  yuri::ui::Property<bool> performance { false }; // 桌面性能浮窗
   yuri::ui::Property<bool> modal { false };       // 控制栏弹层状态
   std::function<void(const AppEntry &)> open_app; // 应用选择
   std::function<void(std::string)> command;       // 桌面动作和短提示
@@ -345,8 +346,8 @@ ImagePtr image(const std::string_view path, const Color tint) {
 dsl::ImageNode
 icon(const std::string_view name, const float size, const Color day, const Color night) {
   auto source = desktop().dark.map([key = std::string(name), day, night](const bool dark) {
-    constexpr std::string_view kOriginal[] = { "music", "carApp", "mapApp",  "musicApp", "phoneApp",
-                                               "sun",   "camera", "profile", "compass" };
+    constexpr std::string_view kOriginal[] = { "music", "performance", "mapApp",  "musicApp", "phoneApp",
+                                               "sun", "camera", "profile", "compass" };
     const bool alternative = dark && (key == "camera" || key == "compass");
     const auto color = std::ranges::contains(kOriginal, key) ? 0xffffffffu : dark ? night : day;
     return image("icons/" + key + (alternative ? "Dark" : ""), color);

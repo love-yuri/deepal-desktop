@@ -95,17 +95,18 @@ class DesktopActivity : NativeActivity() {
     /** 向原生侧报告实际首帧或窗口移除事件。 */
     external fun setMapEmbedded(value: Boolean)
 
-    /** 仅在弹窗可见时接管系统返回，退场结束后交还系统。 */
-    fun interceptBack(enabled: Boolean): Boolean {
+    /** 性能浮窗可响应桌面返回键，只有模态面板需要取回内嵌应用焦点。 */
+    fun interceptBack(enabled: Boolean, modal: Boolean): Boolean {
         runOnUiThread {
-            if (isDestroyed || enabled == intercepting) return@runOnUiThread
+            if (isDestroyed) return@runOnUiThread
+            activityViews.onOverlayChanged(modal)
+            if (enabled == intercepting) return@runOnUiThread
             if (enabled) {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, closeOverlay)
             } else {
                 onBackInvokedDispatcher.unregisterOnBackInvokedCallback(closeOverlay)
             }
             intercepting = enabled
-            activityViews.onOverlayChanged(enabled)
         }
         return true
     }
@@ -196,6 +197,8 @@ class DesktopActivity : NativeActivity() {
 
     fun climateCommand(key: String, delta: Int): Boolean = Climate.command(key, delta)
 
+    fun cardMemory(): Array<ByteArray> = activityViews.cardMemory()
+
     fun appList(): Array<ByteArray> = apps.list().map { it.toByteArray() }.toTypedArray()
 
     /** 在后台为应用列表加载图标，不落盘。 */
@@ -239,7 +242,7 @@ class DesktopActivity : NativeActivity() {
     override fun onDestroy() {
         systemBarGuards.set(0)
         setSystemBarsEnabled(true)
-        interceptBack(false)
+        interceptBack(false, false)
         sr.close()
         window.decorView.removeOnLayoutChangeListener(gestureExclusionLayout)
         activityViews.close()

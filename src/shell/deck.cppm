@@ -18,6 +18,7 @@ import deepal.sr_host;
 import deepal.vehicle;
 import deepal.navigation;
 import deepal.music;
+import deepal.performance;
 import deepal.android_host;
 
 using namespace yuri::ui;
@@ -149,6 +150,7 @@ private:
   std::array<Border *, 3> cards_ {};                               // 面板外框
   std::array<Widget *, 3> grips_ {};                               // 顶部三点触控区
   std::array<Widget *, 2> dividers_ {};                           // 可拖动分隔条
+  PerformanceMonitor *monitor_ = nullptr;
   Split split_;                                                   // 布局状态
   Layout pending_;                                                // 松手时的目标
   Frames frames_ = split_.current().frames();                       // 当前画面
@@ -188,6 +190,7 @@ Deck::Deck(Widget *parent) : Widget(parent) {
   // 原生触摸先于控件树分发，按实际布局把浮动控件和分隔条留给桌面。
   const auto overlay_hit = [this](Panel panel) {
     return [this, panel](float x, float y) {
+      if (monitor_->accepts_hit(x + cards_[panel]->x(), y + cards_[panel]->y())) return true;
       if (grips_[panel]->accepts_hit(x, y)) return true;
       if (panel == Player && app_close_->accepts_hit(x, y)) return true;
       return std::ranges::any_of(dividers_, [&](const Widget *divider) {
@@ -226,6 +229,7 @@ Deck::Deck(Widget *parent) : Widget(parent) {
   mount_panel(Player, dsl::Component<Music>().ref(music_).take());
 #endif
   for (int slot = 0; slot < 2; ++slot) dividers_[slot] = dsl::mount_into(*this, handle(slot, true));
+  dsl::mount_into(*this, dsl::Component<PerformanceMonitor>().ref(monitor_));
   bind(menu, [this](bool) { mark_layout_dirty(); });
   bind(desktop().modal, [this](bool) { mark_layout_dirty(); });
   bind(desktop().dark, [this](const bool dark) {
@@ -398,6 +402,7 @@ void Deck::show_queue() {
 }
 
 void Deck::tick() {
+  monitor_->tick();
   if (before_app_) app_state_ = AppHost::state();
   else if (cards_[Player]->visible()) music_->tick();
   if (const auto next = sr_.state(); std::exchange(sr_state_, next) != next) vehicle_->set_sr(next);
@@ -476,6 +481,7 @@ void Deck::layout_children() {
     if (divider->width() != 60 || divider->height() != 256) divider->resize(60, 256);
     divider->move(frames_[panels[slot + 1]].left - 42, (height() - 256) / 2);
   }
+  if (monitor_->visible()) monitor_->place(monitor_->x(), monitor_->y());
   Widget::layout_children();
   if (progress_ >= 1 && std::exchange(pending_queue_, false)) music_->show_queue();
   const auto scale = window().render_scale();

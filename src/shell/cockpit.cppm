@@ -152,10 +152,13 @@ Cockpit::Cockpit(Widget *parent) : Widget(parent) {
 #ifdef __ANDROID__
   dismiss_overlay = [this] { perform("@dismiss"); };
   const auto intercept = [this](bool) {
-    const jvalue arg {.z = static_cast<jboolean>(desktop().modal.get() || deck_->menu.get())};
-    invoke_host("interceptBack", "(Z)Z", &arg);
+    const bool modal = desktop().modal.get() || deck_->menu.get();
+    const jvalue args[] = {{.z = static_cast<jboolean>(modal || desktop().performance.get())},
+                           {.z = static_cast<jboolean>(modal)}};
+    invoke_host("interceptBack", "(ZZ)Z", args);
   };
   bind(state.modal, intercept);
+  bind(state.performance, intercept);
   bind(deck_->menu, intercept);
 #endif
   tick();
@@ -247,6 +250,7 @@ void Cockpit::perform(std::string command) {
   else if (command == "@dismiss") {
     if (desktop().modal.get() && controls_) controls_->dismiss();
     else if (deck_->menu.get() && layout_) layout_->dismiss();
+    else desktop().performance = false;
   }
   else if (command == "@home") deck_->home();
   else if (command == "@vehicle") deck_->select(Garage, Mode::Full);

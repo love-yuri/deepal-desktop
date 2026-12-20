@@ -41,6 +41,7 @@ class ActivityViews(private val activity: DesktopActivity) {
     private val displays by lazy { activity.getSystemService(DisplayManager::class.java) }
     private val slots = mutableMapOf(NAVIGATION to Slot(NAVIGATION))
     @Volatile private var application: ComponentName? = null
+    private val memory = CardMemory(activity, ioExecutor)
     private var active = false
     private var desktopOnTop = false
     private var overlay = false
@@ -51,6 +52,7 @@ class ActivityViews(private val activity: DesktopActivity) {
     }
 
     fun onOverlayChanged(visible: Boolean) {
+        if (overlay == visible) return
         overlay = visible
         syncFocus()
         if (!visible || !active || desktopOnTop || slots.values.none { it.live }) return
@@ -101,14 +103,23 @@ class ActivityViews(private val activity: DesktopActivity) {
         return true
     }
 
+    fun cardMemory(): Array<ByteArray> = memory.snapshot()
+
+    private fun updateMemoryTargets() {
+        fun target(slot: Int) = slots[slot]?.takeIf { active && it.live }?.memoryTarget
+        memory.update(target(NAVIGATION), target(APPLICATION))
+    }
+
     fun resume() {
         active = true
+        updateMemoryTargets()
         slots.values.forEach { it.arrange() }
         syncFocus()
     }
 
     fun pause() {
         active = false
+        updateMemoryTargets()
         slots.values.forEach { it.suspendInput() }
         syncFocus()
     }
@@ -143,8 +154,13 @@ class ActivityViews(private val activity: DesktopActivity) {
         private var enabled = false
         private var inputEnabled = false
         val interactive get() = live && inputEnabled
-        var live = false
+        var memoryTarget: CardMemory.Target? = null
             private set
+        var live = false
+            private set(value) {
+                field = value
+                updateMemoryTargets()
+            }
         private val recovery = CardRecovery(slot == NAVIGATION)
         private var launchToken = 0
         private var direct: DisplayTouch? = null
@@ -252,6 +268,7 @@ class ActivityViews(private val activity: DesktopActivity) {
                 return
             }
             val id = displayId
+            memoryTarget = CardMemory.Target(component.packageName, remote?.id ?: 0)
             Log.i(kLogTag, "[$slot] 受信显示器 #$id ${width}x$outputHeight")
             if (platform) {
                 val manager = activity.getSystemService(ActivityManager::class.java)
@@ -414,6 +431,7 @@ class ActivityViews(private val activity: DesktopActivity) {
             remote = null
             releaseSurface()
             started = false
+            memoryTarget = null
             live = false
             direct = null
             syncFocus()

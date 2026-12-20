@@ -212,7 +212,7 @@ input::-moz-range-thumb { border: 0; border-radius: 50%; width: 22px; height: 22
 .degrees { font: 500 3rem var(--data); letter-spacing: -1px; }
 nav { justify-content: center; gap: 54px; }
 nav i { width: 96px; height: 96px; border-radius: 26px; color: var(--white); overflow: hidden; }
-[data-icon=carApp] { background: linear-gradient(155deg, var(--wheel-light), var(--wheel-dark)); }
+[data-icon=performance] { background: linear-gradient(var(--performance-light), var(--performance-dark)); }
 [data-icon=mapApp] { background: var(--white); }
 .mapGreen, .mapGold, .paper { stroke: none; }
 .mapGreen { fill: var(--map-icon-green); }
@@ -222,6 +222,31 @@ nav i { width: 96px; height: 96px; border-radius: 26px; color: var(--white); ove
 [data-icon=musicApp] { background: var(--white); }
 [data-icon=phoneApp] { background: linear-gradient(var(--phone-light), var(--phone-dark)); }
 [data-icon=apps] { color: var(--label); }
+#monitor {
+  position: absolute;
+  z-index: 5;
+  left: 64px;
+  top: calc(var(--status) + 40px);
+  width: 580px;
+  padding: 16px 30px;
+  border: 3px solid var(--separator);
+  border-radius: 36px;
+  background: var(--bg-cell);
+  touch-action: none;
+  cursor: grab;
+  font-size: 32px;
+}
+#monitor:active { cursor: grabbing; }
+#monitor > div { display: flex; align-items: center; gap: 14px; border-bottom: 2px solid var(--separator); }
+#monitor > div::before { content: ''; width: 56px; height: 8px; border-radius: 4px; background: var(--grip); }
+#monitor:active > div::before { background: var(--accent-fill); }
+#monitor button { margin-left: auto; border-radius: 50%; background: radial-gradient(circle, var(--fill-2) 36px, transparent 36px); }
+#monitor i { width: 38px; height: 38px; }
+#monitor dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 64px repeat(4, 50px) 54px repeat(3, 50px); align-items: center; }
+#monitor dt { font-size: 26px; color: var(--label-2); }
+#monitor .memory-title { grid-column: 1 / -1; line-height: 52px; color: var(--label); font-weight: bold; border-top: 2px solid var(--separator); }
+#monitor dd { margin: 0; text-align: right; }
+#monitor dd:first-of-type { font-size: 44px; font-weight: bold; color: var(--accent-text); }
 dialog {
   max-width: none;
   max-height: none;

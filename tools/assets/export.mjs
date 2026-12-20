@@ -56,7 +56,7 @@ async function extract() {
   result['cover-shadow'] = canvas.toDataURL().split(',')[1];
   const colors = getComputedStyle(document.documentElement);
   const token = name => colors.getPropertyValue(`--${name}`).trim();
-  const backgrounds = { carApp: 'wheel', phoneApp: 'phone', mapApp: 'white', musicApp: 'white' };
+  const backgrounds = { performance: 'performance', phoneApp: 'phone', mapApp: 'white', musicApp: 'white' };
   const marker = document.querySelector('.position path').getAttribute('d');
   const originals = { ...glyphs, heartFilled: glyphs.heart, seatRight: glyphs.seat, cameraDark: glyphs.camera,
     compassDark: glyphs.compass, pointer: `<path class="solid" transform="rotate(-12 12 12) scale(.25)" d="${marker}"/>` };
@@ -72,7 +72,7 @@ async function extract() {
     const rect = bg ? `<rect width="24" height="24" fill="${bg === 'white' ? 'white' : 'url(#bg)'}" stroke="none"/>` : '';
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="192" height="192" color="${color}" fill="${name === 'heartFilled' ? 'white' : 'none'}" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round">
       <style>.solid{fill:currentColor;stroke:none}.red{fill:${red};stroke:none}.paper{fill:white;stroke:none}.musicGold{fill:${token('music-gold')};stroke:none}.musicGreen{fill:${token('music-green')};stroke:none}.mapGreen{fill:${token('map-icon-green')};stroke:none}.mapGold{fill:${token('map-icon-gold')};stroke:none}.mapBlue{fill:${token('map-icon-blue')};stroke:white;stroke-width:1}</style>
-      <defs><clipPath id="clip"><rect width="24" height="24" rx="6.5"/></clipPath><linearGradient id="bg" x2="${bg === 'wheel' ? '45%' : '0%'}" y2="100%"><stop stop-color="${token(bg + '-light')}"/><stop offset="1" stop-color="${token(bg + '-dark')}"/></linearGradient></defs>
+      <defs><clipPath id="clip"><rect width="24" height="24" rx="6.5"/></clipPath><linearGradient id="bg" x2="0%" y2="100%"><stop stop-color="${token(bg + '-light')}"/><stop offset="1" stop-color="${token(bg + '-dark')}"/></linearGradient></defs>
       <g ${bg ? 'clip-path="url(#clip)"' : ''} transform="${transform}">${rect}${content}</g></svg>`;
     await render(`icons/${name}`, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
   }

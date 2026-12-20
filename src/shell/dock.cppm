@@ -56,7 +56,7 @@ Dock::Dock(Widget *parent) : Widget(parent) {
     ),
     dsl::VBox(),
     dsl::HBox(54).flex(0)(
-      app("carApp", [] { bar_state().open(Sheet::Debug); }),
+      app("performance", [] { desktop().performance = !desktop().performance.get(); }),
       app("mapApp", [] { desktop().command("@map"); }),
       app("musicApp", [] { desktop().command("@music"); }),
       app("phoneApp", [] { bar_state().open(Sheet::Phone); }),

@@ -108,6 +108,20 @@
       <button class='splitter' aria-label='调整右侧分屏'></button>
       <output id='splitHint' hidden></output>
     </main>
+    <aside id='monitor' aria-label='性能监控' hidden>
+      <div><strong>性能监控</strong><button aria-label='关闭性能监控'><i data-icon='close'></i></button></div>
+      <dl>
+        <dt>渲染帧率</dt><dd>不可用</dd>
+        <dt>平均帧耗时</dt><dd>不可用</dd>
+        <dt>最大帧耗时</dt><dd>不可用</dd>
+        <dt>绘制调用</dt><dd>不可用</dd>
+        <dt>桌面 CPU</dt><dd>不可用</dd>
+        <dt class='memory-title'>常驻内存 · RSS</dt><dd hidden></dd>
+        <dt>deepal-desktop</dt><dd>不可用</dd>
+        <dt>导航卡片</dt><dd>未嵌入</dd>
+        <dt>应用卡片</dt><dd>未嵌入</dd>
+      </dl>
+    </aside>
     <footer>
       <div class='climate'>
         <button id='home' aria-label='主页'><i data-icon='home'></i></button>
@@ -119,7 +133,7 @@
         <button aria-label='风量' data-open='climate'><i data-icon='fan'></i></button>
       </div>
       <nav aria-label='常用应用'>
-        <button aria-label='车辆设置' data-open='vehicle'><i data-icon='carApp'></i></button>
+        <button aria-label='性能监控' id='performanceButton' aria-controls='monitor' aria-expanded='false'><i data-icon='performance'></i></button>
         <button aria-label='地图导航' data-open='navigation'><i data-icon='mapApp'></i></button>
         <button aria-label='QQ音乐' data-open='queue'><i data-icon='musicApp'></i></button>
         <button aria-label='蓝牙电话' data-open='phone'><i data-icon='phoneApp'></i></button>
