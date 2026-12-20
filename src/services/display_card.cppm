@@ -74,7 +74,7 @@ struct CardStream {
     matrix = transform;
     if (probe && has_frame) {
       probe = false;
-      return FrameResult::Probe;
+      return live ? FrameResult::DrawAndProbe : FrameResult::Probe;
     }
     return live ? FrameResult::Draw : FrameResult::Skip;
   }
@@ -156,6 +156,10 @@ public:
          },
           [stream](bool visible) {
             stream->report(visible ? 1 : 0);
+          },
+          [slot, stream] {
+            auto *current = cards_[slot];
+            if (current && current->stream_ == stream && current->on_screen_) current->request_repaint();
           } }
       );
     } else if (!stream || token != stream->token) {

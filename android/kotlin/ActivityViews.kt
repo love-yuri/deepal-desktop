@@ -12,6 +12,7 @@ import android.hardware.display.VirtualDisplay
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicLong
 import android.util.Log
 import android.view.Display
@@ -137,26 +138,27 @@ class ActivityViews(private val activity: DesktopActivity) {
         private var surface: Surface? = null
         private var width = 0
         private var height = 0
+        private var factoryNavigation = false
+        private val outputHeight get() = cardOutputHeight(width, height, factoryNavigation)
         private var enabled = false
         private var inputEnabled = false
         val interactive get() = live && inputEnabled
         var live = false
             private set
-        private var failed = false
+        private val recovery = CardRecovery(slot == NAVIGATION)
         private var launchToken = 0
         private var direct: DisplayTouch? = null
         private var gesture: TouchPacket? = null
         private var started = false
-        private var blacks = 0
         private var changed = false
         private val timeout = Runnable {
-            if (!live && enabled && active && started) giveUp("等待应用首帧超时")
+            if (!live && enabled && active && started) giveUp("等待应用首帧超时", transient = true)
         }
         private val probe = object : Runnable {
             override fun run() {
                 if (!active || !enabled || displayId <= 0 || !started) return
                 // 静态界面无需反复读回同一帧；疑似黑屏时继续复核。
-                if (changed || blacks > 0) {
+                if (changed || recovery.checkingBlack) {
                     changed = false
                     activity.cardFrame(slot, token, null, 2)
                 }
@@ -177,16 +179,17 @@ class ActivityViews(private val activity: DesktopActivity) {
             }
             if (width != w || height != h) {
                 suspendInput()
+                recovery.resized(SystemClock.uptimeMillis())
                 width = w
                 height = h
                 try {
-                    texture?.setDefaultBufferSize(w, h)
+                    texture?.setDefaultBufferSize(w, outputHeight)
                     val dpi = activity.resources.displayMetrics.densityDpi
-                    target?.resize(w, h, dpi)
-                    remote?.resize(w, h, dpi)
+                    target?.resize(w, outputHeight, dpi)
+                    remote?.resize(w, outputHeight, dpi)
+                    if (displayId > 0) Log.i(kLogTag, "[$slot] 副屏 #$displayId ${w}x$outputHeight，卡片 ${w}x$h")
                 } catch (error: Exception) {
-                    giveUp("虚拟屏尺寸更新失败", error)
-                    return
+                    return giveUp("虚拟屏尺寸更新失败", error, transient = true)
                 }
             }
             arrange()
@@ -204,7 +207,7 @@ class ActivityViews(private val activity: DesktopActivity) {
         }
 
         fun arrange(shellReady: Boolean = false) {
-            if (!enabled || !active || failed || awaitingShell) return
+            if (!enabled || !active || recovery.failed || awaitingShell) return
             if (displayId > 0) {
                 if (started) beginProbe()
                 activity.cardFrame(slot, token, null, 1)
@@ -232,23 +235,24 @@ class ActivityViews(private val activity: DesktopActivity) {
                 return
             }
             val request = ++launchToken
+            factoryNavigation = slot == NAVIGATION && component.packageName == "com.tinnove.wecarnavi"
             try {
                 createSurface()
                 val output = checkNotNull(surface)
                 val dpi = activity.resources.displayMetrics.densityDpi
                 if (platform) {
-                    target = createCardDisplay(checkNotNull(displays), slot, width, height, dpi, output)
+                    target = createCardDisplay(checkNotNull(displays), slot, width, outputHeight, dpi, output)
                 } else {
-                    remote = RemoteCardDisplay(slot, width, height, dpi, output) {
-                        main.post { if (request == launchToken) giveUp("受信显示助手已断开") }
+                    remote = RemoteCardDisplay(slot, width, outputHeight, dpi, output) {
+                        main.post { if (request == launchToken) giveUp("受信显示助手已断开", transient = true) }
                     }
                 }
             } catch (error: Exception) {
-                giveUp("无法创建受信虚拟显示器", error)
+                giveUp("无法创建受信虚拟显示器", error, transient = true)
                 return
             }
             val id = displayId
-            Log.i(kLogTag, "[$slot] 受信显示器 #$id ${width}x$height")
+            Log.i(kLogTag, "[$slot] 受信显示器 #$id ${width}x$outputHeight")
             if (platform) {
                 val manager = activity.getSystemService(ActivityManager::class.java)
                 if (!runCatching { manager?.isActivityStartAllowedOnDisplay(activity, id, intent) == true }.getOrDefault(false)) {
@@ -260,7 +264,7 @@ class ActivityViews(private val activity: DesktopActivity) {
                 try {
                     activity.startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle())
                 } catch (error: Exception) {
-                    giveUp("应用启动失败", error)
+                    giveUp("应用启动失败", error, transient = true)
                     return
                 }
                 Log.i(kLogTag, "[$slot] 已请求在显示器 #${id} 启动 ${intent.component?.packageName}")
@@ -275,8 +279,8 @@ class ActivityViews(private val activity: DesktopActivity) {
             ioExecutor.execute {
                 val error = runCatching { display.launch(component) }.exceptionOrNull()
                 main.post {
-                    if (request != launchToken || remote !== display || failed) return@post
-                    if (error != null) return@post giveUp("常驻助手启动应用失败", error)
+                    if (request != launchToken || remote !== display || recovery.failed) return@post
+                    if (error != null) return@post giveUp("常驻助手启动应用失败", error, transient = true)
                     Log.i(kLogTag, "[$slot] Binder 已请求在显示器 #${display.id} 启动 ${component.packageName}")
                     beginProbe()
                 }
@@ -286,7 +290,7 @@ class ActivityViews(private val activity: DesktopActivity) {
         /** SurfaceTexture(false) 不绑定主线程的 EGL，上下文丢失后替换输出面并保留任务。 */
         private fun createSurface() {
             val next = SurfaceTexture(false)
-            next.setDefaultBufferSize(width, height)
+            next.setDefaultBufferSize(width, outputHeight)
             val output = Surface(next)
             try {
                 target?.surface = output
@@ -336,23 +340,27 @@ class ActivityViews(private val activity: DesktopActivity) {
         fun sample(status: Int) {
             if (status == -2) {
                 suspendInput()
+                recovery.resetSamples()
                 live = false
+                if (slot == NAVIGATION) activity.setMapEmbedded(false)
                 syncFocus()
                 try {
                     createSurface()
                     if (started) beginProbe()
                 } catch (error: Exception) {
-                    giveUp("无法重建虚拟屏输出", error)
+                    giveUp("无法重建虚拟屏输出", error, transient = true)
                 }
                 return
             }
-            if (status < 0) return giveUp("无法采样外部纹理")
+            if (status < 0) return giveUp("无法采样外部纹理", transient = true)
             if (!started || !enabled || !active) return
             if (status == 0) {
-                if (live && ++blacks >= 3) giveUp("虚拟屏持续黑帧")
+                if (live && recovery.sustainedBlack(SystemClock.uptimeMillis())) {
+                    giveUp("虚拟屏持续黑帧", transient = true)
+                }
                 return
             }
-            blacks = 0
+            recovery.resetSamples()
             if (live) return
             live = true
             main.removeCallbacks(timeout)
@@ -379,7 +387,7 @@ class ActivityViews(private val activity: DesktopActivity) {
             val display = displayId
             if (display <= 0) return
             val packet = runCatching {
-                TouchPacket.fromCard(display, action, down, time, points, width, height)
+                TouchPacket.fromCard(display, action, down, time, points, width, outputHeight)
             }.getOrNull()
             if (packet == null || packet.maskedAction() == MotionEvent.ACTION_CANCEL) {
                 gesture?.let { forward(it.cancel()) }
@@ -388,7 +396,7 @@ class ActivityViews(private val activity: DesktopActivity) {
             }
             if (!packet.follows(gesture)) return
             if (!forward(packet)) {
-                giveUp("触摸转发不可用")
+                giveUp("触摸转发不可用", transient = true)
                 return
             }
             gesture = packet.afterEvent()
@@ -396,6 +404,9 @@ class ActivityViews(private val activity: DesktopActivity) {
 
         fun close() {
             launchToken++
+            awaitingShell = false
+            recovery.resetSamples()
+            changed = false
             suspendInput()
             target?.release()
             target = null
@@ -408,11 +419,13 @@ class ActivityViews(private val activity: DesktopActivity) {
             syncFocus()
         }
 
-        fun giveUp(reason: String, error: Throwable? = null) {
-            Log.w(kLogTag, "[$slot] $reason，保留独立打开入口", error)
-            failed = true
+        fun giveUp(reason: String, error: Throwable? = null, transient: Boolean = false) {
+            // 首帧超时也可能是旧任务迁移失败。只重试已发出启动请求的前台会话。
+            val retry = recovery.fail(transient, restart = active && enabled && started)
+            Log.w(kLogTag, "[$slot] $reason，" + if (retry) "重建导航副屏" else "保留独立打开入口", error)
             close()
             if (slot == APPLICATION) activity.setAppState(2) else activity.setMapEmbedded(false)
+            if (retry) arrange()
         }
     }
 }
