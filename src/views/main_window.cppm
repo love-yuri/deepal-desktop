@@ -104,14 +104,14 @@ MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop")
       .ref(deck_),
     dsl::Component<SettingsPage>()
       .visible(shell().settings)
-      .margin(Insets(0, kTopBarHeight, 0, 0))
+      .margin(Insets(0, kTopBarHeight, 0, kDockHeight))
       .ref(settings_page_),
     dsl::Component<StatusBar>()
       .height(kTopBarHeight)
       .valignment(layout::VerticalAlignment::Top)
       .ref(status_),
     dsl::Component<Dock>()
-      .visible(!shell().settings)
+      .visible(true)
       .height(kDockHeight)
       .valignment(layout::VerticalAlignment::Bottom)
   );

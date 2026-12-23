@@ -162,6 +162,29 @@ const titles = {
   settings: '设置', wifi: 'Wi-Fi'
 };
 const body = find('#sheetBody');
+const mainView = find('main');
+const settingsPage = find('#settingsPage');
+
+function syncDesktopSetting(button, enabled) {
+  button.ariaPressed = String(enabled);
+  button.querySelector('.settings-row-state').textContent = enabled ? '已开启' : '已关闭';
+}
+
+function closeSettings() {
+  mainView.classList.remove('settings-open');
+  settingsPage.hidden = true;
+}
+
+function openSettings() {
+  sheet.close();
+  mainView.classList.add('settings-open');
+  settingsPage.hidden = false;
+}
+
+settingsPage.querySelectorAll('.settings-row').forEach(button => {
+  button.onclick = () => syncDesktopSetting(button, button.ariaPressed !== 'true');
+});
+settingsPage.querySelector('.settings-back').onclick = closeSettings;
 
 function action(label, callback) {
   const button = document.createElement('button');
@@ -234,6 +257,11 @@ function wifiSheet() {
 }
 
 function openSheet(name) {
+  if (name === 'settings') {
+    openSettings();
+    return;
+  }
+  closeSettings();
   find('#sheetTitle').textContent = titles[name];
   body.replaceChildren();
   sheet.dataset.sheet = name;
@@ -269,7 +297,6 @@ function openSheet(name) {
     case 'notifications': body.textContent = '暂无新通知'; break;
     case 'profile': body.textContent = '深蓝 L06 · 车主模式'; break;
     case 'phone': body.textContent = '未连接手机，请先在车机系统中配对蓝牙。'; break;
-    case 'settings': body.textContent = '设置项尚未接入'; break;
     case 'wifi':
       body.innerHTML = wifiSheet();
       body.querySelectorAll('[data-icon]').forEach(element => paintIcon(element, element.dataset.icon));
@@ -288,7 +315,9 @@ function showMonitor(open) {
 monitorButton.onclick = () => showMonitor(monitor.hidden);
 monitor.querySelector('button').onclick = () => showMonitor(false);
 window.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !sheet.open) showMonitor(false);
+  if (event.key !== 'Escape') return;
+  if (mainView.classList.contains('settings-open')) closeSettings();
+  else if (!sheet.open) showMonitor(false);
 });
 monitor.onpointerdown = event => {
   if (!event.isPrimary || event.button !== 0 || event.target.closest('button')) return;
