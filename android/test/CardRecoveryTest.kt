@@ -5,14 +5,14 @@ import dev.deepal.desktop.shell.*
 fun main() {
     for (height in listOf(1024, 1184)) {
         for (width in listOf(744, 824, 960)) {
-            check(cardOutputHeight(width, height, true) == width - 2)
-            check(cardOutputHeight(width, height, false) == height)
+            check(cardOutputWidth(width, height, true) == width + 1692)
+            check(cardOutputWidth(width, height, false) == width)
         }
         for (width in listOf(1648, 1728, 2496)) {
-            check(cardOutputHeight(width, height, true) == height)
+            check(cardOutputWidth(width, height, true) == width)
         }
     }
-    check(cardOutputHeight(960, 900, true) == 900)
+    check(cardOutputWidth(960, 900, true) == 960)
 
     val map = CardRecovery(navigation = true)
     map.resized(1000)

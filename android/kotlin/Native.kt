@@ -31,4 +31,14 @@ internal object Native {
      * @param event 0 新输出面，1 有新帧，2 请求复查画面
      */
     external fun postFrame(slot: Int, token: Long, texture: SurfaceTexture?, event: Int)
+
+    /**
+     * 卡片虚拟屏输出尺寸与可见区域。原厂导航窄卡输出全宽，桌面只绘制左侧卡片宽度。
+     * @param slot 导航为 0，选中的应用为 1
+     * @param displayWidth 虚拟屏实际输出宽度
+     * @param displayHeight 虚拟屏实际输出高度
+     * @param visibleWidth 卡片可见区域宽度
+     * @param visibleHeight 卡片可见区域高度
+     */
+    external fun cardViewport(slot: Int, displayWidth: Int, displayHeight: Int, visibleWidth: Int, visibleHeight: Int)
 }

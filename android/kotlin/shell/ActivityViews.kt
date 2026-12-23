@@ -57,18 +57,17 @@ class ActivityViews(private val activity: DesktopActivity) {
         if (overlay == visible) return
         overlay = visible
         syncFocus()
-        if (!visible || !active || desktopOnTop || slots.values.none { it.live }) return
-        // 恢复可聚焦并不会切换返回键的目标显示器。只在打开桌面弹层时取回自己的任务。
-        runCatching {
-            activity.getSystemService(ActivityManager::class.java)?.appTasks
-                ?.firstOrNull { it.taskInfo.taskId == activity.taskId }?.moveToFront()
-        }.onFailure { Log.w(kLogTag, "桌面弹层无法取回焦点", it) }
     }
 
     /** 转发触摸时主窗只接收指针，避免每次按下都夺走应用焦点并取消其按压状态。 */
     private fun syncFocus() {
         val flag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        val relay = active && !desktopOnTop && !overlay && slots.values.any { it.interactive }
+        // 弹层仍由同一个 NativeActivity 接收触摸。不要在副屏应用前台时清除
+        // FLAG_NOT_FOCUSABLE，否则系统可能把桌面留在失焦状态，后续触摸要等到
+        // Activity 重新 resume 才会恢复。卡片区域在 native 侧已按弹层状态清空，
+        // 继续保持不可聚焦不会让弹层下方的卡片收到输入。
+        val cardNeedsRelay = slots.values.any { it.live }
+        val relay = active && !desktopOnTop && cardNeedsRelay
         if (relay != (activity.window.attributes.flags and flag != 0)) {
             activity.window.setFlags(if (relay) flag else 0, flag)
         }
@@ -151,8 +150,11 @@ class ActivityViews(private val activity: DesktopActivity) {
         private var surface: Surface? = null
         private var width = 0
         private var height = 0
+        private var displayedWidth = 0
+        private var displayedHeight = 0
         private var factoryNavigation = false
-        private val outputHeight get() = cardOutputHeight(width, height, factoryNavigation)
+        private val outputWidth get() = cardOutputWidth(width, height, factoryNavigation)
+        private val outputHeight get() = height
         private var enabled = false
         private var inputEnabled = false
         val interactive get() = live && inputEnabled
@@ -189,28 +191,51 @@ class ActivityViews(private val activity: DesktopActivity) {
             enabled = w > 0 && h > 0
             inputEnabled = enabled && allowInput
             if (!enabled) return suspendInput()
-            if (wasEnabled && width == w && height == h) {
+            val resized = width != w || height != h
+            if (wasEnabled && !resized && displayedWidth == outputWidth && displayedHeight == outputHeight) {
                 // 首次展开结束，只打开输入，不重启应用或重置首帧超时。
                 if (!inputEnabled) suspendGesture()
                 if (interactive) Log.i(kLogTag, "[$slot] 卡片触摸已就绪 #$displayId")
                 return
             }
-            if (width != w || height != h) {
+            if (resized) {
                 suspendInput()
                 recovery.resized(SystemClock.uptimeMillis())
                 width = w
                 height = h
+            }
+            var displayChanged = false
+            if (displayId > 0 && (displayedWidth != outputWidth || displayedHeight != outputHeight)) {
+                val outW = outputWidth
+                val outH = outputHeight
                 try {
-                    texture?.setDefaultBufferSize(w, outputHeight)
+                    texture?.setDefaultBufferSize(outW, outH)
                     val dpi = activity.resources.displayMetrics.densityDpi
-                    target?.resize(w, outputHeight, dpi)
-                    remote?.resize(w, outputHeight, dpi)
-                    if (displayId > 0) Log.i(kLogTag, "[$slot] 副屏 #$displayId ${w}x$outputHeight，卡片 ${w}x$h")
+                    target?.resize(outW, outH, dpi)
+                    remote?.resize(outW, outH, dpi)
+                    displayedWidth = outW
+                    displayedHeight = outH
+                    displayChanged = true
+                    publishDisplaySize()
+                    Log.i(kLogTag, "[$slot] 副屏 #$displayId ${outW}x$outH，卡片 ${width}x$height")
                 } catch (error: Exception) {
                     return giveUp("虚拟屏尺寸更新失败", error, transient = true)
                 }
             }
             arrange()
+            if (live && (resized || displayChanged)) refreshSplit(false)
+        }
+
+        /** 向原生渲染器同步虚拟屏输出尺寸和实际可见的卡片尺寸；原厂导航窄卡由原生只取左侧。 */
+        private fun publishDisplaySize() {
+            if (width <= 0 || height <= 0) return
+            Native.cardViewport(slot, outputWidth, outputHeight, width, height)
+        }
+
+        /** 原厂导航窄卡进入左侧分屏状态；其余布局和宽卡恢复正常界面。 */
+        private fun refreshSplit(toggle: Boolean) {
+            if (slot != NAVIGATION || !factoryNavigation || !live || displayId <= 0) return
+            CardSplitSetting.apply(activity.applicationContext, width > 0 && width <= height, toggle)
         }
 
         fun suspendInput() {
@@ -254,24 +279,26 @@ class ActivityViews(private val activity: DesktopActivity) {
             }
             val request = ++launchToken
             factoryNavigation = slot == NAVIGATION && component.packageName == "com.tinnove.wecarnavi"
+            if (factoryNavigation) CardSplitSetting.reset(activity.applicationContext)
             try {
                 createSurface()
                 val output = checkNotNull(surface)
                 val dpi = activity.resources.displayMetrics.densityDpi
                 if (platform) {
-                    target = createCardDisplay(checkNotNull(displays), slot, width, outputHeight, dpi, output)
+                    target = createCardDisplay(checkNotNull(displays), slot, outputWidth, outputHeight, dpi, output)
                 } else {
-                    remote = RemoteCardDisplay(slot, width, outputHeight, dpi, output) {
+                    remote = RemoteCardDisplay(slot, outputWidth, outputHeight, dpi, output) {
                         main.post { if (request == launchToken) giveUp("受信显示助手已断开", transient = true) }
                     }
                 }
+                publishDisplaySize()
             } catch (error: Exception) {
                 giveUp("无法创建受信虚拟显示器", error, transient = true)
                 return
             }
             val id = displayId
             memoryTarget = CardMemory.Target(component.packageName, remote?.id ?: 0)
-            Log.i(kLogTag, "[$slot] 受信显示器 #$id ${width}x$outputHeight")
+            Log.i(kLogTag, "[$slot] 受信显示器 #$id ${outputWidth}x$outputHeight")
             if (platform) {
                 val manager = activity.getSystemService(ActivityManager::class.java)
                 if (!runCatching { manager?.isActivityStartAllowedOnDisplay(activity, id, intent) == true }.getOrDefault(false)) {
@@ -308,8 +335,10 @@ class ActivityViews(private val activity: DesktopActivity) {
 
         /** SurfaceTexture(false) 不绑定主线程的 EGL，上下文丢失后替换输出面并保留任务。 */
         private fun createSurface() {
+            val outW = outputWidth
+            val outH = outputHeight
             val next = SurfaceTexture(false)
-            next.setDefaultBufferSize(width, outputHeight)
+            next.setDefaultBufferSize(outW, outH)
             val output = Surface(next)
             try {
                 target?.surface = output
@@ -323,6 +352,9 @@ class ActivityViews(private val activity: DesktopActivity) {
             surface = output
             texture = next
             token = sequence.incrementAndGet()
+            displayedWidth = outW
+            displayedHeight = outH
+            publishDisplaySize()
             Native.postFrame(slot, token, next, 0)
             next.setOnFrameAvailableListener({ source ->
                 if (source === texture && active) {
@@ -386,9 +418,15 @@ class ActivityViews(private val activity: DesktopActivity) {
             main.removeCallbacks(probe)
             main.postDelayed(probe, 1000L)
             syncFocus()
-            Log.i(kLogTag, "[$slot] GL 已收到非黑画面 ${width}x$height")
+            Log.i(kLogTag, "[$slot] GL 已收到非黑画面 ${outputWidth}x$outputHeight，卡片 ${width}x$height")
             if (interactive) Log.i(kLogTag, "[$slot] 卡片触摸已就绪 #$displayId")
-            if (slot == APPLICATION) Native.publishInt(Channel.CARD, CardKey.APP_STATE, 1) else Native.publishInt(Channel.CARD, CardKey.MAP_EMBEDDED, 1)
+            if (slot == APPLICATION) {
+                Native.publishInt(Channel.CARD, CardKey.APP_STATE, 1)
+            } else {
+                publishDisplaySize()
+                refreshSplit(true)
+                Native.publishInt(Channel.CARD, CardKey.MAP_EMBEDDED, 1)
+            }
         }
 
         private fun forward(packet: TouchPacket): Boolean {
@@ -406,7 +444,7 @@ class ActivityViews(private val activity: DesktopActivity) {
             val display = displayId
             if (display <= 0) return
             val packet = runCatching {
-                TouchPacket.fromCard(display, action, down, time, points, width, outputHeight)
+                TouchPacket.fromCard(display, action, down, time, points, width, height)
             }.getOrNull()
             if (packet == null || packet.maskedAction() == MotionEvent.ACTION_CANCEL) {
                 gesture?.let { forward(it.cancel()) }
@@ -426,6 +464,9 @@ class ActivityViews(private val activity: DesktopActivity) {
             awaitingShell = false
             recovery.resetSamples()
             changed = false
+            if (slot == NAVIGATION && factoryNavigation) {
+                CardSplitSetting.apply(activity.applicationContext, false)
+            }
             suspendInput()
             target?.release()
             target = null
@@ -435,6 +476,9 @@ class ActivityViews(private val activity: DesktopActivity) {
             started = false
             memoryTarget = null
             live = false
+            factoryNavigation = false
+            displayedWidth = 0
+            displayedHeight = 0
             direct = null
             syncFocus()
         }

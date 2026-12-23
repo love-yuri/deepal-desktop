@@ -506,5 +506,20 @@ JNIEXPORT void JNICALL Java_dev_deepal_desktop_Native_postFrame(
   });
 }
 
+/** 虚拟屏输出尺寸可能大于卡片；原生按可见区域裁剪绘制并映射触摸。 */
+JNIEXPORT void JNICALL Java_dev_deepal_desktop_Native_cardViewport(
+  JNIEnv *,
+  jobject,
+  const jint slot,
+  const jint display_width,
+  const jint display_height,
+  const jint visible_width,
+  const jint visible_height
+) {
+  yuri::ui::dispatcher.post([=] {
+    deepal::DisplayCard::viewport(slot, display_width, display_height, visible_width, visible_height);
+  });
+}
+
 } // extern "C"
 #endif

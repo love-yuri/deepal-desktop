@@ -1,8 +1,11 @@
 package dev.deepal.desktop.shell
 
-/** 原厂导航锁定横屏。窄卡保留实际宽度，输出取能维持横屏的最大偶数高度。 */
-internal fun cardOutputHeight(width: Int, height: Int, factoryNavigation: Boolean): Int =
-    if (factoryNavigation && width in 3..height) (width - 1) and -2 else height
+/** 原厂导航分屏状态把内容容器右边距固定为 1692px；补回这段右边距并加上卡片宽度作为输出宽度。 */
+private const val kNavigationSplitRightMargin = 1692
+
+/** 原厂导航锁定横屏。窄卡按卡片宽度加 1692px 输出，减掉右边距后内容正好铺满卡片；其余情况按卡片尺寸输出。 */
+internal fun cardOutputWidth(width: Int, height: Int, factoryNavigation: Boolean): Int =
+    if (factoryNavigation && width in 1..height) width + kNavigationSplitRightMargin else width
 
 /** 每个稳定尺寸最多自动重建一次导航。弹层开关和动画中的临时隐藏不重置次数。 */
 internal class CardRecovery(private val navigation: Boolean) {

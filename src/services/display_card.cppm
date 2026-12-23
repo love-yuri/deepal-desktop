@@ -155,6 +155,8 @@ public:
     image_.reset();
     area_ = {};
     output_ = {};
+    display_size_ = {};
+    view_size_ = {};
     request_repaint();
   }
 
@@ -162,8 +164,17 @@ public:
    * @param canvas 目标画布，继承父级的缩放、裁剪和不透明度
    */
   void render(yuri::graphics::Canvas *canvas) override {
-    if (image_)
-      canvas->draw_image_rect(image_, yuri::graphics::Rect::make_xywh(x(), y(), width(), height()));
+    if (!image_) {
+      return;
+    }
+    const float scale_x = view_size_[0] > 0 && display_size_[0] > 0
+      ? static_cast<float>(display_size_[0]) / static_cast<float>(view_size_[0])
+      : 1.f;
+    const float scale_y = view_size_[1] > 0 && display_size_[1] > 0
+      ? static_cast<float>(display_size_[1]) / static_cast<float>(view_size_[1])
+      : 1.f;
+    canvas->draw_image_rect(image_, yuri::graphics::Rect::make_xywh(
+      x(), y(), width() * scale_x, height() * scale_y));
   }
 
   /**
@@ -185,7 +196,9 @@ public:
       area_ = {};
       const jvalue args[] = { { .i = slot_ }, { .i = next[0] }, { .i = next[1] },
                               { .z = static_cast<jboolean>(interactive) } };
-      if (!invoke_host("placeCard", "(IIIZ)Z", args)) return;
+      if (!invoke_host("placeCard", "(IIIZ)Z", args)) {
+        return;
+      }
       output_ = next;
     }
     area_ = interactive ? std::array { left, top, width, height } : std::array<int, 4> {};
@@ -223,6 +236,34 @@ public:
       stream->probe = true;
     }
     if (card->on_screen_) card->request_repaint();
+  }
+
+  /**
+   * 更新虚拟屏实际输出尺寸和卡片可见区域像素尺寸。
+   * @param slot 导航为 0，选中的应用为 1
+   * @param display_width 虚拟屏输出像素宽
+   * @param display_height 虚拟屏输出像素高
+   * @param visible_width 卡片可见像素宽
+   * @param visible_height 卡片可见像素高
+   */
+  static void viewport(int slot, int display_width, int display_height, int visible_width, int visible_height) {
+    if (slot < 0 || slot >= 2) {
+      return;
+    }
+    auto *card = cards_[slot];
+    if (!card) {
+      return;
+    }
+    const auto display = std::array { display_width, display_height };
+    const auto visible = std::array { visible_width, visible_height };
+    if (card->display_size_ == display && card->view_size_ == visible) {
+      return;
+    }
+    card->display_size_ = display;
+    card->view_size_ = visible;
+    if (card->on_screen_) {
+      card->request_repaint();
+    }
   }
 
 private:
@@ -333,6 +374,8 @@ private:
   bool on_screen_ = false;
   std::array<int, 4> area_ {};
   std::array<int, 3> output_ {}; // 虚拟屏宽高和输入开关，独立于动画每帧的几何变化
+  std::array<int, 2> display_size_ {}; // 虚拟屏实际输出像素尺寸
+  std::array<int, 2> view_size_ {};    // 卡片实际可见区域像素尺寸
   std::shared_ptr<CardStream> stream_;
   ImagePtr image_;
   static inline DisplayCard *cards_[2] {};
