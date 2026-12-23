@@ -161,9 +161,15 @@ class DesktopActivity : NativeActivity() {
         activityViews.onDesktopTopChanged(isTopResumedActivity)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) DesktopSettings.reapplyWindow(this)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         syncNavigationBar(newConfig)
+        DesktopSettings.reapplyWindow(this)
         // 日夜、字体缩放和动画开关在这里推送给 native，不需要每秒查询。
         Services.onConfigurationChanged(this)
         window.decorView.post { updateGestureExclusion() }
@@ -188,6 +194,7 @@ class DesktopActivity : NativeActivity() {
 
     override fun onResume() {
         super.onResume()
+        DesktopSettings.reapplyWindow(this)
         Services.onResume()
     }
 

@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Window
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import dev.deepal.desktop.Native
 import dev.deepal.desktop.core.Channel
@@ -89,7 +90,7 @@ internal object DesktopSettings {
      * 从而跳过非 P 挡强制显示 TopCarSystemBar 的逻辑；不依赖 persist.wt.feature.hide_statusbar。
      */
     fun prepareWindow(activity: Activity) {
-        if (Build.MODEL != "C518") {
+        if (!Build.MODEL.startsWith("C518", ignoreCase = true)) {
             return
         }
         val attrs = activity.window.attributes
@@ -188,6 +189,15 @@ internal object DesktopSettings {
         }
     }
 
+    /** Activity 回到前台或系统配置变化后重新隐藏车机导航/空调系统栏。 */
+    fun reapplyWindow(activity: Activity) {
+        val visible = prefs(activity).getBoolean(kSystemStatusBar, false)
+        activity.runOnUiThread {
+            if (activity.isDestroyed) return@runOnUiThread
+            applySystemStatusBar(activity.window, visible)
+        }
+    }
+
     /** 切换导航引导条：关闭发送隐藏广播，开启发送显示广播。 */
     fun setGuideBar(activity: Activity, visible: Boolean) {
         prefs(activity).edit().putBoolean(kGuideBar, visible).apply()
@@ -283,13 +293,18 @@ internal object DesktopSettings {
 
     private fun applySystemStatusBar(window: Window, visible: Boolean) {
         val fullscreen = WindowManager.LayoutParams.FLAG_FULLSCREEN
+        window.setDecorFitsSystemWindows(false)
+        val controller = window.insetsController
+        controller?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (visible) {
             window.clearFlags(fullscreen)
-            window.insetsController?.show(WindowInsets.Type.statusBars())
+            controller?.show(WindowInsets.Type.statusBars())
         } else {
             window.addFlags(fullscreen)
-            window.insetsController?.hide(WindowInsets.Type.statusBars())
+            controller?.hide(WindowInsets.Type.statusBars())
         }
+        // 车机底部空调栏由导航系统栏承载，不能只设置导航栏颜色，否则仍会覆盖桌面。
+        controller?.hide(WindowInsets.Type.navigationBars())
     }
 
     private fun sendDynamic(activity: Activity, status: String) {
