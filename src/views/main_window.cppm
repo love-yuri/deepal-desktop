@@ -77,13 +77,13 @@ private:
   /** 打开系统音乐应用；没有可打开的应用时显示全部应用。 */
   void open_music_app() const;
 
-  Widget *root_ = nullptr;             // 设计坐标下的主界面根节点
-  Deck *deck_ = nullptr;               // 分屏区
-  DropModal *controls_ = nullptr; // 控制面板弹层
-  DropModal *layout_ = nullptr;   // 分屏布局弹层
-  ControlSheets *sheets_ = nullptr;    // 控制面板内容
+  Widget *root_ = nullptr;                // 设计坐标下的主界面根节点
+  Deck *deck_ = nullptr;                  // 分屏区
+  DropModal *controls_ = nullptr;         // 控制面板弹层
+  DropModal *layout_ = nullptr;           // 分屏布局弹层
+  ControlSheets *sheets_ = nullptr;       // 控制面板内容
   SettingsPage *settings_page_ = nullptr; // 设置页
-  StatusBar *status_ = nullptr;        // 顶部状态栏
+  StatusBar *status_ = nullptr;           // 顶部状态栏
 };
 
 } // namespace deepal
@@ -98,14 +98,7 @@ MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop")
     dsl::Image().source(appearance().dark.map([](const bool dark) {
       return image(dark ? "halo-dark" : "halo-light");
     })),
-    dsl::Component<Deck>()
-      .visible(!shell().settings)
-      .margin(Insets(0, kTopBarHeight, 0, kDockHeight))
-      .ref(deck_),
-    dsl::Component<SettingsPage>()
-      .visible(shell().settings)
-      .margin(Insets(0, kTopBarHeight, 0, kDockHeight))
-      .ref(settings_page_),
+    dsl::Component<Deck>().margin(Insets(0, kTopBarHeight, 0, kDockHeight)).ref(deck_),
     dsl::Component<StatusBar>()
       .height(kTopBarHeight)
       .valignment(layout::VerticalAlignment::Top)
@@ -113,7 +106,11 @@ MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop")
     dsl::Component<Dock>()
       .visible(true)
       .height(kDockHeight)
-      .valignment(layout::VerticalAlignment::Bottom)
+      .valignment(layout::VerticalAlignment::Bottom),
+    // 设置页最后绘制，图标放大时才能盖住底栏入口；页面内容仍限制在顶栏与底栏之间。
+    dsl::Component<SettingsPage>()
+      .margin(Insets(0, kTopBarHeight, 0, kDockHeight))
+      .ref(settings_page_)
   );
 #ifdef _WIN32
   // Windows 预览缩放绘制
@@ -129,19 +126,23 @@ MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop")
     .mount(&content());
 #else
   // 车机内容区就是 2560×1440，直接按物理像素布局和绘制。
-  std::move(root).mount(&content());
+  // 用外层叠层包住界面根节点，使它成为窗口内容区的子控件：两个模态弹层按不同锚点区分。
+  dsl::Layers()(std::move(root)).mount(&content());
 #endif
+
+  // 设置页完全展开后隐藏下层分屏；关闭动画开始前先露出分屏，让页面沿原路径收回。
+  bind(settings_page_->covering, [this](const bool covered) {
+    deck_->set_visible(!covered);
+  });
 
   dsl::Popup(shell().modal)
     .placement(Placement::Cover)
     .modal()
     .dismiss_on_escape()
     .dismiss_on_focus_lost()
-    .content(
-      dsl::Component<DropModal>().ref(controls_).configure([this](DropModal &view) {
-        view.mount(shell().modal, dsl::Component<ControlSheets>().center().ref(sheets_).take());
-      })
-    )
+    .content(dsl::Component<DropModal>().ref(controls_).configure([this](DropModal &view) {
+      view.mount(shell().modal, dsl::Component<ControlSheets>().center().ref(sheets_).take());
+    }))
     .install(content());
   dsl::mount_into(*root_, capsule(deck_->hint, false))->set_hit_test_mode(HitTestMode::Ignore);
 #ifdef __ANDROID__
