@@ -482,10 +482,15 @@ function New-Apk {
   $adbLib = Join-Path $Root "android\third_party\adb\$Abi\libadb.so"
   if (-not (Test-Path $adbLib)) { throw "Local ADB binary not found for $Abi : $adbLib" }
   $prebuiltDir = Get-ChildItem (Join-Path $Ndk "toolchains\llvm\prebuilt") -Directory | Select-Object -First 1
-  $llvmStrip = Join-Path $prebuiltDir.FullName "bin\llvm-strip.exe"
-  if (Test-Path $llvmStrip) {
-    Invoke-External $llvmStrip @("--strip-unneeded", $packagedSo)
+  $llvmStripCandidates = @(
+    (Join-Path $prebuiltDir.FullName "bin\llvm-strip.exe"),
+    (Join-Path $prebuiltDir.FullName "bin\llvm-objcopy.exe")
+  )
+  $llvmStrip = $llvmStripCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if ([string]::IsNullOrEmpty($llvmStrip)) {
+    throw "LLVM strip tool not found; refusing to package native debug symbols."
   }
+  Invoke-External $llvmStrip @("--strip-unneeded", $packagedSo)
 
   $activityJar = Join-Path $PkgDir "activity.jar"
   if (Test-Path $activityJar) { Remove-Item $activityJar -Force }
