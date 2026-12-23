@@ -31,7 +31,8 @@ Dock::Dock(Widget *parent) : Widget(parent) {
     return tap(std::move(click), icon(name, size, 0xff171834, 0xfff4f7ff).center()).fixed_size(88, 88).vcenter();
   };
   const auto app = [](const std::string_view name, std::function<void()> click) {
-    return tap(std::move(click), icon(name, 96, 0xff171834, 0xfff4f7ff).radius(26)).fixed_size(96, 96).vcenter();
+    return tap(std::move(click), icon(name, kDockAppSize, 0xff171834, 0xfff4f7ff).radius(kDockAppRadius))
+      .fixed_size(kDockAppSize, kDockAppSize).vcenter();
   };
   const auto divider = [] { return dsl::Border().background(tone(0x1f1c3047, 0x33dceaff)).fixed_size(2, 60).vcenter(); };
   const auto climate = [] { shell().open(Sheet::Climate); };
@@ -68,11 +69,11 @@ Dock::Dock(Widget *parent) : Widget(parent) {
       key("seat", seats), key("fan", climate)
     ),
     dsl::VBox(),
-    dsl::HBox(54).flex(0)(
+    dsl::HBox(kDockAppGap).flex(0)(
       app("performance", [] { shell().performance = !shell().performance.get(); }),
       app("mapApp", [] { shell().request(ShellAction::OpenMap); }),
       app("musicApp", [] { shell().request(ShellAction::OpenMusic); }),
-      app("settings", [] { shell().settings = true; }),
+      app("settings", [] { shell().settings = !shell().settings.get(); }),
       app("apps", [] { shell().open(Sheet::Apps); })
     ),
     dsl::VBox(),

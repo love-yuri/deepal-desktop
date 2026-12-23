@@ -163,7 +163,165 @@ const titles = {
 };
 const body = find('#sheetBody');
 const mainView = find('main');
+const settingsLayer = find('#settingsLayer');
 const settingsPage = find('#settingsPage');
+const settingsDropBody = find('#settingsDropBody');
+const settingsDropTail = find('#settingsDropTail');
+const settingsDropPath = find('#settingsDropTailPath');
+const settingsScrim = find('#settingsScrim');
+const settingsButton = find("[data-open='settings']");
+const settingsButtonIcon = settingsButton.querySelector('i');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+const settingsClamp = value => Math.min(1, Math.max(0, value));
+const settingsSmooth = value => {
+  const t = settingsClamp(value);
+  return t * t * (3 - 2 * t);
+};
+const settingsRange = (start, end, progress) => settingsSmooth((progress - start) / (end - start));
+const settingsMix = (from, to, t) => from + (to - from) * t;
+
+let settingsOpen = false;
+let settingsProgress = 0;
+let settingsFrame = 0;
+let settingsGeometry = null;
+
+function settingsGeometryNow() {
+  const style = getComputedStyle(cockpit);
+  const width = parseFloat(style.getPropertyValue('--width'));
+  const height = parseFloat(style.getPropertyValue('--height'));
+  const status = parseFloat(style.getPropertyValue('--status'));
+  const dock = parseFloat(style.getPropertyValue('--dock'));
+  const cockpitBounds = cockpit.getBoundingClientRect();
+  const scale = cockpitBounds.width / width;
+  const iconBounds = settingsButtonIcon.getBoundingClientRect();
+  const centerX = (iconBounds.left + iconBounds.width / 2 - cockpitBounds.left) / scale;
+  const centerY = (iconBounds.top + iconBounds.height / 2 - cockpitBounds.top) / scale;
+  settingsDropTail.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  return {
+    icon: { centerX, centerY },
+    page: { left: 0, top: status, width, height: height - status - dock },
+  };
+}
+
+function renderSettings(progress) {
+  const p = settingsClamp(progress);
+  if (p <= 0 && !settingsOpen) {
+    settingsScrim.style.opacity = '0';
+    settingsPage.style.opacity = '0';
+    settingsDropBody.style.opacity = '0';
+    settingsDropTail.style.display = 'none';
+    return;
+  }
+  if (!settingsGeometry) settingsGeometry = settingsGeometryNow();
+  const { icon, page } = settingsGeometry;
+  const target = { x: page.left + page.width / 2, y: page.top + page.height / 2 };
+  const offset = {
+    x: (target.x - icon.centerX) * settingsRange(.05, .92, p),
+    y: (target.y - icon.centerY) * settingsRange(.05, .92, p),
+  };
+  const center = { x: icon.centerX + offset.x, y: icon.centerY + offset.y };
+  const drop = 24 * settingsRange(0, .12, p) + 56 * settingsRange(.08, .46, p);
+  const spread = settingsRange(.3, 1, p);
+  const w = settingsMix(2 * drop, page.width, spread);
+  const h = settingsMix(2 * drop, page.height, spread);
+  const radius = settingsMix(Math.min(w, h) / 2, 0, settingsRange(.4, 1, p));
+  const content = settingsRange(.52, .86, p);
+  const dim = settingsRange(0, .85, p);
+  const reach = Math.hypot(offset.x, offset.y) * (1 - settingsRange(.18, .58, p));
+
+  settingsLayer.hidden = false;
+  settingsScrim.style.opacity = String((66 / 255) * dim);
+  settingsDropBody.style.opacity = '1';
+  settingsDropBody.style.left = `${center.x - w / 2}px`;
+  settingsDropBody.style.top = `${center.y - h / 2}px`;
+  settingsDropBody.style.width = `${w}px`;
+  settingsDropBody.style.height = `${h}px`;
+  settingsDropBody.style.borderRadius = `${radius}px`;
+  settingsPage.style.opacity = String(content);
+  settingsPage.style.transform =
+    `translate(${w / 2 - (page.width / 2) * spread}px, ${h / 2 - (page.height / 2) * spread}px) scale(${spread})`;
+  settingsPage.style.pointerEvents = settingsOpen && p >= .999 ? 'auto' : 'none';
+
+  if (reach > drop) {
+    const tip = Math.min(18, drop * .5, reach - drop);
+    const neck = (reach + drop) * .5;
+    const path =
+      `M0 ${-drop}` +
+      `C${-drop} ${-drop} ${-neck} ${-tip} ${-reach} ${-tip}` +
+      `C${-reach - 1.33 * tip} ${-tip} ${-reach - 1.33 * tip} ${tip} ${-reach} ${tip}` +
+      `C${-neck} ${tip} ${-drop} ${drop} 0 ${drop}Z`;
+    settingsDropPath.setAttribute('d', path);
+    const angle = Math.atan2(offset.y, offset.x) * 180 / Math.PI;
+    settingsDropPath.setAttribute('transform', `translate(${center.x} ${center.y}) rotate(${angle})`);
+    settingsDropTail.style.display = '';
+  } else {
+    settingsDropPath.removeAttribute('d');
+    settingsDropTail.style.display = 'none';
+  }
+}
+
+function finishSettings() {
+  if (settingsFrame) cancelAnimationFrame(settingsFrame);
+  settingsFrame = 0;
+  settingsProgress = 0;
+  settingsLayer.hidden = true;
+  settingsLayer.inert = true;
+  settingsDropBody.style.opacity = '0';
+  settingsDropTail.style.display = 'none';
+  settingsDropPath.removeAttribute('d');
+  settingsPage.style.opacity = '0';
+  settingsPage.style.transform = 'scale(1)';
+  settingsPage.style.pointerEvents = 'none';
+  settingsScrim.style.opacity = '0';
+  mainView.inert = false;
+  mainView.classList.remove('settings-open');
+}
+
+function setSettingsOpen(open) {
+  if (open === settingsOpen) return;
+  settingsOpen = open;
+  mainView.classList.toggle('settings-open', open);
+  mainView.inert = true;
+  settingsGeometry = settingsGeometryNow();
+  const from = settingsProgress;
+  const to = open ? 1 : 0;
+  if (settingsFrame) cancelAnimationFrame(settingsFrame);
+  settingsFrame = 0;
+  if (reduceMotion.matches || Math.abs(from - to) < .0001) {
+    if (open) {
+      settingsProgress = 1;
+      renderSettings(1);
+      settingsLayer.inert = false;
+    } else {
+      finishSettings();
+    }
+    return;
+  }
+  settingsLayer.hidden = false;
+  settingsLayer.inert = false;
+  renderSettings(from);
+  const started = performance.now();
+  const duration = 210 * Math.abs(to - from);
+  const tick = now => {
+    const t = Math.min(1, (now - started) / duration);
+    settingsProgress = settingsMix(from, to, t);
+    renderSettings(settingsProgress);
+    if (t < 1) {
+      settingsFrame = requestAnimationFrame(tick);
+      return;
+    }
+    settingsFrame = 0;
+    settingsProgress = to;
+    if (open) {
+      renderSettings(1);
+      settingsLayer.inert = false;
+    } else {
+      finishSettings();
+    }
+  };
+  settingsFrame = requestAnimationFrame(tick);
+}
 
 function syncDesktopSetting(button, enabled) {
   button.ariaPressed = String(enabled);
@@ -171,14 +329,12 @@ function syncDesktopSetting(button, enabled) {
 }
 
 function closeSettings() {
-  mainView.classList.remove('settings-open');
-  settingsPage.hidden = true;
+  setSettingsOpen(false);
 }
 
 function openSettings() {
   sheet.close();
-  mainView.classList.add('settings-open');
-  settingsPage.hidden = false;
+  setSettingsOpen(true);
 }
 
 settingsPage.querySelectorAll('.settings-row').forEach(button => {
@@ -258,7 +414,8 @@ function wifiSheet() {
 
 function openSheet(name) {
   if (name === 'settings') {
-    openSettings();
+    if (settingsOpen) closeSettings();
+    else openSettings();
     return;
   }
   closeSettings();
@@ -316,7 +473,7 @@ monitorButton.onclick = () => showMonitor(monitor.hidden);
 monitor.querySelector('button').onclick = () => showMonitor(false);
 window.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
-  if (mainView.classList.contains('settings-open')) closeSettings();
+  if (settingsOpen) closeSettings();
   else if (!sheet.open) showMonitor(false);
 });
 monitor.onpointerdown = event => {

@@ -14,7 +14,7 @@ inline constexpr std::chrono::seconds kWifiConnectTimeout { 35 };  // 发出连�
 
 // 动画时长，单位 ms
 inline constexpr float kPressScaleDuration = 160.f; // 按钮按压缩放
-inline constexpr float kModalDuration = 210.f;      // 弹层水滴展开或收起的单位时长
+inline constexpr float kModalDuration = 210.f;      // 弹层与设置页水滴展开或收起的单位时长
 inline constexpr float kSettleDuration = 460.f;     // 卡片吸附到新布局
 inline constexpr float kSlideDuration = 420.f;      // 换位时其他卡片的滑移
 inline constexpr float kSnapDurationMin = 220.f;    // 应用分页吸附的最短时长

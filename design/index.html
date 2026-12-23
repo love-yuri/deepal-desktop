@@ -104,7 +104,15 @@
           <button data-open='queue' aria-label='播放队列'><i data-icon='queue'></i></button>
         </div>
       </section>
-      <section id='settingsPage' class='settings-page' aria-label='设置' hidden>
+      <button class='splitter' aria-label='调整左侧分屏'></button>
+      <button class='splitter' aria-label='调整右侧分屏'></button>
+      <output id='splitHint' hidden></output>
+    </main>
+    <div id='settingsLayer' hidden inert>
+      <div id='settingsScrim'></div>
+      <svg id='settingsDropTail' aria-hidden='true'><path id='settingsDropTailPath'></path></svg>
+      <div id='settingsDropBody'>
+      <section id='settingsPage' class='settings-page' aria-label='设置'>
         <aside class='settings-sidebar'>
           <div class='settings-sidebar-head'>
             <button class='settings-back' aria-label='返回桌面'><i data-icon='left'></i></button>
@@ -153,10 +161,8 @@
           </div>
         </div>
       </section>
-      <button class='splitter' aria-label='调整左侧分屏'></button>
-      <button class='splitter' aria-label='调整右侧分屏'></button>
-      <output id='splitHint' hidden></output>
-    </main>
+      </div>
+    </div>
     <aside id='monitor' aria-label='性能监控' hidden>
       <div><strong>性能监控</strong><button aria-label='关闭性能监控'><i data-icon='close'></i></button></div>
       <dl>

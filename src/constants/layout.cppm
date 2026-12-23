@@ -11,6 +11,10 @@ inline constexpr float kDesignHeight = 1440.f;
 // 主窗分区，从上到下：状态栏、分屏区、启动栏
 inline constexpr float kTopBarHeight = 94.f;  // 顶部状态栏高度
 inline constexpr float kDockHeight = 162.f;   // 底部常驻启动栏高度
+inline constexpr float kDockAppSize = 96.f;   // 底栏应用图标的可见边长
+inline constexpr float kDockAppGap = 54.f;    // 底栏应用图标间距
+inline constexpr float kDockAppRadius = 26.f; // 底栏应用图标圆角
+inline constexpr float kDockSettingsOffset = kDockAppSize + kDockAppGap; // 设置图标中心相对底栏中心的横向偏移
 
 // 分屏卡片
 inline constexpr float kOuterMargin = 32.f;   // 卡片到内容区左右边缘的距离
