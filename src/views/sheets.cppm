@@ -472,7 +472,10 @@ bool AppsPager::on_mouse_release(const MouseButton button, const float x, const 
   const int last_page = static_cast<int>(pages_.size()) - 1;
   // 没有拖动时只按当前显示位置就近吸附（例如按下打断了吸附动画）；拖动时才计入惯性。
   const float projected = dragged ? drag_raw_ + drag_velocity_ * 0.32f : position_;
-  const int target = std::clamp(static_cast<int>(std::lround(projected)), 0, last_page);
+  const int first_allowed = std::max(0, current_ - 1); // 本次手势最多向前翻一页
+  const int last_allowed = std::min(last_page, current_ + 1); // 本次手势最多向后翻一页
+  const int target =
+    std::clamp(static_cast<int>(std::lround(projected)), first_allowed, last_allowed);
   const bool changed = target != current_;
   current_ = target;
   if (changed && page_changed_) page_changed_(current_);
