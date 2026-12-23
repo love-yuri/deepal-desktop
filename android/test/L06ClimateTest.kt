@@ -1,6 +1,8 @@
 package dev.deepal.desktop
+import dev.deepal.desktop.hvac.L06Climate
+import dev.deepal.desktop.hvac.L06Hvac
+import dev.deepal.desktop.hvac.L06Hvac.*
 
-import dev.deepal.desktop.L06Hvac.*
 
 /** 只在 JVM 里模拟属性服务，不包含 Android 或实车调用。 */
 private class FakeHvac : L06Climate.Port {
@@ -19,7 +21,6 @@ private class FakeHvac : L06Climate.Port {
     override fun config(field: L06Hvac) = L06Hvac.entries
         .filter { it.id == field.id && it != absent }
         .associate { it.area to if (it == FAN) L06Climate.Limits(0, 7) else L06Climate.Limits(null, null) }
-    override fun read(field: L06Hvac) = values[field]
     override fun write(field: L06Hvac, value: Number): Int {
         writes += field to value
         if (securityError) throw SecurityException()
@@ -32,10 +33,20 @@ private class FakeHvac : L06Climate.Port {
 fun main() {
     val port = FakeHvac()
     val controller = L06Climate(port)
-    val values = IntArray(8)
-    fun sample(now: Long = 0) = controller.sampleInto(now, values)
+    val values = IntArray(8) { -1 }
+    fun sample(now: Long = 0): Int {
+        for ((field, value) in port.values) controller.update(values, field.id, field.area, value)
+        return controller.writable(now, values)
+    }
     fun set(field: L06Hvac, target: Int, now: Long = 0) = controller.set(field, target, now)
 
+    check(controller.writable(0, values) == 0)
+    controller.update(values, DRIVER.id, DRIVER.area, 24.5f)
+    check(controller.writable(0, values) == DRIVER.bit && values[PASSENGER.ordinal] == -1)
+    controller.update(values, PASSENGER.id, PASSENGER.area, 22f)
+    check(values[DRIVER.ordinal] == 49 && values[PASSENGER.ordinal] == 44)
+    controller.update(values, DRIVER.id, null, null)
+    check(values.all { it == -1 })
     check(sample() == 255)
     check(values.contentEquals(intArrayOf(49, 46, 0, 0, 1, 1, 0, 2)))
     // 目标值直接换算为原厂写入类型，不依赖读回等待。
@@ -100,6 +111,5 @@ fun main() {
 
     port.online = false
     check(set(FRONT, 1) == "车辆未连接，未发送指令")
-    check(sample(60_000) == 0 && values.all { it == -1 })
     println("L06 climate OK")
 }

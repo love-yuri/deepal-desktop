@@ -9,9 +9,13 @@ import std;
 import yuri.core;
 import yuri.graphics;
 import yuri.ui;
-import deepal.android_host;
-import deepal.vehicle_data;
-import deepal.app_host;
+import deepal.app.platform;
+import deepal.services.appearance;
+
+// 常量随控件模块一起再导出：每个视图都导入控件模块，直接使用设计尺寸、令牌和时长。
+export import deepal.constants.layout;
+export import deepal.constants.style;
+export import deepal.constants.timing;
 
 namespace dsl = yuri::ui::dsl;
 using yuri::graphics::Color;
@@ -19,20 +23,11 @@ using yuri::graphics::ImagePtr;
 
 export namespace deepal {
 
-/** UI 线程共享状态，生命周期由应用注入容器管理。 */
-struct DesktopState {
-  yuri::ui::Property<float> text_scale { 1.f };   // 系统字体偏好
-  bool reduce_motion = false;                     // 尊重系统关闭动画的偏好
-  yuri::ui::Property<bool> dark { false };        // 当前主题
-  yuri::ui::Property<VehicleData> vehicle;        // 平台快照
-  yuri::ui::Property<bool> performance { false }; // 桌面性能浮窗
-  yuri::ui::Property<bool> modal { false };       // 控制栏弹层状态
-  std::function<void(const AppEntry &)> open_app; // 应用选择
-  std::function<void(std::string)> command;       // 桌面动作和短提示
-};
-
-/** 取得当前应用的座舱状态。 */
-DesktopState &desktop();
+/**
+ * 取得控件所在设计坐标到一个物理像素的比例。
+ * @param widget 已挂载到窗口的控件
+ */
+float render_scale(const yuri::ui::Widget &widget);
 
 /** 按系统触摸提示音设置播放一次点击音效；系统关闭提示音或静音系统流时由平台忽略。 */
 void click_sound();
@@ -50,7 +45,7 @@ ImagePtr image(std::string_view name, Color tint = 0xffffffffu);
  * @param night 夜间颜色
  */
 auto tone(const Color day, const Color night) {
-  return desktop().dark.map([day, night](const bool dark) {
+  return appearance().dark.map([day, night](const bool dark) {
     return dark ? night : day;
   });
 }
@@ -99,16 +94,17 @@ auto label(
   const bool bold = false
 ) {
   const auto initial = [&] {
-    if constexpr (yuri::ui::Observable<Text>)
+    if constexpr (yuri::ui::Observable<Text>) {
       return std::string(text.get());
-    else
+    } else {
       return std::string(text);
+    }
   }();
   const bool latin = !yuri::ui::Observable<Text> && !initial.empty()
                      && std::ranges::all_of(initial, [](const unsigned char value) {
                           return value < 128;
                         });
-  const auto scaled = desktop().text_scale.map([size](const float scale) {
+  const auto scaled = appearance().text_scale.map([size](const float scale) {
     // 车机固定宽度下优先放大较小的说明文字，留足 3 位数值和单位的空间。
     const float limit = size <= 28 ? 1.2f : size <= 34 ? 1.15f : size <= 44 ? 1.1f : 1.f;
     return size * std::clamp(scale, 1.f, limit);
@@ -129,18 +125,24 @@ auto label(
  */
 template <typename Text, typename ColorSource>
   requires yuri::ui::Observable<ColorSource>
-auto label_colored(const Text &text, const float size, const ColorSource &color, const bool bold = false) {
+auto label_colored(
+  const Text &text,
+  const float size,
+  const ColorSource &color,
+  const bool bold = false
+) {
   const auto initial = [&] {
-    if constexpr (yuri::ui::Observable<Text>)
+    if constexpr (yuri::ui::Observable<Text>) {
       return std::string(text.get());
-    else
+    } else {
       return std::string(text);
+    }
   }();
   const bool latin = !yuri::ui::Observable<Text> && !initial.empty()
                      && std::ranges::all_of(initial, [](const unsigned char value) {
                           return value < 128;
                         });
-  const auto scaled = desktop().text_scale.map([size](const float scale) {
+  const auto scaled = appearance().text_scale.map([size](const float scale) {
     const float limit = size <= 28 ? 1.2f : size <= 34 ? 1.15f : size <= 44 ? 1.1f : 1.f;
     return size * std::clamp(scale, 1.f, limit);
   });
@@ -151,17 +153,8 @@ auto label_colored(const Text &text, const float size, const ColorSource &color,
     .content_align(yuri::ui::layout::Alignment::Center);
 }
 
-/** 日夜令牌沿用 design/tokens.css；文字与图标分别取强调文字色和强调色。 */
+/** 随主题切换的表面、填充与分隔线颜色；固定令牌见 deepal.constants.style。 */
 namespace style {
-
-constexpr Color kInk = 0xff171834, kInkDark = 0xfff4f7ff;
-constexpr Color kSecondary = 0xff475364, kSecondaryDark = 0xffc6d1df;
-constexpr Color kLink = 0xff104ea6, kLinkDark = 0xff9bceff;
-constexpr Color kPrimary = 0xff115fcc;
-constexpr Color kSurface = 0xffffffff, kSurfaceDark = 0xff222428;
-constexpr float kSheetRadius = 42.f;
-constexpr float kHit = 88.f;
-constexpr float kTitle = 44.f, kBody = 32.f, kCaption = 26.f;
 
 auto surface() {
   return tone(kSurface, kSurfaceDark);
@@ -204,7 +197,9 @@ auto tap(
     .content(std::forward<Child>(child))
     .on_click([click = std::move(click)] {
       click_sound();
-      if (click) click();
+      if (click) {
+        click();
+      }
     });
 }
 
@@ -213,7 +208,7 @@ template <dsl::Buildable Child>
 auto backdrop(std::function<void()> dismiss, Child &&mask) {
   const auto &plain = touch_style().normal;
   return dsl::Button("")
-    .style({ plain, plain, plain, plain })
+    .style({ .normal = plain, .hovered = plain, .pressed = plain, .disabled = plain })
     .content(std::forward<Child>(mask))
     .on_click(std::move(dismiss));
 }
@@ -239,16 +234,21 @@ inline auto panel_entry(
   );
 }
 
-/** 统一浮层关闭按钮；可见圆片小于触摸范围。 */
-inline auto close_button(std::function<void()> close) {
+/** 圆形图标按钮：可见底片小于触控范围，用于浮层关闭和设置页返回。 */
+inline auto circle_button(std::string_view symbol, std::function<void()> click) {
   return tap(
-           std::move(close),
-           dsl::Border().fixed_size(72, 72).center().radius(36).background(style::fill())(
-             icon("close", 38, style::kInk, style::kInkDark).center()
-           ),
-           44.f
+    std::move(click),
+    dsl::Border().fixed_size(72, 72).center().radius(36).background(style::fill())(
+      icon(symbol, 38, style::kInk, style::kInkDark).center()
+    ),
+    44.f
   )
     .fixed_size(style::kHit, style::kHit);
+}
+
+/** 统一浮层关闭按钮；可见圆片小于触摸范围。 */
+inline auto close_button(std::function<void()> close) {
+  return circle_button("close", std::move(close));
 }
 
 /**
@@ -273,8 +273,14 @@ namespace deepal {
 
 using namespace yuri::graphics;
 
-DesktopState &desktop() {
-  return *yuri::injector->get_required_service<DesktopState>();
+float render_scale(const yuri::ui::Widget &widget) {
+  const auto &host = widget.window();
+  const auto origin = widget.map_from_ancestor(&host.content(), { 0.f, 0.f });
+  const auto step = widget.map_from_ancestor(&host.content(), { 1.f, 0.f });
+  const float design_per_logical = step.x - origin.x;
+  // 车机逻辑坐标与物理像素 1:1；Windows 预览经父级 ViewBox
+  // 映射为设计单位，再乘窗口内容缩放得到物理像素。
+  return design_per_logical > 0.f ? host.scale() / design_per_logical : host.scale();
 }
 
 void click_sound() {
@@ -316,21 +322,27 @@ Font desktop_font(const float size, const bool bold, const bool latin) {
 }
 
 ImagePtr image(const std::string_view path, const Color tint) {
-  static thread_local std::map<std::pair<std::string, Color>, ImagePtr> cache; // 解码和着色结果
+  thread_local std::map<std::pair<std::string, Color>, ImagePtr> cache; // 解码和着色结果
   auto [entry, inserted] = cache.try_emplace(std::make_pair(std::string(path), tint));
   auto &result = entry->second;
-  if (!inserted) return result;
+  if (!inserted) {
+    return result;
+  }
   if (tint == 0xffffffffu) {
-    std::ifstream file(std::format("resources/{}.png", path), std::ios::binary | std::ios::ate);
-    if (file && file.tellg() > 0) {
-      std::string bytes(static_cast<std::size_t>(file.tellg()), '\0');
-      if (file.seekg(0).read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+    if (
+      std::ifstream file(std::format("resources/{}.png", path), std::ios::binary | std::ios::ate);
+      file && file.tellg() > 0) {
+      std::string bytes((file.tellg()), '\0');
+      if (file.seekg(0).read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
         result = Image::from_encoded(bytes);
+      }
     }
     return result;
   }
   const auto &source = image(path);
-  if (!source) return result;
+  if (!source) {
+    return result;
+  }
   const auto pixels = source->pixels();
   std::vector<std::uint8_t> buffer(pixels.size());
   for (std::size_t offset = 0; offset < pixels.size(); offset += 4) {
@@ -345,9 +357,11 @@ ImagePtr image(const std::string_view path, const Color tint) {
 
 dsl::ImageNode
 icon(const std::string_view name, const float size, const Color day, const Color night) {
-  auto source = desktop().dark.map([key = std::string(name), day, night](const bool dark) {
-    constexpr std::string_view kOriginal[] = { "music", "performance", "mapApp",  "musicApp", "phoneApp",
-                                               "settings", "sun", "camera", "profile", "compass" };
+  auto source = appearance().dark.map([key = std::string(name), day, night](const bool dark) {
+    constexpr std::string_view kOriginal[] = {
+      "music",    "performance", "mapApp", "musicApp", "phoneApp",
+      "settings", "sun",         "camera", "profile",  "compass"
+    };
     const bool alternative = dark && (key == "camera" || key == "compass");
     const auto color = std::ranges::contains(kOriginal, key) ? 0xffffffffu : dark ? night : day;
     return image("icons/" + key + (alternative ? "Dark" : ""), color);
@@ -361,7 +375,7 @@ dsl::ImageNode gradient(
   const Color night_top,
   const Color night_bottom
 ) {
-  return dsl::Image().source(desktop().dark.map([=](const bool dark) {
+  return dsl::Image().source(appearance().dark.map([=](const bool dark) {
     using yuri::ui::components::vertical_gradient;
     return dark ? vertical_gradient(night_top, night_bottom) :
                   vertical_gradient(day_top, day_bottom);

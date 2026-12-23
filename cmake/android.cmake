@@ -5,6 +5,11 @@ if(NOT ANDROID)
   return()
 endif()
 
+# Android 构建不需要 compile_commands.json；不导出可避免 IDE 把 NDK 的
+# android/libcxx/std.cppm 当作 std 模块来源，与 Windows/MSVC 的 std.ixx 冲突。
+set(CMAKE_EXPORT_COMPILE_COMMANDS OFF CACHE BOOL "" FORCE)
+set(CMAKE_EXPORT_COMPILE_COMMANDS OFF)
+
 set(DEEPAL_ANDROID_DEPS "${CMAKE_SOURCE_DIR}/build/android-deps/${ANDROID_ABI}/install"
     CACHE PATH "Android 第三方依赖安装前缀")
 if(NOT EXISTS "${DEEPAL_ANDROID_DEPS}/lib/libfreetype.a")

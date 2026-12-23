@@ -1,23 +1,34 @@
 package dev.deepal.desktop
 
-import android.animation.ValueAnimator
 import android.app.NativeActivity
-import android.content.res.Configuration
 import android.content.ComponentName
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Bundle
 import android.provider.Settings
-import java.io.ByteArrayOutputStream
 import android.system.Os
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import dev.deepal.desktop.core.Appearance
+import dev.deepal.desktop.core.Channel
+import dev.deepal.desktop.core.Services
+import dev.deepal.desktop.core.ShellKey
+import dev.deepal.desktop.hvac.HvacService
+import dev.deepal.desktop.media.MediaService
+import dev.deepal.desktop.seat.SeatService
+import dev.deepal.desktop.shell.ActivityViews
+import dev.deepal.desktop.shell.AppHost
+import dev.deepal.desktop.shell.DesktopSettings
+import dev.deepal.desktop.shell.LocalAdb
+import dev.deepal.desktop.vehicle.VehicleService
+import dev.deepal.desktop.wifi.WifiService
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
@@ -28,19 +39,25 @@ private const val kStatusBarDesignHeight = 94
 private const val kDisableSystemBarsAction = "com.tinnove.globalactions.ACTION_DISABLE_SYSTEM_BARS"
 private const val kEnableSystemBarsAction = "com.tinnove.globalactions.ACTION_ENABLE_SYSTEM_BARS"
 
-/** 原生桌面宿主。Android 只负责生命周期、平台窗口和服务。 */
+/**
+ * 原生桌面的 Android 宿主。Android 只负责生命周期、平台窗口和系统服务入口；
+ * 各领域的数据读取与上报在对应的服务里，这里不保存任何车辆或媒体状态。
+ */
 class DesktopActivity : NativeActivity() {
-    private val closeOverlay = OnBackInvokedCallback { dismissOverlay() }
+    private val closeOverlay = OnBackInvokedCallback {
+        // 返回键是一次事件而不是状态：请求 native 关闭最上层的弹层或浮窗。
+        Native.publishInt(Channel.SHELL, ShellKey.BACK, 0)
+    }
     private val gestureExclusionLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGestureExclusion() }
     private val systemBarGuards = AtomicInteger(0)
     private var intercepting = false
-    private val status by lazy { StatusSignals(this) }
     internal val activityViews = ActivityViews(this)
     private val apps by lazy { AppHost(this) }
     private val clickAudio by lazy { getSystemService(AudioManager::class.java) }
 
-    /** 在加载原生库之前准备资源目录。 */
+    /** 在加载原生库之前准备资源目录和窗口标识。 */
     override fun onCreate(savedInstanceState: Bundle?) {
+        DesktopSettings.prepareWindow(this)
         Os.setenv("YURI_FILES_DIR", filesDir.absolutePath, true)
         val stamp = File(filesDir, "resources.version")
         val version = File(applicationInfo.sourceDir).lastModified().toString()
@@ -50,15 +67,15 @@ class DesktopActivity : NativeActivity() {
         }
         System.loadLibrary("deepal_desktop")
         super.onCreate(savedInstanceState)
+        DesktopSettings.prepareWindow(this)
+        // 桌面固定按整屏布局，系统栏只覆盖内容区，不参与内容区尺寸计算。
+        window.setDecorFitsSystemWindows(false)
         syncNavigationBar(resources.configuration)
         window.decorView.addOnLayoutChangeListener(gestureExclusionLayout)
         window.decorView.post { updateGestureExclusion() }
         // 首帧稳定后再预热本机 ADB，避免和原生桌面初始化抢资源。
         window.decorView.postDelayed({ if (!isDestroyed) LocalAdb.warmUp(this) }, 1500)
-        VehicleData.start(this)
-        Climate.start(this)
-        WifiController.start(this)
-        AndroidMedia.start(this)
+        Services.start(this)
     }
 
     /** 保留 assets 的目录层次。 */
@@ -81,8 +98,6 @@ class DesktopActivity : NativeActivity() {
         return true
     }
 
-    external fun cardFrame(slot: Int, token: Long, texture: android.graphics.SurfaceTexture?, event: Int)
-
     fun cardSample(token: Long, status: Int): Boolean {
         runOnUiThread { if (!isDestroyed) activityViews.sample(token, status) }
         return true
@@ -95,8 +110,35 @@ class DesktopActivity : NativeActivity() {
     /** 用户主动打开独立地图任务。 */
     fun launchMap(): Boolean = activityViews.launch(ActivityViews.NAVIGATION)
 
-    /** 向原生侧报告实际首帧或窗口移除事件。 */
-    external fun setMapEmbedded(value: Boolean)
+    /** native 侧初始化完成：各服务重发当前状态。 */
+    fun onNativeReady(): Boolean {
+        Services.onNativeReady(this)
+        return true
+    }
+
+    /** 原生窗口建立后应用设置页保存的系统状态栏状态。 */
+    fun applyDesktopSettings(): Boolean {
+        DesktopSettings.apply(this)
+        return true
+    }
+
+    /** 设置页切换导航引导条。 */
+    fun setGuideBar(visible: Boolean): Boolean {
+        DesktopSettings.setGuideBar(this, visible)
+        return true
+    }
+
+    /** 设置页切换系统状态栏。 */
+    fun setSystemStatusBar(visible: Boolean): Boolean {
+        DesktopSettings.setSystemStatusBar(this, visible)
+        return true
+    }
+
+    /** 设置页切换原厂车速悬浮控件。 */
+    fun setSpeedOverlay(visible: Boolean): Boolean {
+        DesktopSettings.setSpeedOverlay(this, visible)
+        return true
+    }
 
     /** 性能浮窗可响应桌面返回键，只有模态面板需要取回内嵌应用焦点。 */
     fun interceptBack(enabled: Boolean, modal: Boolean): Boolean {
@@ -114,8 +156,6 @@ class DesktopActivity : NativeActivity() {
         return true
     }
 
-    private external fun dismissOverlay()
-
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         activityViews.onDesktopTopChanged(isTopResumedActivity)
@@ -124,6 +164,8 @@ class DesktopActivity : NativeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         syncNavigationBar(newConfig)
+        // 日夜、字体缩放和动画开关在这里推送给 native，不需要每秒查询。
+        Services.onConfigurationChanged(this)
         window.decorView.post { updateGestureExclusion() }
     }
 
@@ -146,7 +188,7 @@ class DesktopActivity : NativeActivity() {
 
     override fun onResume() {
         super.onResume()
-        WifiController.resume()
+        Services.onResume()
     }
 
     override fun onPause() {
@@ -182,11 +224,8 @@ class DesktopActivity : NativeActivity() {
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
     }
 
-    fun appearance(): Int {
-        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        val scale = (resources.configuration.fontScale * 100).toInt()
-        return (scale shl 8) or (if (dark) 1 else 0) or (if (ValueAnimator.areAnimatorsEnabled()) 0 else 2)
-    }
+    /** native 启动时同步读取一次外观；之后的更新由 onConfigurationChanged 推送。 */
+    fun appearance(): Int = Appearance.flags(this)
 
     /** 按系统触摸提示音配置播放点击声；关闭提示音或静音系统流时由 AudioService 忽略。 */
     fun clickSound(): Boolean {
@@ -197,19 +236,13 @@ class DesktopActivity : NativeActivity() {
         }.getOrDefault(false)
     }
 
-    /** 由原厂空调页处理座椅设置，不在桌面上猜测座椅的加热状态。 */
-    fun openClimateSettings(): Boolean = runCatching {
-        startActivity(Intent().setClassName("com.wt.airconditioner", "com.wt.airconditioner.ui.activity.AirMainActivity"))
-        true
-    }.getOrDefault(false)
-
-    fun climateCommand(key: String, target: Int): Boolean = Climate.command(key, target)
+    fun climateCommand(key: String, target: Int): Boolean = HvacService.command(key, target)
 
     /** 音乐卡片的传输控制；只下发命令，结果以媒体会话回报为准。 */
-    fun mediaCommand(action: Int): Boolean = AndroidMedia.command(action)
+    fun mediaCommand(action: Int): Boolean = MediaService.command(action)
 
     /** 音乐卡片拖动进度条后的跳转请求。 */
-    fun mediaSeek(positionMs: Long): Boolean = AndroidMedia.seek(positionMs)
+    fun mediaSeek(positionMs: Long): Boolean = MediaService.seek(positionMs)
 
     /** 打开系统通知使用权设置，用户允许后桌面会重新读取正在播放的音乐。 */
     fun openMediaAccessSettings(): Boolean {
@@ -227,33 +260,34 @@ class DesktopActivity : NativeActivity() {
 
     /** 打开 Wi-Fi 面板或点按刷新时触发扫描。 */
     fun wifiScan(): Boolean {
-        WifiController.requestScan()
+        WifiService.requestScan()
         return true
     }
 
     /** 请求附近设备与定位权限，结果回到 Activity 后重新扫描。 */
     fun wifiRequestPermissions(): Boolean {
         runOnUiThread {
-            if (!isDestroyed) requestPermissions(WifiController.requiredPermissions(), kWifiPermissionRequest)
+            if (!isDestroyed) requestPermissions(WifiService.requiredPermissions(), kWifiPermissionRequest)
         }
         return true
     }
 
     /** 将面板中的口令交给系统网络请求；不记录也不回显密码。 */
     fun wifiConnect(ssid: ByteArray, security: Int, password: ByteArray, requestId: Int): Boolean {
-        WifiController.requestConnect(String(ssid, Charsets.UTF_8), security, String(password, Charsets.UTF_8), requestId)
+        WifiService.requestConnect(String(ssid, Charsets.UTF_8), security, String(password, Charsets.UTF_8), requestId)
         return true
     }
 
     /** 设备允许时尝试开启 Wi-Fi；拒绝时由快照返回提示。 */
     fun wifiEnable(): Boolean {
-        WifiController.requestEnable()
+        WifiService.requestEnable()
         return true
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == kWifiPermissionRequest) WifiController.onPermissionsResult()
+        if (requestCode == kWifiPermissionRequest) WifiService.onPermissionsResult()
+        VehicleService.onPermissionsResult(requestCode)
     }
 
     fun cardMemory(): Array<ByteArray> = activityViews.cardMemory()
@@ -267,7 +301,7 @@ class DesktopActivity : NativeActivity() {
         val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
         icon.setBounds(0, 0, bitmap.width, bitmap.height)
         icon.draw(Canvas(bitmap))
-        ByteArrayOutputStream().use {
+        java.io.ByteArrayOutputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             it.toByteArray()
         }
@@ -275,16 +309,15 @@ class DesktopActivity : NativeActivity() {
 
     fun selectApp(component: String): Boolean = apps.select(component)
     fun launchApp(): Boolean = apps.launch()
-    external fun setAppState(value: Int)
 
     override fun onStart() {
         super.onStart()
-        status.start()
+        Services.onStart(this)
         activityViews.resume()
     }
 
     override fun onStop() {
-        status.stop()
+        Services.onStop()
         activityViews.pause()
         super.onStop()
     }
@@ -295,10 +328,7 @@ class DesktopActivity : NativeActivity() {
         interceptBack(false, false)
         window.decorView.removeOnLayoutChangeListener(gestureExclusionLayout)
         activityViews.close()
-        Climate.stop()
-        VehicleData.stop()
-        WifiController.stop()
-        AndroidMedia.stop()
+        Services.stop()
         super.onDestroy()
     }
 }

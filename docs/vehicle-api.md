@@ -2,7 +2,14 @@
 
 ## 数据路径
 
-`android/kotlin/VehicleData.kt` 分别在两个工作线程上查询原厂 `virtualcar_service` 和 Android Car，每秒合并一次，优先使用原厂返回的有效值；超过 15 秒未更新的来源作废。非车机且未安装 `android.car` 时不轮询。JNI `VehicleData.publish` 以 `(IIIFFIIII)V` 传递里程、电量、行程时间、行程里程、能耗、挡位、灯光、温度和车速。
+`android/kotlin/vehicle/VehicleService.kt` 汇总车辆状态，经 `android/kotlin/Native.kt` 的 `publishInt / publishFloat` 按字段上报；C++ 侧由 `src/app/native_bridge.cppm` 统一写入 `VehicleStateService`（`src/vehicle_control/vehicle_state.cppm`）的对应属性，界面逐项绑定，不影响其它字段。
+
+C518 车况只有一个 1 秒定时任务，空调没有定时任务。
+
+- 每秒读取行程里程、行程时间、能耗、车外温度及其两个有效性标记。首次立即执行，上一轮仍在排队或执行时跳过本次。读数无效时只清空对应周期字段。
+- 原厂虚拟车服务通过 `IVirturalCarProperty.register`（事务 5）订阅表显电量、表显续航、选挡、大灯和空调，停止时通过事务 6 注销。批量回调（事务 2）和单项回调（事务 3）都先读取每个对象的存在标记，解析属性编号、区域、状态和值。按回调内容直接更新，不重读属性。错误回调（事务 4）将对应属性标为不可用。
+- Android Car 订阅仪表车速、实际挡位、智驾与巡航属性。服务就绪或权限申请返回时补订缺失属性，按支持清单及已知权限过滤，不主动读值探测。
+- 回调项在首个有效事件前保持未知。正常静默时保留最后一次有效值，出错或服务断开时清空相关读数。无定时补读、无第二数据源切换。蜂窝和记录仪仍每 2 秒采样，见下方顶栏说明。
 
 ### 原厂车况只读通道
 
@@ -10,18 +17,39 @@
 
 | 项目 | 属性编号 | 解码假设（静态分析，不是车厂保证） |
 | --- | --- | --- |
-| 电量 | 826279295、826278488 | PCU_SOC_DSP 优先，动力电池剩余 SOC 备用，仅接受 0–100 |
-| 续航 | 826279620、826278541 | 仪表纯电续航或剩余里程，排除无效值 2047 |
+| 电量 | 826279295 | PCU_SOC_DSP 回调，仅接受 0–100 |
+| 续航 | 826279620 | 仪表纯电续航回调，排除无效值 2047 |
 | 本次纯电行程 | 826279312、826279313、826279375 | 米、分钟、电耗偏移 200 后除 10；需核对信号单位、车型支持及重置规则 |
 | 挡位和灯光 | 826278449、826278785 | 挡位枚举、灯光开关。C518 的灯光属性映射到 HEADLIGHTS_SWITCH，不能证明灯泡实际点亮 |
-| 车速 | 828375554 | `SENSOR_TYPE_CAR_SPEED` 的 Float 值，按 km/h 取整，仅接受 0–400（静态分析，待实车核对） |
-| 车外温度 | 945815826 区域 2 | C518 按原厂 TemperatureManagerImpl 检查 960498194 区域 4 等于 2、829437214 区域 0 第 72 字节的 0x0c 位清零，再取摄氏整数。其他车型保留 828375582 后备 |
+| 车外温度 | 945815826 区域 2 | C518 按原厂 TemperatureManagerImpl 检查 960498194 区域 4 等于 2、829437214 区域 0 第 72 字节的 0x0c 位清零，再取摄氏整数。 |
 
-### Android Car 后备通道
+### 原厂仪表车速（与 SystemUI ClusterView 同源）
 
-`getPropertyList` 只查询下表九项，缓存支持的属性。每 30 秒刷新，`CAR_ENERGY` 或 `CAR_SPEED` 授权状态变化后在下一次采样刷新。单项访问被拒时，本轮缓存期内跳过该属性，其他属性继续读取。连接或整轮采样失败时清空快照，等待 30 秒再重连。
+通过反射调用车机运行库的 `CarPropertyManager.registerListener(..., 0.0f)` 订阅 `ID_IP_CLUSTER_SPEED`（557855977，原始值 0.01 km/h）。有效车速按 `(int)(raw × 0.01f)` 截断取整，上限 360，整数车速变化时立即发布。监听有效期间，车速不变时保留最近一次事件值。首个有效事件到达前、原始值无效（如 `65535`）、订阅失败、属性不可用、回调报错或服务断开时显示 `--`。不主动读取车速，也不切换到其他车速来源。
 
-## 属性清单
+驻车时可运行 `adb logcat -s VehicleService:I DriveAssist:I` 并启动桌面。`已订阅 IP_CLUSTER_SPEED` 仅表示注册成功。首次收到有效事件或从不可用状态恢复时会记录 `IP_CLUSTER_SPEED onChangeEvent raw=… speed=… km/h`，该行可用于确认回调确实返回了数据。后续连续有效事件不逐条打印。
+
+### 智驾与巡航属性（待实车验证）
+
+下列九个属性为厂商 ID，不在 SDK 34 的 `android.car.jar` 具名常量中，值类型和枚举含义均未验证。代码只把它们记录为原值：`DriveAssist` 标签在值变化时写 `名称 id=… 原值 类型:值`，值是整数时原样上报到 `DriveAssistService`，界面在含义确认前不绑定。
+
+| 名称 | ID | 说明 |
+| --- | ---: | --- |
+| `ACC_WORK_MODE` | 557847335 | 待实车验证 |
+| `IACC_WORK_MODE` | 557855744 | 待实车验证 |
+| `ACC_IACCHWA_MODE` | 557855748 | 待实车验证 |
+| `ADS_STATUS_INFO` | 692073541 | 待实车验证 |
+| `DRIVE_ASSIST_STATUS_FEEDBACK` | 692073702 | 待实车验证 |
+| `CRUISE_INDICATE` | 692074147 | 待实车验证 |
+| `TAR_CRUISE_SPD` | 557856418 | 待实车验证 |
+| `ADS_AUTODRIVESTATE` | 826278877 | 待实车验证 |
+| `ADS_NDA_STATUS` | 826279499 | 待实车验证 |
+
+`CURRENT_GEAR`（289408001）只记录原值到日志与 `VehicleStateService::current_gear`，不参与挡位显示；C518 选挡只取原厂虚拟车回调。
+
+### 其他车型的 Android Car 标准属性
+
+其他搭载 Android Car 的车型通过下列属性回调读取车况，C518 不重复订阅这些属性。
 
 属性名和十进制编号取自本机 Android SDK 34 的 `optional/android.car.jar`，以 `javap -constants android.car.VehiclePropertyIds` 核对。**这些是 Android 标准接口，不是已在 L06 验证的厂商 ID**。使用全局区域 0。权限列列出应用申请或尝试的 `android.car.permission.*`，实际授权由车机决定。
 
@@ -34,13 +62,12 @@
 | 选挡 | `GEAR_SELECTION` | 289408000 | `VehicleGear` 的 4/2/1/8 对应 P/R/N/D | `CAR_POWERTRAIN` |
 | 大灯 | `HEADLIGHTS_STATE` | 289410560 | 0 关闭、1/2 点亮、其他未知 | 尝试 `CAR_EXTERIOR_LIGHTS`，依赖车厂授权 |
 | 车外温度 | `ENV_OUTSIDE_TEMPERATURE` | 291505923 | 摄氏度，保留负温度，取整 | `CAR_EXTERIOR_ENVIRONMENT` |
-| 车速 | `PERF_VEHICLE_SPEED_DISPLAY`、`PERF_VEHICLE_SPEED` | 291504648、291504647 | 按 Android Car 定义以 m/s 乘以 3.6 取整为 km/h；优先显示车速，仅接受 0–400 | `CAR_SPEED`，运行时授权 |
 
 电量为 `round(100 × 剩余 Wh / 容量 Wh)`，限制为 0–100%，不是厂商表显 SOC；分母无效不显示百分比。车速无有效读数时保持 -1，车辆卡片显示 `--` 和单位。未安装 `android.car`、属性状态非 `STATUS_AVAILABLE`、服务断开、没有权限或属性不支持时显示占位符、无高亮或未知状态。普通非负数值缺省 -1，电耗允许负值，缺省 -1000，挡位空串，温度 JNI 缺省 `Int.MIN_VALUE`，C++ 映射为 `std::nullopt`。
 
 ## 空调读写
 
-C518 通过桌面.apk 的 `VirtualCarHvacManager` 和 `IVirturalCarProperty.getValue` 每秒独立读取。此路径不依赖 Android Car 控制授权。表中的区域是原厂虚拟车的区域，不能直接套用底层 VHAL 区域。
+C518 通过桌面.apk 的 `VirtualCarHvacManager` 和 `IVirturalCarProperty` 读取，`hvac/HvacService.kt` 对八项属性按区域处理变化回调，包括主副驾设定温度；此路径不依赖 Android Car 控制授权。表中的区域是原厂虚拟车的区域，不能直接套用底层 VHAL 区域。
 
 | 读数 | 属性 | 区域与取值 |
 | --- | --- | --- |
@@ -52,17 +79,17 @@ C518 通过桌面.apk 的 `VirtualCarHvacManager` 和 `IVirturalCarProperty.getV
 
 ### C518 控制
 
-`L06Climate.kt` 通过应用自身身份访问原厂属性服务。按 `IVirturalCarProperty` 的事务 9 查询配置，要求属性为 `READ_WRITE`、类型匹配、包含对应区域且当前值有效。配置每 30 秒刷新，点按时重新核对配置并换算目标值。JNI 分别传递读数、可操作位图和诊断；控制命令只传界面目标值。按钮可点表示车机配置允许尝试，普通签名应用的写权限仍待实车验证。
+`android/kotlin/hvac/L06Climate.kt`（包 `dev.deepal.desktop.hvac`）通过应用自身身份访问原厂属性服务。按 `IVirturalCarProperty` 的事务 9 查询配置，要求属性为 `READ_WRITE`、类型匹配、包含对应区域且当前值有效。配置缓存 30 秒，到期后在下次回调时按需刷新，点按时重新核对配置并换算目标值。JNI 分别传递读数、可操作位图和诊断；控制命令只传界面目标值。按钮可点表示车机配置允许尝试，普通签名应用的写权限仍待实车验证。
 
-- 只在点按后通过事务 2 发送一次 `VirtualCarValue`，与原厂 `VirtualCarPropertyManager.setValue` 一致。温度用 Float，其余用 Integer。调节范围同时受上表和区域上下限约束。自动循环下首次点击切到内循环，之后在内外循环间切换。不会附带开启电源或切换双区同步。
-- 点按后界面立即显示预测值，不显示“只读”或“等待回读”状态，也不阻塞在全屏面板操作。界面在 2 秒内核对轮询读回值：与目标一致即确认；超时则回退到车辆当前读数并弹出错误提示。发送失败也通过同一错误通道回退并提示原因。不重发或改走另一接口。
+- 只在点按后通过事务 2 发送一次 `VirtualCarValue`，与原厂 `VirtualCarPropertyManager.setValue` 一致。控制命令与回调处理都在 `deepal-vehicle` 线程串行执行；一轮读回通过 `Native.publishInts` 作为一条消息上报，界面不会看到半新半旧的组合。温度用 Float，其余用 Integer。调节范围同时受上表和区域上下限约束。自动循环下首次点击切到内循环，之后在内外循环间切换。不会附带开启电源或切换双区同步。
+- 点按后界面立即显示预测值，不显示“只读”或“等待回读”状态，也不阻塞在全屏面板操作。界面在 2 秒内核对回调值：与目标一致即确认；超时则回退到最后一次车辆回报值并弹出错误提示。发送失败也通过同一错误通道回退并提示原因。不重发或改走另一接口。
 - 写入收到 `-203` 或安全异常后，本次桌面会话内该项只读，其他区域独立判断。无配置或缺少有效读数时禁用相应调节。可以通过座椅入口打开原厂空调。
 
 驻车验收时，先对照原厂面板核实两区读数和同步状态。单击主驾温度加半度，确认界面立即变化、2 秒内车辆读回后保持目标值，再核对原厂面板并按需恢复。若受限，记录错误提示并确认界面回退且读数继续更新。其余项目逐项核对，注意前后风窗和内外循环的方向。JVM 回归见 `android/test/L06ClimateTest.kt`，仅模拟属性服务。
 
-### Android Car 后备控制
+### 其他车型的 Android Car 控制
 
-`Climate.kt` 对没有原厂控制路径且未被拒绝的项目保留 Android Car 接口。仅在已有 `CONTROL_CAR_CLIMATE` 授权时查询标准 HVAC 属性。温度按 VHAL 的摄氏配置范围和步长调整，风量按该区域的最小最大档位校验，除霜严格区分前后风窗。只在用户操作、配置允许读写时写入一次，不在写入线程等待读回；界面按同样 2 秒读回核对确认或回退。大灯仍为只读。
+`hvac/HvacService.kt` 在其他车型通过 `CarProperties` 接收 Android Car 空调回调，按属性和分区直接更新。仅在已有 `CONTROL_CAR_CLIMATE` 授权时查询标准 HVAC 属性。温度按 VHAL 的摄氏配置范围和步长调整，风量按该区域的最小最大档位校验，除霜严格区分前后风窗。只在用户操作、配置允许读写时写入一次，不在写入线程等待读回；界面按同样 2 秒读回核对确认或回退。大灯仍为只读。
 
 ## C518 顶栏
 

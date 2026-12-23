@@ -1,4 +1,5 @@
 package dev.deepal.desktop
+import dev.deepal.desktop.wifi.*
 
 /** 纯 JVM 规则回归，不连接车机 Wi-Fi 或系统服务。 */
 fun main() {

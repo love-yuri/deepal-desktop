@@ -1,4 +1,5 @@
 package dev.deepal.desktop
+import dev.deepal.desktop.media.MediaArt
 
 fun main() {
     val base = "https://y.gtimg.cn/music/photo_new/T002R"

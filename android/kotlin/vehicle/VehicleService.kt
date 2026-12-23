@@ -1,0 +1,331 @@
+package dev.deepal.desktop.vehicle
+
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import dev.deepal.desktop.Native
+import dev.deepal.desktop.core.Channel
+import dev.deepal.desktop.core.Task
+import dev.deepal.desktop.core.VehicleKey
+import dev.deepal.desktop.core.Workers
+import kotlin.math.roundToInt
+
+private const val TAG = "VehicleService"
+private const val kEnergy = "android.car.permission.CAR_ENERGY"
+private const val kCarSpeedPermission = "android.car.permission.CAR_SPEED"
+private const val kPermissionRequest = 101
+private const val kPeriodMs = 1_000L // 行程、能耗、车外温度
+private const val kClusterSpeedInvalid = 65535 // 无效信号，不能用来确认收到真实的零车速
+private const val kClusterSpeedMax = 360 // 原厂显示上限
+private val kKnownGears = setOf(4, 2, 1, 8) // VehicleGear 的 P、R、N、D
+
+/** 车外温度在 JNI 里的未知值，与 native 的约定一致。 */
+internal const val kOutsideUnknown = Int.MIN_VALUE
+
+/** 有效车速按原厂规则截断取整，保留无效信号与真实静止的区别。 */
+internal fun decodeClusterSpeed(raw: Int): Int {
+    if (raw !in 0 until kClusterSpeedInvalid) return -1
+    return (raw * 0.01f).toInt().coerceAtMost(kClusterSpeedMax)
+}
+
+/** Android Car 的非负数值属性；单位保持 Android Car 的定义。 */
+private fun number(value: Any?): Float? = (value as? Number)?.toFloat()?.takeIf { it.isFinite() && it >= 0f }
+
+/** 仅在 vehicle 线程修改读数。C518 不为同一字段订阅第二个来源。 */
+private class Session(context: Context, library: Boolean) : CarPropertySink {
+    private val car = if (library) CarProperties(context) else null
+    private val virtual = if (Build.MODEL == "C518" || !library) VirtualCarClient() else null
+    private val reading = Reading()
+    private val published = Reading()
+    private var carLevel: Float? = null
+    private var carCapacity: Float? = null
+    private var carNominal: Float? = null
+    private val assistSeen = hashMapOf<Int, Any?>()
+    private var lastSpeed: Int? = null
+    private var currentGear = -1
+    private var poll: Task? = null
+    @Volatile var started = true
+
+    private val listener = VirtualCarListener(
+        { events ->
+            if (started) Workers.run {
+                if (!started) return@run
+                for (event in events) reading.apply(event)
+                publishEvents()
+            }
+        },
+        { code, id ->
+            Log.w(TAG, "原厂属性回调出错 code=$code id=$id")
+            if (started) Workers.run {
+                reading.apply(VirtualEvent(id, 0, null))
+                publishEvents()
+            }
+        }
+    )
+
+    fun begin() {
+        if (!started) return
+        virtual?.let { client ->
+            runCatching {
+                client.register(VirtualCarClient.vehicleIds, listener) {
+                    if (started) Workers.run {
+                        for (id in VirtualCarClient.vehicleIds) reading.apply(VirtualEvent(id, 0, null))
+                        publishEvents()
+                    }
+                }
+            }.onFailure { Log.w(TAG, "注册原厂车况回调失败", it) }
+            // every 首次立即执行，不额外读取初值。
+            if (started) poll = Workers.every(kPeriodMs, skipIfBusy = true) {
+                if (started) {
+                    client.sample(SystemClock.elapsedRealtime(), reading)
+                    publishPeriodic()
+                }
+            }
+        }
+        if (started) car?.subscribe(carIds(), this)
+    }
+
+    fun close() {
+        started = false
+        poll?.cancel()
+        virtual?.unregister(VirtualCarClient.vehicleIds, listener)
+        car?.release()
+    }
+
+    private fun publishPeriodic(force: Boolean = false) {
+        if (!started) return
+        if (force || reading.minutes != published.minutes) {
+            published.minutes = reading.minutes
+            Native.publishInt(Channel.VEHICLE, VehicleKey.MINUTES, reading.minutes ?: -1)
+        }
+        if (force || reading.tripKm != published.tripKm) {
+            published.tripKm = reading.tripKm
+            Native.publishFloat(Channel.VEHICLE, VehicleKey.TRIP_KM, reading.tripKm ?: -1f)
+        }
+        if (force || reading.consumption != published.consumption) {
+            published.consumption = reading.consumption
+            Native.publishFloat(Channel.VEHICLE, VehicleKey.CONSUMPTION, reading.consumption ?: -1000f)
+        }
+        if (force || reading.outside != published.outside) {
+            published.outside = reading.outside
+            Native.publishInt(Channel.VEHICLE, VehicleKey.OUTSIDE, reading.outside ?: kOutsideUnknown)
+        }
+    }
+
+    private fun publishEvents(force: Boolean = false) {
+        if (!started) return
+        if (force || reading.soc != published.soc) {
+            published.soc = reading.soc
+            Native.publishInt(Channel.VEHICLE, VehicleKey.BATTERY, reading.soc ?: -1)
+        }
+        if (force || reading.range != published.range) {
+            published.range = reading.range
+            Native.publishInt(Channel.VEHICLE, VehicleKey.RANGE_KM, reading.range ?: -1)
+        }
+        if (force || reading.gear != published.gear) {
+            published.gear = reading.gear
+            Native.publishInt(Channel.VEHICLE, VehicleKey.GEAR, reading.gear ?: -1)
+        }
+        if (force || reading.lamps != published.lamps) {
+            published.lamps = reading.lamps
+            Native.publishInt(Channel.VEHICLE, VehicleKey.LAMPS, reading.lamps ?: -1)
+        }
+    }
+
+    fun republish() {
+        if (!started) return
+        publishEvents(true)
+        publishPeriodic(true)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.SPEED, lastSpeed ?: -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.CURRENT_GEAR, currentGear)
+        for ((id, value) in assistSeen) publishAssist(id, value)
+    }
+
+    fun permissionsChanged() {
+        if (started) car?.subscribeMissing()
+    }
+
+    // CarPropertySink 的回调在 CarService 指定的线程执行，转交到 vehicle 线程与其他更新串行。
+    override fun changed(id: Int, area: Int, value: Any?) {
+        if (started) Workers.run { onCar(id, value) }
+    }
+
+    override fun unavailable(id: Int, area: Int) {
+        changed(id, area, null)
+    }
+
+    /** 处理一个 Android Car 属性事件：按编号分发，不认识的属性只记录原值。 */
+    private fun onCar(id: Int, value: Any?) {
+        if (!started) return
+        when (id) {
+            VehicleIds.CLUSTER_SPEED -> {
+                val raw = value as? Int
+                reportSpeed(raw?.let(::decodeClusterSpeed) ?: -1, raw)
+            }
+            VehicleIds.GEAR_SELECTION -> {
+                reading.gear = (value as? Number)?.toInt()?.takeIf { it in kKnownGears }
+                publishEvents()
+            }
+            VehicleIds.CURRENT_GEAR -> {
+                // 实际挡位的位值含义没有在实车核对，只记录原值。
+                val gear = (value as? Number)?.toInt() ?: -1
+                if (currentGear == gear) return
+                currentGear = gear
+                Log.i(TAG, "CURRENT_GEAR 原值=$gear")
+                Native.publishInt(Channel.VEHICLE, VehicleKey.CURRENT_GEAR, gear)
+            }
+            VehicleIds.RANGE_REMAINING -> {
+                // 标准定义为综合续航，米。
+                reading.range = number(value)?.let { (it / 1000f).roundToInt() }
+                publishEvents()
+            }
+            VehicleIds.EV_BATTERY_LEVEL -> {
+                carLevel = number(value)
+                publishBattery()
+            }
+            VehicleIds.EV_CURRENT_BATTERY_CAPACITY -> {
+                carCapacity = number(value)?.takeIf { it > 0f }
+                publishBattery()
+            }
+            VehicleIds.INFO_EV_BATTERY_CAPACITY -> {
+                carNominal = number(value)
+                publishBattery()
+            }
+            VehicleIds.HEADLIGHTS_STATE -> {
+                reading.lamps = when ((value as? Number)?.toInt()) {
+                    0 -> 0
+                    1, 2 -> 1
+                    else -> null
+                }
+                publishEvents()
+            }
+            VehicleIds.ENV_OUTSIDE_TEMPERATURE -> {
+                reading.outside = (value as? Number)?.toFloat()
+                    ?.takeIf { it.isFinite() && it in -80f..90f }?.roundToInt()
+                publishPeriodic()
+            }
+            else -> assist(id, value)
+        }
+    }
+
+    /** 电量百分比：round(100 × 剩余 Wh ÷ 容量 Wh)，不是厂商表显 SOC；分母无效时不显示。 */
+    private fun publishBattery() {
+        val level = carLevel
+        val capacity = carCapacity ?: carNominal
+        reading.soc = if (level != null && capacity != null && capacity > 0f && level <= capacity) {
+            (100 * level / capacity).roundToInt().coerceIn(0, 100)
+        } else {
+            null
+        }
+        publishEvents()
+    }
+
+    /** 智驾与巡航属性：含义待实车验证，只记录原值；值是整数时原样交给 native。 */
+    private fun assist(id: Int, value: Any?) {
+        if (assistSeen[id] == value) return
+        assistSeen[id] = value
+        Log.i("DriveAssist", "${VehicleIds.name(id)} id=$id 原值 ${value?.javaClass?.simpleName}:$value")
+        publishAssist(id, value)
+    }
+
+    private fun publishAssist(id: Int, value: Any?) {
+        val key = VehicleIds.driveAssist.indexOfFirst { it.second == id }
+        if (key >= 0) Native.publishInt(Channel.DRIVE_ASSIST, key + 1, (value as? Number)?.toInt() ?: -1)
+    }
+
+    private fun reportSpeed(speed: Int, raw: Int?) {
+        val last = lastSpeed
+        if (speed == last) return
+        if (speed < 0) {
+            Log.w(TAG, "IP_CLUSTER_SPEED raw=$raw")
+        } else if (last == null || last == -1) {
+            Log.i(TAG, "IP_CLUSTER_SPEED onChangeEvent raw=$raw speed=$speed km/h")
+        }
+        lastSpeed = speed
+        Native.publishInt(Channel.VEHICLE, VehicleKey.SPEED, speed)
+    }
+
+    /** 需要订阅的 Android Car 属性：仪表车速、实际挡位和智驾；其他车型订阅标准车况。 */
+    private fun carIds(): Set<Int> = buildSet {
+        add(VehicleIds.CLUSTER_SPEED)
+        add(VehicleIds.CURRENT_GEAR)
+        if (virtual == null) {
+            add(VehicleIds.GEAR_SELECTION)
+            add(VehicleIds.RANGE_REMAINING)
+            add(VehicleIds.EV_BATTERY_LEVEL)
+            add(VehicleIds.EV_CURRENT_BATTERY_CAPACITY)
+            add(VehicleIds.INFO_EV_BATTERY_CAPACITY)
+            add(VehicleIds.HEADLIGHTS_STATE)
+            add(VehicleIds.ENV_OUTSIDE_TEMPERATURE)
+        }
+        VehicleIds.driveAssist.forEach { add(it.second) }
+    }
+}
+
+/** 车辆状态按变化字段上报。 */
+internal object VehicleService {
+    @Volatile private var session: Session? = null // 当前会话，只在主线程读写
+
+    /** 启动订阅与采样，并申请能源与车速权限。 */
+    fun start(activity: Activity) {
+        stop()
+        val context = activity.applicationContext
+        val library = runCatching { Class.forName("android.car.Car") }.isSuccess
+        // 没有车机运行库且并非目标车机时，不访问系统私有服务。
+        if (!library && Build.MODEL != "C518" &&
+            !activity.packageManager.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE)) {
+            publishUnavailable()
+            return
+        }
+        if (library) {
+            val needed = buildList {
+                if (Build.MODEL != "C518" && activity.checkSelfPermission(kEnergy) != PackageManager.PERMISSION_GRANTED) add(kEnergy)
+                if (activity.checkSelfPermission(kCarSpeedPermission) != PackageManager.PERMISSION_GRANTED) add(kCarSpeedPermission)
+            }
+            if (needed.isNotEmpty()) activity.requestPermissions(needed.toTypedArray(), kPermissionRequest)
+        }
+        val started = Session(context, library)
+        session = started
+        Workers.run { started.begin() }
+    }
+
+    /** native 侧就绪后重发当前状态，补上启动竞态期间丢掉的上报。 */
+    fun republish() {
+        val running = session ?: return
+        Workers.run { running.republish() }
+    }
+
+    fun onPermissionsResult(requestCode: Int) {
+        if (requestCode != kPermissionRequest) return
+        val running = session ?: return
+        Workers.run { running.permissionsChanged() }
+    }
+
+    /** 停止采样并清空状态；卡在车机调用上的任务不等待。 */
+    fun stop() {
+        val running = session ?: return
+        session = null
+        // 先让会话闭嘴，再复位为未知，保证未知值是最后一次上报。
+        running.started = false
+        publishUnavailable()
+        Workers.run { running.close() }
+    }
+
+    /** 把全部车辆状态复位为未知。 */
+    private fun publishUnavailable() {
+        for (key in 1..VehicleIds.driveAssist.size) Native.publishInt(Channel.DRIVE_ASSIST, key, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.SPEED, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.GEAR, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.CURRENT_GEAR, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.RANGE_KM, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.BATTERY, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.MINUTES, -1)
+        Native.publishFloat(Channel.VEHICLE, VehicleKey.TRIP_KM, -1f)
+        Native.publishFloat(Channel.VEHICLE, VehicleKey.CONSUMPTION, -1000f)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.LAMPS, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.OUTSIDE, kOutsideUnknown)
+    }
+}

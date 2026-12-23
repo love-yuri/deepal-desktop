@@ -1,4 +1,5 @@
 package dev.deepal.desktop
+import dev.deepal.desktop.shell.*
 
 fun main() {
     fun parse(rss: String, uid: Int = 10130) = CardRss.parseKiB(

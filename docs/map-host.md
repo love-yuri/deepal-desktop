@@ -52,11 +52,11 @@ Deck → DisplayCard → Image::External → GLES samplerExternalOES → 桌面�
     原生多指事件 → TouchPacket → ShellTouch / 平台授权接口 → 指定 displayId
 ```
 
-- `src/shell/deck.cppm` 以 2560 设计宽度布局。除原厂导航窄卡外，虚拟屏使用整张卡片的宽高，从卡片顶边开始绘制，随可用窗口高度变化。顶部三点和应用关闭钮叠加在画面上，不占布局高度。卡片内容裁剪到父级 42 单位圆角内，布局动画沿用父级缩放。
+- `src/views/deck.cppm` 以 2560 设计宽度布局。除原厂导航窄卡外，虚拟屏使用整张卡片的宽高，从卡片顶边开始绘制，随可用窗口高度变化。顶部三点和应用关闭钮叠加在画面上，不占布局高度。卡片内容裁剪到父级 42 单位圆角内，布局动画沿用父级缩放。
 - 桌面默认只显示导航面板并让它占满分屏区。从导航卡片起手的三指左滑切到左侧车辆卡片（744）、右侧导航占两格（1728）的布局；三指右滑回到导航全屏。三指手势由卡片触摸过滤先取消当前单指转发，再按平均位移方向识别，阈值 96 设计单位。
 - `src/services/display_card.cppm` 在原生事件线程接收带会话令牌的帧通知。每个槽位有独立的 `ASurfaceTexture`，GL 上下文当前有效时才绑定并更新，连续通知合并为一次纹理更新。Android 主线程不触碰 GL。
 - `libs/pixel-journey/src/graphics/rhi/gles/` 复用普通图片的四边形、透明度和裁剪，按需用 `GL_OES_EGL_image_external_essl3` 采样，先将左上原点转换到 GL 坐标，再乘生产者提供的纹理矩阵。画面无视频编解码或全帧 CPU 回读。外部纹理程序不可用时，桌面普通绘制仍可工作。
-- `android/kotlin/ActivityViews.kt` 在主线程创建脱离 EGL 的 `SurfaceTexture(false)`，将其 `Surface` 交给虚拟屏。虚拟屏使用 `PUBLIC | OWN_CONTENT_ONLY | PRESENTATION | DESTROY_CONTENT_ON_REMOVAL | TRUSTED`。关闭时请求结束副屏任务，避免应用迁回主屏抢占桌面。上下文重建时更换输出面，保留虚拟屏和任务。
+- `android/kotlin/shell/ActivityViews.kt` 在主线程创建脱离 EGL 的 `SurfaceTexture(false)`，将其 `Surface` 交给虚拟屏。虚拟屏使用 `PUBLIC | OWN_CONTENT_ONLY | PRESENTATION | DESTROY_CONTENT_ON_REMOVAL | TRUSTED`。关闭时请求结束副屏任务，避免应用迁回主屏抢占桌面。上下文重建时更换输出面，保留虚拟屏和任务。
 - `DisplayCard` 只在布局稳定时接管应用区域内的首指按下，避开四角裁剪区及三点、关闭钮和分隔条的实际触控区。顶部其余位置可直接操作应用。后续手势锁定同一会话，坐标减掉内容和卡片原点后按宽高归一化，Android 按虚拟屏尺寸还原。保留动作索引、指针 ID、压力、大小及时间。触点离开卡片也不会转发给其他应用。弹层、布局变化、切换应用和宿主暂停会取消进行中的手势。
 - 在共享输入焦点的系统上，主屏的按下事件可能先让卡片里的应用失焦，转发按下后又恢复焦点，打断点击。`DesktopActivity` 通过 `onTopResumedActivityChanged` 告知桌面是否位于最前。桌面让出焦点、有可交互画面且未打开桌面弹层时，`ActivityViews` 设置 `FLAG_NOT_FOCUSABLE`，主窗仍能接收指针。卡片暂停交互或关闭时恢复主窗可聚焦。打开桌面弹层时按需将桌面自身任务移到前台，让系统返回键关闭弹层。
 - `AppHost` 和 `MapHost` 负责启动入口与实际出画状态。平台具备受信显示、启动和注入权限时直接启动并使用 `DisplayTouch`。普通安装复用已握手的助手。用户点选应用后，`Deck` 在卡片展开时按目标宽度启动，动画期间保持固定的虚拟屏尺寸。原生触摸热区和 Android 输入开关在布局稳定后才启用。没有点选时不预建应用虚拟屏。
@@ -66,7 +66,7 @@ Deck → DisplayCard → Image::External → GLES samplerExternalOES → 桌面�
 - 桌面后台预热本机 ADB。选择应用或启动导航槽位时，如果缺少直接创建受信屏所需的权限，就复用已握手的助手或重新连接。
 - C518 只直连本机 `[::1]:5555` 和 `127.0.0.1:5555`。APK 内置与深蓝工具箱相同的 L06 默认验证值，安装后无需额外配置。桌面收到厂商验证提示后只提交一次，在同一个 Shell 中核对 UID 并启动助手。助手握手和 Binder 注册成功后才启用卡片。连接失败时保留独立打开入口，不弹出六位配对码输入框。Android 自身的调试授权仍由系统控制。
 - 无线调试（如平板）：在系统“无线调试”页点“使用配对码配对设备”，保持该页，把 6 位配对码填入桌面对话框；桌面通过 Nsd 发现配对端口并执行 `adb pair`，随后连接 `_adb-tls-connect._tcp.` 端口。
-- `CardDisplays.kt` 由 Shell 助手通过 `CardDisplayProvider` 注册 Binder。注册要求 `DUMP`、Shell 或 root UID 和一次性令牌。Binder 校验桌面 UID，显示操作仅接受导航与应用两个槽位的创建、启动、改尺寸、更换输出面和释放请求。Surface 通过 Binder 跨进程传递，图像数据不经过 ADB 或触摸连接。C518 另提供无参数的[循环录制状态](vehicle-api.md#c518-顶栏)查询，只返回开、关或未知。
+- `android/kotlin/CardDisplayProvider.kt` 与 `android/kotlin/shell/ShellDisplays.kt` 由 Shell 助手通过 `CardDisplayProvider` 注册 Binder（`CardDisplays.kt` 拆为进程入口与显示助手两部分）。注册要求 `DUMP`、Shell 或 root UID 和一次性令牌。Binder 校验桌面 UID，显示操作仅接受导航与应用两个槽位的创建、启动、改尺寸、更换输出面和释放请求。Surface 通过 Binder 跨进程传递，图像数据不经过 ADB 或触摸连接。C518 另提供无参数的[循环录制状态](vehicle-api.md#c518-顶栏)查询，只返回开、关或未知。
 - 启动时助手核对槽位和当前显示器 ID，按桌面所属用户查询公开的 MAIN/LAUNCHER 入口（导航也可使用 INFO），检查导出状态和所需权限。助手自行构造 Intent 和 ActivityOptions，通过 `IActivityTaskManager.startActivityAsUser` 启动。调用方不能传入命令、任意启动参数或用户 ID。接口不可用或系统拒绝时保留独立打开入口。
 - 助手校验触摸只能发往自己持有的显示器。旧屏释放后，排队中的尾部事件被丢弃。桌面断开连接时助手释放两个显示器，助手进程死亡时卡片撤下。
 - 触摸助手由 `app_process` 以 shell 身份执行，使用回环连接和随机令牌握手。助手按显示器校验多指序列，连接失败时回退至独立打开。再次选择应用会尝试重连。
@@ -112,7 +112,7 @@ Deck → DisplayCard → Image::External → GLES samplerExternalOES → 桌面�
 - 在卡片内输入 `+8` 后计算器显示 `77+8 = 85`。打开分屏菜单后点遮罩关闭，底下的按键未收到点击。
 - 拖动分隔条时画面连续可见。松手后虚拟屏从 1648 × 1212 缩为 824 × 1212，退格两次恢复 `77`。拖回宽布局后显示器编号仍为 31。
 - 右上角关闭和底栏主页分别验证，副屏均被移除，焦点留在桌面。再次选择计算器可重新出画。
-- `android/test/CardTouchTest.kt` 验证宽窄布局坐标、多指抬起和重排、取消、序列化及主屏和跨屏拒绝。可用 Kotlin 编译器将测试、`android/kotlin/ShellTouch.kt` 和 `android/kotlin/CardDisplays.kt` 一同编译，编译和运行的类路径包含 SDK 34 的 `android.jar` 与 Kotlin 标准库，入口为 `dev.deepal.desktop.CardTouchTestKt`。这项测试不涉及真机注入。
+- `android/test/CardTouchTest.kt` 验证宽窄布局坐标、多指抬起和重排、取消、序列化及主屏和跨屏拒绝。可用 Kotlin 编译器将测试、`android/kotlin/shell/ShellTouchClient.kt`（含 `android/kotlin/ShellTouch.kt` 的 `app_process` 入口）一同编译，编译和运行的类路径包含 SDK 34 的 `android.jar` 与 Kotlin 标准库，入口为 `dev.deepal.desktop.CardTouchTestKt`（包 `dev.deepal.desktop.shell`）。这项测试不涉及真机注入。
 
 ### 二级页面回归
 

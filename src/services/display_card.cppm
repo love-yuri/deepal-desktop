@@ -5,7 +5,7 @@ module;
 #include <android/surface_texture_jni.h>
 #endif
 
-export module deepal.display_card;
+export module deepal.services.display_card;
 
 #ifdef __ANDROID__
 import std;
@@ -13,7 +13,8 @@ import yuri.core;
 import yuri.ui;
 import yuri.graphics;
 import yuri.platform.android;
-import deepal.android_host;
+import deepal.app.platform;
+import deepal.controls;
 
 namespace deepal {
 
@@ -295,8 +296,8 @@ private:
         const auto [left, top, w, h] = card->area_;
         const float x = AMotionEvent_getX(event, 0) - ox - left;
         const float y = AMotionEvent_getY(event, 0) - oy - top;
-        const float scale = card->window().render_scale();
-        const float radius = 42 * scale;
+        const float scale = render_scale(*card);
+        const float radius = kCardRadius * scale;
         const float dx = std::max(0.f, radius - std::min(x, w - x));
         const float dy = std::max(0.f, radius - std::min(y, h - y));
         if (x < 0 || y < 0 || x >= w || y >= h || dx * dx + dy * dy > radius * radius) continue;
@@ -312,7 +313,7 @@ private:
         forward(card, event, ox, oy, AMOTION_EVENT_ACTION_CANCEL);
       swipe.start_x = average_x(event, count);
       swipe.start_y = average_y(event, count);
-      swipe.scale = card ? card->window().render_scale() : 1.f;
+      swipe.scale = card ? render_scale(*card) : 1.f;
       swipe.fired = false;
       swipe.active = true;
       capture_ = -1;
@@ -338,23 +339,6 @@ private:
   static inline int capture_ = -1;
   static inline jlong captured_token_ = 0;
 };
-
-/** Java 主线程只投递消息，所有 GL 操作均在绘制批次中执行。 */
-extern "C" JNIEXPORT void JNICALL Java_dev_deepal_desktop_DesktopActivity_cardFrame(
-  JNIEnv *env,
-  jobject,
-  jint slot,
-  jlong token,
-  jobject texture,
-  jint event
-) {
-  std::shared_ptr<ASurfaceTexture> surface;
-  if (texture)
-    surface.reset(ASurfaceTexture_fromSurfaceTexture(env, texture), ASurfaceTexture_release);
-  yuri::ui::dispatcher.post([slot, token, surface = std::move(surface), event] {
-    DisplayCard::notify(slot, token, surface, event);
-  });
-}
 
 } // namespace deepal
 #endif

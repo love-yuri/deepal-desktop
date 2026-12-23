@@ -1,4 +1,5 @@
 package dev.deepal.desktop
+import dev.deepal.desktop.vehicle.L06Signals
 
 /** 纯 JVM 解码回归。断言区域独立、未知值不当成关闭或录像中。 */
 fun main() {

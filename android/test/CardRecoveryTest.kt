@@ -1,4 +1,5 @@
 package dev.deepal.desktop
+import dev.deepal.desktop.shell.*
 
 /** 分屏尺寸、重绘黑帧、重试上限和退出行为。 */
 fun main() {

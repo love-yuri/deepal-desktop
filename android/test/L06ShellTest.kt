@@ -1,4 +1,5 @@
 package dev.deepal.desktop
+import dev.deepal.desktop.shell.L06Shell
 
 import java.io.File
 
