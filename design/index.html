@@ -115,7 +115,6 @@
       <section id='settingsPage' class='settings-page' aria-label='设置'>
         <aside class='settings-sidebar'>
           <div class='settings-sidebar-head'>
-            <button class='settings-back' aria-label='返回桌面'><i data-icon='left'></i></button>
             <div>
               <h2>设置</h2>
               <p>深蓝 L06 车机桌面</p>
@@ -133,22 +132,13 @@
           <button class='settings-nav' disabled>
             <i data-icon='profile'></i><span>关于桌面</span><i data-icon='right'></i>
           </button>
-          <div class='settings-sidebar-spacer'></div>
-          <div class='settings-note'>
-            <span class='settings-note-icon'><i data-icon='settings'></i></span>
-            <span><strong>桌面设置</strong><small>设置会同步到车机系统</small></span>
-          </div>
         </aside>
         <div class='settings-detail'>
-          <div class='settings-header'>
-            <span class='settings-header-icon'><i data-icon='bell'></i></span>
-            <div><h1>通知设置</h1><p>管理桌面与原厂界面的提示显示状态</p></div>
-          </div>
           <div class='settings-card'>
             <h3>显示项</h3>
-            <button class='settings-row' data-setting='guide_bar' aria-pressed='true'>
+            <button class='settings-row' data-setting='guide_bar' aria-pressed='false'>
               <span class='settings-row-copy'><strong>导航引导条</strong><small>显示底栏上方的原厂导航引导条</small></span>
-              <span class='settings-row-state'>已开启</span><span class='settings-toggle'><i></i></span>
+              <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
             </button>
             <button class='settings-row' data-setting='system_bar' aria-pressed='false'>
               <span class='settings-row-copy'><strong>系统状态栏</strong><small>显示原厂顶部系统状态栏</small></span>
@@ -159,6 +149,7 @@
               <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
             </button>
           </div>
+          <button class='settings-close' aria-label='关闭设置'><i data-icon='close'></i></button>
         </div>
       </section>
       </div>

@@ -21,9 +21,9 @@ using yuri::ui::Property;
 /** 桌面设置开关。属性均在 UI 线程读写，平台上报经 native_bridge 切到 UI 线程。 */
 class SettingsService {
 public:
-  Property<bool> guide_bar { true };       // 是否显示原厂底栏导航引导条
-  Property<bool> system_bar { false };     // 是否显示原厂顶部系统状态栏
-  Property<bool> speed_overlay { false };  // 是否启用原厂车速与告警悬浮控件
+  Property<bool> guide_bar { false };      // 是否显示原厂底栏导航引导条，未保存时默认关闭
+  Property<bool> system_bar { false };     // 是否显示原厂顶部系统状态栏，未保存时默认关闭
+  Property<bool> speed_overlay { false };  // 是否启用原厂车速与告警悬浮控件，未保存时默认关闭
 
   /** 设置操作失败的提示文字；UI 线程发射。 */
   Signal<const std::string &> messages;

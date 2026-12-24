@@ -23,7 +23,7 @@ import dev.deepal.desktop.core.Workers
 
 /**
  * 桌面设置：导航引导条、系统状态栏和原厂车速悬浮控件的平台应用与持久化。
- * 三个开关的实际状态由这里统一读取并上报；native 只负责界面绑定。
+ * 三个开关的状态由这里统一读取并上报；没有保存过时均默认关闭。native 只负责界面绑定。
  */
 internal object DesktopSettings {
     private const val TAG = "DesktopSettings"
@@ -60,26 +60,20 @@ internal object DesktopSettings {
         !Settings.Global.getString(context.contentResolver, kMemoryLauncher).isNullOrEmpty()
     }.getOrDefault(false)
 
-    /** 用户最后一次成功切换的车速悬浮控件状态；没有记录时沿用车上实际值。 */
-    private fun speedOverlayDesired(context: Context): Boolean {
-        val preferences = prefs(context)
-        return if (preferences.contains(kSpeedOverlay)) {
-            preferences.getBoolean(kSpeedOverlay, true)
-        } else {
-            speedOverlayActual(context)
-        }
-    }
+    /** 用户最后一次成功切换的车速悬浮控件状态；没有记录时默认不显示。 */
+    private fun speedOverlayDesired(context: Context): Boolean =
+        prefs(context).getBoolean(kSpeedOverlay, false)
 
-    /** 当前设置状态位：bit0 导航引导条，bit1 系统状态栏，bit2 原厂车速悬浮控件。 */
+    /** 当前设置状态位：bit0 导航引导条，bit1 系统状态栏，bit2 原厂车速悬浮控件；未保存时均默认关闭。 */
     fun state(context: Context): Int {
         val preferences = prefs(context)
-        val guide = preferences.getBoolean(kGuideBar, true)
+        val guide = preferences.getBoolean(kGuideBar, false)
         val systemBar = preferences.getBoolean(kSystemStatusBar, false)
-        val overlay = speedOverlayActual(context)
+        val overlay = preferences.getBoolean(kSpeedOverlay, false)
         return (if (guide) 1 else 0) or (if (systemBar) 2 else 0) or (if (overlay) 4 else 0)
     }
 
-    /** 上报当前三个开关的实际状态。 */
+    /** 上报当前三个开关的状态。 */
     fun publish(context: Context) {
         Native.publishInt(Channel.SETTINGS, SettingsKey.STATE, state(context))
     }
@@ -178,7 +172,7 @@ internal object DesktopSettings {
     /** 原生窗口建立后应用已保存的窗口开关；关闭的导航引导条补发一次隐藏广播。 */
     fun apply(activity: Activity) {
         val preferences = prefs(activity)
-        if (!preferences.getBoolean(kGuideBar, true)) {
+        if (!preferences.getBoolean(kGuideBar, false)) {
             sendDynamic(activity, kDynamicHide)
         }
         val systemBar = preferences.getBoolean(kSystemStatusBar, false)
