@@ -337,10 +337,30 @@ function openSettings() {
   setSettingsOpen(true);
 }
 
-settingsPage.querySelectorAll('.settings-row').forEach(button => {
+const settingsNav = Array.from(settingsPage.querySelectorAll('.settings-nav[data-settings-category]'));
+const settingsPanes = Array.from(settingsPage.querySelectorAll('.settings-pane'));
+settingsNav.forEach(button => {
+  button.onclick = () => {
+    const target = button.dataset.settingsCategory;
+    settingsNav.forEach(item => {
+      const active = item === button;
+      item.classList.toggle('active', active);
+      if (active) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    });
+    settingsPanes.forEach(pane => { pane.hidden = pane.dataset.pane !== target; });
+  };
+});
+
+const desktopChoices = Array.from(settingsPage.querySelectorAll('.settings-choice'));
+desktopChoices.forEach(button => {
+  button.onclick = () => desktopChoices.forEach(item => { item.ariaPressed = String(item === button); });
+});
+
+settingsPage.querySelectorAll('.settings-row[data-setting]').forEach(button => {
   button.onclick = () => syncDesktopSetting(button, button.ariaPressed !== 'true');
 });
-settingsPage.querySelector('.settings-back').onclick = closeSettings;
+settingsPage.querySelector('.settings-close').onclick = closeSettings;
 
 function action(label, callback) {
   const button = document.createElement('button');

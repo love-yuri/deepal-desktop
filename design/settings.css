@@ -74,20 +74,9 @@
 .settings-sidebar-head {
   display: flex;
   align-items: center;
-  gap: 18px;
   min-height: 88px;
 }
 
-.settings-back {
-  width: 88px;
-  min-width: 88px;
-  height: 88px;
-  min-height: 88px;
-  border-radius: 44px;
-  background: var(--fill-2);
-}
-
-.settings-back i { width: 38px; height: 38px; }
 .settings-sidebar-head h2 { margin: 0; font-size: 2.75rem; line-height: 1.2; }
 .settings-sidebar-head p { margin: 3px 0 0; color: var(--label-2); font-size: 1.375rem; }
 .settings-rule { height: 2px; margin: 16px 0; background: var(--separator); }
@@ -114,34 +103,9 @@
 .settings-nav.active i { color: var(--accent-text); }
 .settings-nav.active i:last-child { opacity: 1; }
 .settings-nav:disabled { opacity: .42; cursor: default; }
-.settings-sidebar-spacer { flex: 1; min-height: 32px; }
-
-.settings-note {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 94px;
-  padding: 18px 20px;
-  border-radius: 16px;
-  background: #eef5ff;
-}
-
-.settings-note-icon {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  min-width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  background: #d7e8ff;
-}
-
-.settings-note-icon i { width: 30px; height: 30px; color: var(--accent-text); }
-.settings-note span:last-child { display: grid; gap: 4px; }
-.settings-note strong { font-size: 1.75rem; }
-.settings-note small { color: var(--label-2); font-size: 1.375rem; }
 
 .settings-detail {
+  position: relative;
   min-width: 0;
   overflow: auto;
   padding: 24px;
@@ -149,28 +113,24 @@
   background: var(--bg-cell);
 }
 
-.settings-header {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  min-height: 104px;
-  margin-bottom: 20px;
+.settings-pane { display: grid; gap: 12px; align-content: start; }
+.settings-pane[hidden] { display: none; }
+
+.settings-close {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  width: 88px;
+  min-width: 88px;
+  height: 88px;
+  min-height: 88px;
+  border-radius: 44px;
+  background: transparent;
+  color: var(--label);
 }
 
-.settings-header-icon {
-  display: grid;
-  place-items: center;
-  width: 68px;
-  min-width: 68px;
-  height: 68px;
-  border-radius: 16px;
-  background: #dceaff;
-  color: var(--accent-text);
-}
-
-.settings-header-icon i { width: 34px; height: 34px; }
-.settings-header h1 { margin: 0; font-size: 3rem; line-height: 1.2; }
-.settings-header p { margin: 5px 0 0; color: var(--label-2); font-size: 1.625rem; }
+.settings-close:hover { background: var(--fill-2); }
+.settings-close i { width: 38px; height: 38px; }
 
 .settings-card { padding: 18px 12px 12px; }
 .settings-card h3 { margin: 0 28px 16px; color: var(--label-2); font-size: 1.625rem; }
@@ -194,6 +154,24 @@
 .settings-row-copy small { color: var(--label-2); font-size: 1.5rem; line-height: 1.25; }
 .settings-row-state { width: 112px; color: var(--accent-text); font-size: 1.625rem; font-weight: 600; text-align: right; }
 .settings-row[aria-pressed=false] .settings-row-state { color: var(--label-2); }
+.settings-choice .settings-row-state { width: 128px; visibility: hidden; }
+.settings-choice[aria-pressed=true] .settings-row-state { visibility: visible; color: var(--accent-text); }
+
+.settings-radio {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 56px;
+  min-width: 56px;
+  height: 56px;
+  border: 4px solid var(--label-2);
+  border-radius: 28px;
+}
+
+.settings-radio i { display: none; width: 20px; height: 20px; border-radius: 10px; background: #fff; }
+.settings-choice[aria-pressed=true] .settings-radio { border-color: var(--accent-fill); background: var(--accent-fill); }
+.settings-choice[aria-pressed=true] .settings-radio i { display: block; }
+.settings-footnote { margin: 0; padding: 4px 28px 20px; color: var(--label-2); font-size: 1.375rem; line-height: 1.4; }
 
 .settings-toggle {
   display: flex;
@@ -221,9 +199,7 @@
 
 @media (prefers-color-scheme: dark) {
   .settings-nav.active { color: var(--label); background: #1b3a5d; }
-  .settings-note { background: #1a3048; }
-  .settings-note-icon { background: #214b78; }
-  .settings-header-icon { background: #154887; }
+  .settings-choice[aria-pressed=true] .settings-radio { border-color: #3b82f6; background: #3b82f6; }
   .settings-toggle i { background: #f4f7ff; }
 }
 

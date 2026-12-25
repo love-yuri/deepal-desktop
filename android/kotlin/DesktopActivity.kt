@@ -44,6 +44,11 @@ private const val kEnableSystemBarsAction = "com.tinnove.globalactions.ACTION_EN
  * 各领域的数据读取与上报在对应的服务里，这里不保存任何车辆或媒体状态。
  */
 class DesktopActivity : NativeActivity() {
+    companion object {
+        /** 桌面 Activity 是否已创建；开机自启据此避免重复拉起。 */
+        @Volatile internal var running = false
+    }
+
     private val closeOverlay = OnBackInvokedCallback {
         // 返回键是一次事件而不是状态：请求 native 关闭最上层的弹层或浮窗。
         Native.publishInt(Channel.SHELL, ShellKey.BACK, 0)
@@ -57,6 +62,7 @@ class DesktopActivity : NativeActivity() {
 
     /** 在加载原生库之前准备资源目录和窗口标识。 */
     override fun onCreate(savedInstanceState: Bundle?) {
+        running = true
         DesktopSettings.prepareWindow(this)
         Os.setenv("YURI_FILES_DIR", filesDir.absolutePath, true)
         val stamp = File(filesDir, "resources.version")
@@ -137,6 +143,21 @@ class DesktopActivity : NativeActivity() {
     /** 设置页切换原厂车速悬浮控件。 */
     fun setSpeedOverlay(visible: Boolean): Boolean {
         DesktopSettings.setSpeedOverlay(this, visible)
+        return true
+    }
+
+    /** 设置页枚举本机可选桌面：按“显示名称、包名”成对返回 UTF-8 字节。 */
+    fun desktopList(): Array<ByteArray> = DesktopSettings.desktopList(this)
+
+    /** 设置页切换系统默认桌面；结果由 DesktopSettings 回读后上报。 */
+    fun setDefaultDesktop(packageName: String): Boolean {
+        DesktopSettings.setDefaultDesktop(this, packageName)
+        return true
+    }
+
+    /** 设置页切换开机自动启动。 */
+    fun setBootStart(enabled: Boolean): Boolean {
+        DesktopSettings.setBootStart(this, enabled)
         return true
     }
 
@@ -330,6 +351,7 @@ class DesktopActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        running = false
         systemBarGuards.set(0)
         setSystemBarsEnabled(true)
         interceptBack(false, false)

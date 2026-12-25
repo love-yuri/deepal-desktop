@@ -68,7 +68,7 @@ libs/pixel-journey/        ui 库：基础控件、渲染、yuri.ui.capture 调�
 | `WifiService` | `services.wifi` | 支持与否、开关、权限、扫描中、已连接、定位、连接进度与结果、当前网络与 IP、附近网络 | 系统广播与网络回调，一条二进制快照 |
 | `AppService` | `services.apps` | 分屏应用的出画状态 | 平台上报；目录、图标、内存按需读取 |
 | `MapService` | `services.map_host` | 系统地图是否已嵌入 | 平台上报 |
-| `SettingsService` | `services.settings` | 导航引导条、系统状态栏、原车车速悬浮控件开关 | Kotlin 持久化并应用平台设置后上报实际状态；Windows 只切换本地预览状态 |
+| `SettingsService` | `services.settings` | 导航引导条、系统状态栏、原车车速悬浮控件、开机自启动开关，当前默认桌面包名 | Kotlin 持久化并应用平台设置后上报实际状态；默认桌面由本机 ADB 写入 HOME 角色并回读；Windows 只切换本地预览状态 |
 | `ShellState` | `app.shell_state` | 当前面板、弹层、设置页、性能浮窗、轻提示 | 界面自身 |
 
 Windows 预览在服务构造函数里写入设计稿数值，不编入 Android。
@@ -92,8 +92,9 @@ Kotlin 只通过 `Native.kt` 的六个 `publish*` 上报状态，`postFrame` 单
 | CONNECTIVITY | STATE | Int[5] | Wi-Fi、蓝牙、蜂窝制式、信号格数、记录仪 |
 | CARD | MAP_EMBEDDED / APP_STATE | Int | 地图是否嵌入；分屏应用 1 已出画、2 无法嵌入 |
 | SHELL | BACK | Int | 系统返回键：请求关闭最上层弹层或浮窗 |
-| SETTINGS | STATE | Int | 设置状态位：bit0 导航引导条，bit1 系统状态栏，bit2 原车车速悬浮控件 |
+| SETTINGS | STATE | Int | 设置状态位：bit0 导航引导条，bit1 系统状态栏，bit2 原车车速悬浮控件，bit3 开机自启动 |
 | SETTINGS | MESSAGE | String | 设置操作失败提示，一次性事件 |
+| SETTINGS | DEFAULT_DESKTOP | String | 当前系统默认桌面包名；桌面列表通过宿主 `desktopList` 同步读取 |
 
 ## 线程清单
 

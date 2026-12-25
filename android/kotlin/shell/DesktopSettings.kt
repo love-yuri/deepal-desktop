@@ -1,8 +1,10 @@
 package dev.deepal.desktop.shell
 
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
@@ -14,6 +16,7 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import dev.deepal.desktop.DesktopActivity
 import dev.deepal.desktop.Native
 import dev.deepal.desktop.core.Channel
 import dev.deepal.desktop.core.SettingsKey
@@ -22,8 +25,8 @@ import dev.deepal.desktop.core.Worker
 import dev.deepal.desktop.core.Workers
 
 /**
- * 桌面设置：导航引导条、系统状态栏和原厂车速悬浮控件的平台应用与持久化。
- * 三个开关的状态由这里统一读取并上报；没有保存过时均默认关闭。native 只负责界面绑定。
+ * 桌面设置：导航引导条、系统状态栏、原厂车速悬浮控件、开机自启和默认桌面的平台应用与持久化。
+ * 开关状态由这里统一读取并上报；没有保存过时均默认关闭。native 只负责界面绑定。
  */
 internal object DesktopSettings {
     private const val TAG = "DesktopSettings"
@@ -31,12 +34,15 @@ internal object DesktopSettings {
     private const val kGuideBar = "guide_bar"
     private const val kSystemStatusBar = "system_status_bar"
     private const val kSpeedOverlay = "speed_overlay"
+    private const val kBootStart = "boot_start"
     private const val kDynamicAction = "com.tinnove.launcher.intent.action.DYNAMIC"
     private const val kDynamicStatus = "dynamic_status"
     private const val kDynamicFrom = "dynamic_from"
     private const val kDynamicHide = "dynamic_hide"
     private const val kDynamicShow = "dynamic_show"
     private const val kLauncherPackage = "com.tinnove.launcher"
+    private const val kOriginalDesktop = "com.tinnove.launcher"
+    private const val kRoleHome = "android.app.role.HOME"
     private const val kMemoryLauncher = "memory_launcher"
     private const val kDefaultLauncher = "com.tinnove.wecarnavi"
     private const val kGearStatus = "wt_car_gear_status"
@@ -64,18 +70,140 @@ internal object DesktopSettings {
     private fun speedOverlayDesired(context: Context): Boolean =
         prefs(context).getBoolean(kSpeedOverlay, false)
 
-    /** 当前设置状态位：bit0 导航引导条，bit1 系统状态栏，bit2 原厂车速悬浮控件；未保存时均默认关闭。 */
+    /** 当前设置状态位：bit0 导航引导条，bit1 系统状态栏，bit2 原厂车速悬浮控件，bit3 开机自启动；未保存时均默认关闭。 */
     fun state(context: Context): Int {
         val preferences = prefs(context)
         val guide = preferences.getBoolean(kGuideBar, false)
         val systemBar = preferences.getBoolean(kSystemStatusBar, false)
         val overlay = preferences.getBoolean(kSpeedOverlay, false)
-        return (if (guide) 1 else 0) or (if (systemBar) 2 else 0) or (if (overlay) 4 else 0)
+        val boot = preferences.getBoolean(kBootStart, false)
+        return (if (guide) 1 else 0) or (if (systemBar) 2 else 0) or
+            (if (overlay) 4 else 0) or (if (boot) 8 else 0)
     }
 
-    /** 上报当前三个开关的状态。 */
+    /** 上报当前开关状态和系统默认桌面。 */
     fun publish(context: Context) {
         Native.publishInt(Channel.SETTINGS, SettingsKey.STATE, state(context))
+        Native.publishText(Channel.SETTINGS, SettingsKey.DEFAULT_DESKTOP, currentDesktop(context))
+    }
+
+    /** 开机自启动开关是否开启。 */
+    fun bootStartEnabled(context: Context): Boolean = prefs(context).getBoolean(kBootStart, false)
+
+    /** 车机启动后拉起桌面；C518 通过本机 ADB 取得 shell 身份，规避后台启动限制。 */
+    fun launchBoot(context: Context): Boolean {
+        if (Build.MODEL == "C518") {
+            return LocalAdb.runShell(context, "am start -n ${context.packageName}/.DesktopActivity")
+        }
+        return runCatching {
+            context.startActivity(
+                Intent(context, DesktopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 本机可选桌面：按“显示名称、包名”成对返回 UTF-8 字节，只包含实际带 HOME 分类的启用应用。 */
+    fun desktopList(activity: Activity): Array<ByteArray> {
+        val context = activity.applicationContext
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val entries = context.packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+            .mapNotNull { resolved ->
+                val info = resolved.activityInfo
+                if (info == null || !info.enabled || !info.applicationInfo.enabled) return@mapNotNull null
+                val fallback = runCatching { resolved.loadLabel(context.packageManager).toString() }
+                    .getOrDefault("")
+                val label = desktopLabel(context.packageName, info.packageName, fallback)
+                info.packageName to label
+            }
+            .distinctBy { it.first }
+            .sortedWith(compareBy({ desktopRank(context.packageName, it.first) }, { it.second }))
+        return entries.flatMap {
+            listOf(it.second.toByteArray(Charsets.UTF_8), it.first.toByteArray(Charsets.UTF_8))
+        }.toTypedArray()
+    }
+
+    /** 当前系统默认桌面包名；解析不到时用 HOME 角色是否被本应用持有兜底。 */
+    fun currentDesktop(context: Context): String {
+        val resolved = runCatching {
+            context.packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+        }.getOrNull()
+        val packageName = resolved?.activityInfo?.packageName.orEmpty()
+        if (packageName.isNotEmpty() && packageName != "android") return packageName
+        val roleManager = context.getSystemService(RoleManager::class.java)
+        if (roleManager != null && runCatching { roleManager.isRoleHeld(RoleManager.ROLE_HOME) }.getOrDefault(false)) {
+            return context.packageName
+        }
+        return ""
+    }
+
+    /** 切换默认桌面：经本机 ADB 写入 HOME 角色，结果以系统回读为准；变更需重启车机生效。 */
+    fun setDefaultDesktop(activity: Activity, packageName: String) {
+        val context = activity.applicationContext
+        Workers.run(Worker.Io) {
+            if (!isDesktop(context, packageName)) {
+                message("无法切换默认桌面：应用不可用")
+                publish(context)
+                return@run
+            }
+            val current = currentDesktop(context)
+            if (current == packageName) {
+                message("当前已是默认桌面")
+                publish(context)
+                return@run
+            }
+            var sent = runRoleCommand(context, "add-role-holder", packageName)
+            var actual = currentDesktop(context)
+            if (actual != packageName && current.isNotEmpty() && current != packageName) {
+                // 个别系统不接受直接替换独占角色：先移除旧持有者再添加目标，失败时恢复旧持有者。
+                runRoleCommand(context, "remove-role-holder", current)
+                sent = runRoleCommand(context, "add-role-holder", packageName)
+                actual = currentDesktop(context)
+                if (actual != packageName) {
+                    runRoleCommand(context, "add-role-holder", current)
+                }
+            }
+            val note = when {
+                actual == packageName -> "已设为默认桌面，重启车机后生效"
+                sent -> "切换默认桌面失败：系统未接受"
+                else -> "无法切换默认桌面：本机 ADB 未连接"
+            }
+            message(note)
+            publish(context)
+        }
+    }
+
+    /** 切换开机自动启动：只保存开关，由开机广播在车机启动后拉起桌面。 */
+    fun setBootStart(activity: Activity, enabled: Boolean) {
+        prefs(activity).edit().putBoolean(kBootStart, enabled).apply()
+        publish(activity)
+    }
+
+    private fun desktopLabel(selfPackage: String, packageName: String, fallback: String): String = when (packageName) {
+        kOriginalDesktop -> "原厂桌面"
+        selfPackage -> "深蓝桌面"
+        else -> fallback.trim().ifBlank { packageName }
+    }
+
+    private fun desktopRank(selfPackage: String, packageName: String): Int = when (packageName) {
+        kOriginalDesktop -> 0
+        selfPackage -> 1
+        else -> 2
+    }
+
+    private fun isDesktop(context: Context, packageName: String): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
+        context.packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0)).isNotEmpty()
+    }.getOrDefault(false)
+
+    private fun runRoleCommand(context: Context, action: String, packageName: String): Boolean =
+        LocalAdb.runShell(context, "cmd role $action $kRoleHome $packageName")
+
+    private fun message(text: String) {
+        Native.publishText(Channel.SETTINGS, SettingsKey.MESSAGE, text)
     }
 
     /**

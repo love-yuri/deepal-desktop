@@ -59,7 +59,7 @@ enum class WifiKey : int { Snapshot = 1 };
 enum class ConnectivityKey : int { State = 1 };
 enum class CardKey : int { MapEmbedded = 1, AppState = 2 };
 enum class ShellKey : int { Back = 1 };
-enum class SettingsKey : int { State = 1, Message = 2 };
+enum class SettingsKey : int { State = 1, Message = 2, DefaultDesktop = 3 };
 
 constexpr std::size_t kIntArrayLimit = 64;   // Ints 消息的最大元素数
 constexpr std::size_t kBlobLimit = 4 * 1024 * 1024; // Blob 消息的最大字节数
@@ -330,6 +330,8 @@ void publish_text(const int channel, const int key, std::string text) {
   if (static_cast<Channel>(channel) == Channel::Settings) {
     if (static_cast<SettingsKey>(key) == SettingsKey::Message) {
       settings().messages.emit(text);
+    } else if (static_cast<SettingsKey>(key) == SettingsKey::DefaultDesktop) {
+      settings().publish_desktop(std::move(text));
     }
     return;
   }

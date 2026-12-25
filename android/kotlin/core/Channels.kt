@@ -83,8 +83,10 @@ internal object ShellKey {
 }
 
 internal object SettingsKey {
-    /** 设置状态位：bit0 导航引导条，bit1 系统状态栏，bit2 原车车速悬浮控件。 */
+    /** 设置状态位：bit0 导航引导条，bit1 系统状态栏，bit2 原车车速悬浮控件，bit3 开机自启动。 */
     const val STATE = 1
     /** 设置操作失败等一次性提示文字。 */
     const val MESSAGE = 2
+    /** 当前系统默认桌面包名。 */
+    const val DEFAULT_DESKTOP = 3
 }

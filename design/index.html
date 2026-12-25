@@ -128,7 +128,10 @@
           </div>
           <div class='settings-rule'></div>
           <p class='settings-group'>系统</p>
-          <button class='settings-nav active' aria-current='page'>
+          <button class='settings-nav active' data-settings-category='desktop' aria-current='page'>
+            <i data-icon='home'></i><span>桌面设置</span><i data-icon='right'></i>
+          </button>
+          <button class='settings-nav' data-settings-category='notifications'>
             <i data-icon='bell'></i><span>通知设置</span><i data-icon='right'></i>
           </button>
           <button class='settings-nav' disabled>
@@ -140,20 +143,43 @@
           </button>
         </aside>
         <div class='settings-detail'>
-          <div class='settings-card'>
-            <h3>显示项</h3>
-            <button class='settings-row' data-setting='guide_bar' aria-pressed='false'>
-              <span class='settings-row-copy'><strong>导航引导条</strong><small>显示底栏上方的原厂导航引导条</small></span>
-              <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
-            </button>
-            <button class='settings-row' data-setting='system_bar' aria-pressed='false'>
-              <span class='settings-row-copy'><strong>系统状态栏</strong><small>显示原厂顶部系统状态栏</small></span>
-              <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
-            </button>
-            <button class='settings-row' data-setting='speed_overlay' aria-pressed='false'>
-              <span class='settings-row-copy'><strong>车速悬浮控件</strong><small>非 P 挡时显示原厂车速与告警悬浮条</small></span>
-              <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
-            </button>
+          <div class='settings-pane' data-pane='desktop'>
+            <div class='settings-card'>
+              <h3>默认桌面</h3>
+              <button class='settings-row settings-choice' data-desktop='com.tinnove.launcher' aria-pressed='true'>
+                <span class='settings-row-copy'><strong>原厂桌面</strong><small>切换回原厂车机桌面</small></span>
+                <span class='settings-row-state'>当前默认</span><span class='settings-radio'><i></i></span>
+              </button>
+              <button class='settings-row settings-choice' data-desktop='dev.deepal.desktop' aria-pressed='false'>
+                <span class='settings-row-copy'><strong>深蓝桌面</strong><small>使用深蓝 L06 车机桌面</small></span>
+                <span class='settings-row-state'>当前默认</span><span class='settings-radio'><i></i></span>
+              </button>
+              <p class='settings-footnote'>切换默认桌面后需重启车机生效</p>
+            </div>
+            <div class='settings-card'>
+              <h3>自启</h3>
+              <button class='settings-row' data-setting='boot_start' aria-pressed='false'>
+                <span class='settings-row-copy'><strong>开机自动启动</strong><small>车机启动后自动打开深蓝桌面</small></span>
+                <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
+              </button>
+            </div>
+          </div>
+          <div class='settings-pane' data-pane='notifications' hidden>
+            <div class='settings-card'>
+              <h3>显示项</h3>
+              <button class='settings-row' data-setting='guide_bar' aria-pressed='false'>
+                <span class='settings-row-copy'><strong>导航引导条</strong><small>显示底栏上方的原厂导航引导条</small></span>
+                <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
+              </button>
+              <button class='settings-row' data-setting='system_bar' aria-pressed='false'>
+                <span class='settings-row-copy'><strong>系统状态栏</strong><small>显示原厂顶部系统状态栏</small></span>
+                <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
+              </button>
+              <button class='settings-row' data-setting='speed_overlay' aria-pressed='false'>
+                <span class='settings-row-copy'><strong>车速悬浮控件</strong><small>非 P 挡时显示原厂车速与告警悬浮条</small></span>
+                <span class='settings-row-state'>已关闭</span><span class='settings-toggle'><i></i></span>
+              </button>
+            </div>
           </div>
           <button class='settings-close' aria-label='关闭设置'><i data-icon='close'></i></button>
         </div>
