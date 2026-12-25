@@ -33,6 +33,8 @@
   --gear-r: #8c4500;
   --gear-n: #104ea6;
   --gear-d: #005e3e;
+  --caution: #8c4500;
+  --assist-active: #005e3e;
   --halo: #f7fbff;
   --sky: #cbdff5;
   --haze: #f4faff;
@@ -100,6 +102,8 @@
     --gear-r: #ffb454;
     --gear-n: #9bceff;
     --gear-d: #56e5ac;
+    --caution: #ffb454;
+    --assist-active: #56e5ac;
     --halo: #202935;
     --grip: #8194ad;
     --sky: #1d304a;

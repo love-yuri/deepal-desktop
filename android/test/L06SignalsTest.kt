@@ -32,6 +32,17 @@ fun main() {
     check(L06Signals.network(3, 0) == (4 to 0))
     check(L06Signals.network(0, 4) == null && L06Signals.network(3, 99) == null)
 
+    check(L06Signals.turnSignal(1) == 1 && L06Signals.turnSignal(0) == 0)
+    check(L06Signals.turnSignal(2) == null && L06Signals.turnSignal(null) == null)
+    check(L06Signals.smartDrive(null, null, null) == null)
+    check(L06Signals.smartDrive(33, null, null) == (1 to 1))
+    check(L06Signals.smartDrive(33, 33, null) == (2 to 1))
+    check(L06Signals.smartDrive(33, 33, 17) == (3 to 1))
+    check(L06Signals.smartDrive(null, 49, null) == (2 to 2))
+    check(L06Signals.smartDrive(17, null, null) == (0 to 0))
+    check(L06Signals.smartDrive(null, null, 33) == (0 to 0))
+    check(L06Signals.smartDrive(34, null, 18) == (3 to 1))
+
     check(L06Signals.chargeKm(12345) == 12.3f && L06Signals.chargeKm(0) == 0f)
     check(L06Signals.chargeKm(-1) == null && L06Signals.chargeKm(null) == null)
     check(L06Signals.chargeConsumption(328) == 12.8f)

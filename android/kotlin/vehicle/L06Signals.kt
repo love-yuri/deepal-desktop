@@ -20,6 +20,48 @@ internal object L06Signals {
     fun network(type: Int, level: Int): Pair<Int, Int>? =
         if (type in 1..4 && level in 0..4) type + 1 to level else null
 
+    /** 转向灯图标：0 关闭、1 点亮，其他值或空值未知。 */
+    fun turnSignal(value: Any?): Int? = when ((value as? Number)?.toInt()) {
+        0 -> 0
+        1 -> 1
+        else -> null
+    }
+
+    private data class AssistLight(val visible: Boolean, val green: Boolean, val caution: Boolean)
+
+    // ACC/IACC 状态码位：低 4 位 0 隐藏、1 显示、2 闪烁；0x70 为颜色段（white/grey/green/orange/silence）。
+    private fun accLight(value: Int?): AssistLight? {
+        if (value == null) return null
+        val group = value and 0x70
+        return AssistLight((value and 0x0F) in 1..2, group == 0x20, group == 0x30)
+    }
+
+    // NCA 状态码位：0x30 为颜色段（green/white/grey）。
+    private fun ncaLight(value: Int?): AssistLight? {
+        if (value == null) return null
+        val group = value and 0x30
+        return AssistLight((value and 0x0F) in 1..2, group == 0x10, false)
+    }
+
+    /**
+     * 解码仪表 ACC/IACC/NCA 指示灯为顶栏智驾状态；三项都未知时返回 null。
+     * @return (mode, tone)：mode 0 未激活、1 ACC、2 IACC、3 NCA；tone 0 中性、1 激活、2 提醒
+     */
+    fun smartDrive(acc: Int?, iacc: Int?, nca: Int?): Pair<Int, Int>? {
+        if (acc == null && iacc == null && nca == null) return null
+        val ncaState = ncaLight(nca)
+        if (ncaState?.visible == true && ncaState.green) return 3 to 1
+        val iaccState = accLight(iacc)
+        if (iaccState?.visible == true && (iaccState.green || iaccState.caution)) {
+            return 2 to if (iaccState.caution) 2 else 1
+        }
+        val accState = accLight(acc)
+        if (accState?.visible == true && (accState.green || accState.caution)) {
+            return 1 to if (accState.caution) 2 else 1
+        }
+        return 0 to 0
+    }
+
     /** 自充电起里程：原值单位米，按原厂卡片截断到 0.1 km；负数或空值无效。 */
     fun chargeKm(value: Any?): Float? {
         val metres = (value as? Number)?.toInt() ?: return null

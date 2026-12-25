@@ -1,4 +1,4 @@
-// 顶部状态栏：个人入口、挡位、续航、大灯，以及记录仪、蜂窝、Wi-Fi、蓝牙、时钟和车外温度。
+// 顶部状态栏：个人入口、挡位、续航、大灯、转向灯、智驾，以及记录仪、蜂窝、Wi-Fi、蓝牙、时钟和车外温度。
 // 全部逐项绑定服务属性；只有本地时间需要每秒刷新。
 
 module;
@@ -17,6 +17,7 @@ import deepal.app.scheduler;
 import deepal.app.shell_state;
 import deepal.services.appearance;
 import deepal.services.connectivity;
+import deepal.vehicle_control.drive_assist;
 import deepal.vehicle_control.vehicle_state;
 
 using namespace yuri::ui;
@@ -35,6 +36,13 @@ std::string local_time() {
   return std::format("{:02}:{:02}", local.tm_hour, local.tm_min);
 }
 #endif
+
+/** 智驾胶囊的文案、前景色与底色。 */
+struct DriveBadgeStyle {
+  std::string label;          // 显示文本
+  yuri::graphics::Color ink;  // 文字与图标颜色
+  yuri::graphics::Color pill; // 胶囊底色
+};
 
 } // namespace deepal
 
@@ -119,6 +127,37 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
     const auto color = lamps == 1 ? (dark ? 0xff56e5acu : 0xff008463u) : (dark ? 0xffc6d1dfu : 0xff475364u);
     return image("icons/lamps", lamps < 0 ? color & 0x66ffffffu : color);
   });
+  const auto turn_indicator = [](const Property<int> &state, const std::string_view name) {
+    return combine(state, appearance().dark, [name](const int value, const bool dark) {
+      const auto idle = dark ? style::kSecondaryDark : style::kSecondary;
+      if (value == 1) {
+        return image(name, dark ? 0xff56e5acu : 0xff008463u);
+      }
+      return image(name, value < 0 ? idle & 0x66ffffffu : idle);
+    });
+  };
+  const auto drive_badge = combine(
+    drive_assist().smart_mode,
+    combine(drive_assist().smart_tone, appearance().dark, [](const int tone, const bool dark) {
+      return std::pair { tone, dark };
+    }),
+    [](const int mode, const std::pair<int, bool> &state) {
+      const auto [tone, dark] = state;
+      const auto idle = dark ? style::kSecondaryDark : style::kSecondary;
+      if (mode >= 1 && mode <= 3 && tone >= 1 && tone <= 2) {
+        const auto ink = tone == 2 ? (dark ? 0xffffb454u : 0xff8c4500u) : (dark ? 0xff56e5acu : 0xff005e3eu);
+        const auto label = mode == 1 ? std::string("ACC") : mode == 2 ? std::string("IACC") : std::string("NCA");
+        return DriveBadgeStyle { label, ink, yuri::graphics::with_alpha(ink, dark ? 0x29 : 0x1f) };
+      }
+      return DriveBadgeStyle { std::string("智驾"), mode < 0 ? idle & 0x66ffffffu : idle, 0u };
+    }
+  );
+  const auto drive_label = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.label; });
+  const auto drive_ink = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.ink; });
+  const auto drive_pill = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.pill; });
+  const auto drive_icon = drive_badge.map([](const DriveBadgeStyle &badge) {
+    return image("icons/driveAssist", badge.ink);
+  });
   const auto symbol = [](const std::string_view name) {
     return icon(name, 42, style::kInk, style::kInkDark).vcenter();
   };
@@ -174,9 +213,20 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
   dsl::HBox(36).padding(Insets(44, 0, 40, 0))(
     dsl::HBox(28).flex(0)(
       tap([] { shell().open(Sheet::Profile); }, icon("profile", 56).center()).fixed_size(88, 88).vcenter(),
-      dsl::HBox(4).flex(0)(gear(Gear::Park), gear(Gear::Reverse), gear(Gear::Neutral), gear(Gear::Drive)),
+      dsl::HBox(4).flex(0)(gear(Gear::Park), gear(Gear::Reverse), gear(Gear::Neutral), gear(Gear::Drive))
+        .margin(Insets(-16, 0, 0, 0)),
       std::move(range_status),
-      dsl::Image().source(lamp).fixed_size(48, 48).vcenter()
+      dsl::Image().source(lamp).fixed_size(48, 48).vcenter(),
+      dsl::HBox(6).flex(0).vcenter()(
+        dsl::Image().source(turn_indicator(car.turn_left, "icons/turnLeft")).fixed_size(36, 36).vcenter(),
+        dsl::Image().source(turn_indicator(car.turn_right, "icons/turnRight")).fixed_size(36, 36).vcenter()
+      ),
+      dsl::Border().fixed_size(132, 48).radius(24).background(drive_pill).vcenter()(
+        dsl::HBox(8).center()(
+          dsl::Image().source(drive_icon).fixed_size(30, 30).vcenter(),
+          label_colored(drive_label, 24, drive_ink, true).font(desktop_font(24, true, false)).vcenter()
+        )
+      )
     ),
     dsl::VBox(),
     dsl::HBox(20).flex(0)(

@@ -50,7 +50,7 @@ libs/pixel-journey/        ui 库：基础控件、渲染、yuri.ui.capture 调�
 - 每一项状态是服务上的一个 `yuri::ui::Property`，界面用 `map` / `combine` 逐项绑定。没有“整体状态已变化”事件。
 - `Property::set` 在值相等时不通知；在非 UI 线程调用时自动投递到 UI 线程。所有平台上报都经 `native_bridge` 走 `set`，所以通知统一切到 UI 线程。
 - 需要保持一致的多个值用一条消息传递：一轮空调读回（八项读数、可调位图、步长）、一份媒体会话快照、一份 Wi-Fi 快照。`native_bridge` 在同一个 UI 任务里把它们逐项写入各属性，界面不会看到半新半旧的组合。
-- 相互独立的简单值逐项上报：车速、挡位、续航、电量、自充电起里程/电耗、大灯、车外温度、智驾原值、连接状态。
+- 相互独立的简单值逐项上报：车速、挡位、续航、电量、自充电起里程/电耗、转向灯、智驾状态、大灯、车外温度、智驾原值、连接状态。
 - 界面自身的状态（当前面板、弹层开关、性能浮窗、轻提示）在 `ShellState`；跨面板动作用 `ShellAction` 信号请求，由主窗执行。
 - 控制失败等一次性事件用 `Signal`，都在 UI 线程发射。
 
@@ -58,10 +58,10 @@ libs/pixel-journey/        ui 库：基础控件、渲染、yuri.ui.capture 调�
 
 | 服务 | 模块 | 状态（每项一个 Property） | 来源 |
 | --- | --- | --- | --- |
-| `VehicleStateService` | `vehicle_control.vehicle_state` | 车速、选挡、当前实际挡位原值、续航、电量、自充电起里程/电耗、大灯、车外温度 | C518 自充电起数据在连接时读取初值，之后由事件推送，车外温度每秒读取，其余车况使用属性回调 |
+| `VehicleStateService` | `vehicle_control.vehicle_state` | 车速、选挡、当前实际挡位原值、续航、电量、自充电起里程/电耗、大灯、左右转向灯、车外温度 | C518 自充电起数据在连接时读取初值，之后由事件推送，车外温度每秒读取，左右转向灯和其余车况使用属性回调 |
 | `HvacService` | `vehicle_control.hvac` | 八项显示值、可调位图、状态说明 | C518 使用原厂空调回调，其他车型使用 Android Car 回调；本地预测 → 读回确认，2 秒超时回退 |
 | `SeatService` | `vehicle_control.seat` | 无（目前只打开原厂座椅设置） | — |
-| `DriveAssistService` | `vehicle_control.drive_assist` | 九项智驾与巡航属性的原值 | Android Car 属性回调；含义待实车验证，界面不绑定 |
+| `DriveAssistService` | `vehicle_control.drive_assist` | 九项智驾与巡航属性的原值、顶栏智驾模式/色调 | Android Car 属性回调；原值含义待实车验证；顶栏状态由仪表 WarningIcon 解码，不直接绑定原值 |
 | `AppearanceService` | `services.appearance` | 日夜、关闭动画、字体缩放 | 启动时同步读取一次，之后由配置变化推送 |
 | `ConnectivityService` | `services.connectivity` | Wi-Fi、蓝牙音频、蜂窝制式与格数、记录仪 | 系统回调；C518 蜂窝格数与记录仪状态低频读取 |
 | `MediaService` | `services.media` | 授权、可用、标题、歌手、专辑、应用、播放中、时长、位置、速度、动作、收藏、封面 | 媒体会话回调；进度每 30 秒校准 |
@@ -80,8 +80,9 @@ Kotlin 只通过 `Native.kt` 的六个 `publish*` 上报状态，`postFrame` 单
 | channel | key | 类型 | 内容 |
 | --- | --- | --- | --- |
 | APPEARANCE | FLAGS | Int | bit0 深色，bit1 关闭动画，bit8 起字体缩放百分比 |
-| VEHICLE | SPEED / GEAR / CURRENT_GEAR / RANGE_KM / BATTERY / CHARGE_KM / CHARGE_CONSUMPTION / LAMPS / OUTSIDE | Int / Float | 单项状态；GEAR 为 VehicleGear 位值，OUTSIDE 以 `Int.MIN_VALUE` 表示未知，CHARGE_KM/CHARGE_CONSUMPTION 为自充电起里程（km）与电耗（kWh/100km） |
+| VEHICLE | SPEED / GEAR / CURRENT_GEAR / RANGE_KM / BATTERY / CHARGE_KM / CHARGE_CONSUMPTION / LAMPS / OUTSIDE / TURN_LEFT / TURN_RIGHT | Int / Float | 单项状态；GEAR 为 VehicleGear 位值，OUTSIDE 以 `Int.MIN_VALUE` 表示未知，CHARGE_KM/CHARGE_CONSUMPTION 为自充电起里程（km）与电耗（kWh/100km），TURN_LEFT/RIGHT 为 -1 未知、0 关闭、1 点亮 |
 | DRIVE_ASSIST | 1–9 | Int | 九项属性的原值，-1 表示不可用；非整数只写日志 |
+| DRIVE_ASSIST | SMART_MODE / SMART_TONE | Int | 仪表 WarningIcon 解码的智驾模式（-1 未知、0 未激活、1 ACC、2 IACC、3 NCA）与色调（0 中性、1 激活、2 提醒） |
 | HVAC | ROUND | Int[17] | 八项读数、可调位图、八项步长 |
 | HVAC | DIAGNOSTIC | String | 不可用原因或连接说明 |
 | HVAC | ERROR_TARGET + 项序号，然后 ERROR_MESSAGE | Int，String | 一条控制失败分两次上报，native 只对仍在等待该项该目标值时回退 |
@@ -124,7 +125,7 @@ Kotlin 只通过 `Native.kt` 的六个 `publish*` 上报状态，`postFrame` 单
 
 ### 回调驱动的状态
 
-车速、挡位与智驾属性（Android Car `onChangeEvent`）、原厂车况与空调属性变化（`IVirturalCarProperty.register`）、原厂聚合服务自充电起里程/电耗事件（`IPolymericEventListener.onEvent`，事件号 6001）、其他车型的 Android Car 标准属性、媒体会话与播放状态、Wi-Fi 广播与网络回调、Wi-Fi/蓝牙/蜂窝制式、系统外观、卡片帧、返回键。
+车速、仪表 WarningIcon（转向灯、ACC/IACC/NCA 指示灯）与智驾属性（Android Car `onChangeEvent`）、原厂车况与空调属性变化（`IVirturalCarProperty.register`）、原厂聚合服务自充电起里程/电耗事件（`IPolymericEventListener.onEvent`，事件号 6001）、其他车型的 Android Car 标准属性、媒体会话与播放状态、Wi-Fi 广播与网络回调、Wi-Fi/蓝牙/蜂窝制式、系统外观、卡片帧、返回键。
 
 ### 仍需周期读取的任务（全部登记在调度器）
 
@@ -148,6 +149,7 @@ Kotlin 只通过 `Native.kt` 的六个 `publish*` 上报状态，`postFrame` 单
 | 属性 | ID | 处理 |
 | --- | ---: | --- |
 | IP_CLUSTER_SPEED | 557855977 | 截断取整后上报车速 |
+| IP_CLUSTER_WARN_ICON_INFO | 692073946 | 按区域 30/31 上报左右转向灯，按区域 64/65/68 的 ACC/IACC/NCA 指示灯解码智驾模式与色调；其余区域忽略 |
 | GEAR_SELECTION | 289408000 | 其他车型使用，4/2/1/8 映射为 P/R/N/D |
 | CURRENT_GEAR | 289408001 | 只记录并上报原值 |
 | ACC_WORK_MODE、IACC_WORK_MODE、ACC_IACCHWA_MODE、ADS_STATUS_INFO、DRIVE_ASSIST_STATUS_FEEDBACK、CRUISE_INDICATE、TAR_CRUISE_SPD、ADS_AUTODRIVESTATE、ADS_NDA_STATUS | 见 `VehicleIds` | 只记录原值日志（`DriveAssist` 标签），整数时上报到 `DriveAssistService`；枚举含义待实车验证，界面不绑定 |
@@ -169,6 +171,7 @@ ui::save_capture(window, "output/frame.png", window.background());
 
 ## 无法在本地验证的部分
 
+- 仪表 WarningIcon `ID_IP_CLUSTER_WARN_ICON_INFO` 的读取权限、区域回调时机与 ACC/IACC/NCA 颜色语义，需实车核对。
 - 自充电起信号所用的原厂聚合服务 `polymeric_service` 对普通安装包是否开放，方法 1039/1044 的返回与刷新延迟，需实车核对。
 - 九项智驾属性与 `CURRENT_GEAR`：车机是否支持、权限、值类型和含义，只能实车看 `DriveAssist` 日志。
 - 原厂虚拟车服务 `register` 对普通签名应用是否生效；回调线程与频率。

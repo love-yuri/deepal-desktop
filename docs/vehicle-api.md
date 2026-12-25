@@ -8,7 +8,7 @@ C518 车况只有一个 1 秒定时任务，空调没有定时任务。
 
 - 连接原厂聚合服务后由事件推送更新自充电起里程与平均电耗；1 秒任务同时读取车外温度及其两个有效性标记，并只做聚合服务连接看门狗（未连接或断线时重试）。首次立即执行，上一轮仍在排队或执行时跳过本次。读数无效或服务不可用时只清空对应字段。
 - 原厂虚拟车服务通过 `IVirturalCarProperty.register`（事务 5）订阅表显电量、表显续航、选挡、大灯和空调，停止时通过事务 6 注销。批量回调（事务 2）和单项回调（事务 3）都先读取每个对象的存在标记，解析属性编号、区域、状态和值。按回调内容直接更新，不重读属性。错误回调（事务 4）将对应属性标为不可用。
-- Android Car 订阅仪表车速、实际挡位、智驾与巡航属性。服务就绪或权限申请返回时补订缺失属性，按支持清单及已知权限过滤，不主动读值探测。
+- Android Car 订阅仪表车速、仪表 WarningIcon（转向灯与 ACC/IACC/NCA 指示灯）、实际挡位、智驾与巡航属性。服务就绪或权限申请返回时补订缺失属性，按支持清单及已知权限过滤，不主动读值探测。
 - 回调项在首个有效事件前保持未知。正常静默时保留最后一次有效值，出错或服务断开时清空相关读数。无定时补读、无第二数据源切换。蜂窝和记录仪仍每 2 秒采样，见下方顶栏说明。
 
 ### 原厂车况只读通道
@@ -31,6 +31,18 @@ C518 车况只有一个 1 秒定时任务，空调没有定时任务。
 - 里程原值为整数米，按原厂 `DataFormatUtil.formatDistance` 截断到 0.1 km（`metres / 100 / 10f`）；负数或非数值无效。
 - 平均电耗原值为 0–510 的整数，按原厂 `formatEvElecCost` 偏移 200 后除 10，得到 kWh/100km，允许负值；超出范围或非数值无效。
 - 服务不存在、调用失败、返回非 `000000` 结果或别名无值时，对应字段清空，左屏显示 `--`；下次采样按 5 秒退避重试。普通安装包调用该服务和别名是否受车机鉴权限制，待实车验证。
+
+### 转向灯与智驾状态（与 SystemUI 仪表图标同源）
+
+通过同一个 Android Car `CarPropertyManager` 监听器订阅 `ID_IP_CLUSTER_WARN_ICON_INFO`（692073946，厂商属性，按区域回调整数状态码），解码规则取自 SystemUI `ClusterWarnIconInfo`、`ParkingBrakeWarnInfo` 和 `IDASInfo`：
+
+| 区域 | 含义 | 顶栏显示 |
+| ---: | --- | --- |
+| 30、31 | 左、右转向灯 | 状态码 1 点亮、0 关闭，其他值或空值未知（顶栏 42% 不透明度） |
+| 64、65 | ACC、IACC 指示灯 | 低 4 位 1/2 表示显示/闪烁；状态码颜色段 `0x20` 为绿色激活、`0x30` 为琥珀提醒，其他颜色段不点亮顶栏 |
+| 68 | NCA 指示灯 | 低 4 位 1/2 表示显示/闪烁；颜色段 `0x10` 为绿色激活，其余不点亮顶栏 |
+
+智驾状态按 NCA > IACC > ACC 取最高优先级激活项：绿色显示 `NCA`/`IACC`/`ACC` 与对应胶囊底，琥珀显示提醒色；三项均未激活时显示方向盘图标与“智驾”，三项都未收到前显示未知态。该属性与 `ID_IP_CLUSTER_SPEED` 同属厂商属性，读取权限、各区域初始回调和颜色语义仍待实车用 `adb logcat -s CarProperties:I VehicleService:I` 核对；若订阅被拒绝，图标保持未知态，不影响其它车况。
 
 ### 原厂仪表车速（与 SystemUI ClusterView 同源）
 
@@ -107,7 +119,7 @@ C518 通过桌面.apk 的 `VirtualCarHvacManager` 和 `IVirturalCarProperty` 读
 - 记录仪状态依赖已授权的本机 ADB 助手。助手只匹配 `com.changan.evs.appservice` 当前进程的 EVS 诊断，取 DvrCycleRecordMonitor 每约 10 秒发布的 Current State，或 DvrManager 的状态变更和查询结果。三者都来自 `getCycleRecordState()`。不采集录像文件，不保存日志，不向桌面传递原文。只表示循环录制，无法单独识别紧急片段保存。
 - 桌面每两秒读取一次三态值，样本满 15 秒失效。助手断开、日志格式不匹配或数据过期时显示“未知”。固件升级后需复核日志格式。前台结束后停止采样，无请求时助手关闭日志流。
 
-2026-12-20 在 C518 驻车时验证了两区 24.5°C、0 档、五项开关、P 挡、车外 6°C、5G、录像中，以及切回桌面后恢复录像状态。未操作空调或切换录制。行程三项当时返回 -211，已改用原厂聚合服务的自充电起数据；`PolymericClient` 为 2026-12-24 新增，尚未实车核对。解码回归见 `android/test/L06SignalsTest.kt`。
+2026-12-20 在 C518 驻车时验证了两区 24.5°C、0 档、五项开关、P 挡、车外 6°C、5G、录像中，以及切回桌面后恢复录像状态。未操作空调或切换录制。行程三项当时返回 -211，已改用原厂聚合服务的自充电起数据；`PolymericClient` 和 `ID_IP_CLUSTER_WARN_ICON_INFO` 为 2026-12-24 新增，尚未实车核对。解码回归见 `android/test/L06SignalsTest.kt`。
 
 ## 驻车核对
 
@@ -153,7 +165,7 @@ C518 通过桌面.apk 的 `VirtualCarHvacManager` 和 `IVirturalCarProperty` 读
 | 充电状态、剩余充电时间 | `EV_CHARGE_STATE` `0x11400f41`、`EV_CHARGE_TIME_REMAINING` `0x11400f43` | 枚举、秒 | `CAR_ENERGY` | 普通应用可读，数据结构里没有对应字段 |
 | 充电枪连接、充电口盖 | `EV_CHARGE_PORT_CONNECTED` `0x1120030b`、`EV_CHARGE_PORT_OPEN` `0x1120030a` | 布尔 | `CAR_ENERGY_PORTS` | 普通应用可读；按用户说明 L06 没有充电口开关，数据结构里没有对应字段 |
 | 电子手刹 | `PARKING_BRAKE_ON` `0x11200402` | 布尔 | `CAR_POWERTRAIN` | 普通应用可读，界面没有对应元素 |
-| 转向灯、雾灯 | `TURN_SIGNAL_STATE` `0x11400408` 等 | 枚举 | `CAR_EXTERIOR_LIGHTS` | 特权权限 |
+| 转向灯、雾灯 | `TURN_SIGNAL_STATE` `0x11400408` 等 | 枚举 | `CAR_EXTERIOR_LIGHTS` | 特权权限；C518 顶栏改从仪表 WarningIcon 属性读取左右转向灯 |
 | 车门开闭、后备箱 | `DOOR_POS` `0x16400b00` | 整数 | `CONTROL_CAR_DOORS` | 特权权限 |
 | 胎压 | `TIRE_PRESSURE` `0x17600309` | kPa | `CAR_TIRES` | 特权权限 |
 | 车型、年款 | `INFO_MODEL`、`INFO_MODEL_YEAR` | 字符串、整数 | `CAR_INFO` | 普通应用可读，界面没有用到 |
@@ -171,7 +183,7 @@ dumpsys package dev.deepal.desktop | grep "car.permission"
 dumpsys car_service --hal | grep -Ei "Property:(0x11600308|0x11600309|0x1160030d|0x11600106|0x11400400|0x11400401|0x16200b02|0x11400e00|0x11400e01|0x11600703|0x11600207)"
 ```
 
-`dumpsys` 需要 shell 权限，所以只用于人工核对，应用本身不读取。
+`dumpsys` 需要 shell 权限，所以只用于人工核对，应用本身不读取。2026-12-24 新增的仪表 WarningIcon 与聚合服务可另用 `adb logcat -s CarProperties:I VehicleService:I PolymericClient:W` 只读观察订阅、原值与失败原因。
 
 ## 依据
 

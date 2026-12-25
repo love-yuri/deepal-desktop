@@ -46,11 +46,12 @@ enum class Channel : int {
 enum class AppearanceKey : int { Flags = 1 };
 enum class VehicleKey : int {
   Speed = 1, Gear = 2, CurrentGear = 3, RangeKm = 4, Battery = 5,
-  ChargeKm = 6, ChargeConsumption = 7, Lamps = 8, Outside = 9,
+  ChargeKm = 6, ChargeConsumption = 7, Lamps = 8, Outside = 9, TurnLeft = 10, TurnRight = 11,
 };
 enum class DriveAssistKey : int {
   AccWorkMode = 1, IaccWorkMode = 2, AccIacchwaMode = 3, AdsStatusInfo = 4, DriveAssistFeedback = 5,
   CruiseIndicate = 6, TargetCruiseSpeed = 7, AdsAutoDriveState = 8, AdsNdaStatus = 9,
+  SmartMode = 10, SmartTone = 11,
 };
 enum class HvacKey : int { Round = 1, Diagnostic = 2, ErrorTarget = 16, ErrorMessage = 17 };
 enum class MediaKey : int { Session = 1, Artwork = 2 };
@@ -205,6 +206,12 @@ void publish_int(const int channel, const int key, const int value) {
         case VehicleKey::Lamps:
           vehicle().lamps = value;
           break;
+        case VehicleKey::TurnLeft:
+          vehicle().turn_left = value;
+          break;
+        case VehicleKey::TurnRight:
+          vehicle().turn_right = value;
+          break;
         case VehicleKey::Outside:
           vehicle().outside = value == kOutsideUnknown ? std::optional<int> {} : std::optional<int> { value };
           break;
@@ -240,6 +247,12 @@ void publish_int(const int channel, const int key, const int value) {
           break;
         case DriveAssistKey::AdsNdaStatus:
           drive_assist().ads_nda_status = value;
+          break;
+        case DriveAssistKey::SmartMode:
+          drive_assist().smart_mode = value;
+          break;
+        case DriveAssistKey::SmartTone:
+          drive_assist().smart_tone = value;
           break;
       }
       break;

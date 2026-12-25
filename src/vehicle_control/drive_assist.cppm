@@ -1,5 +1,6 @@
-// 智驾与巡航状态服务。这些属性的枚举含义待实车验证：这里只保存平台上报的整数，不做解释，
-// 界面在含义确认之前不绑定它们。原值日志由 Kotlin 层在回调里记录。
+// 智驾与巡航状态服务。九个属性的枚举含义待实车验证：这里只保存平台上报的原始整数，不做解释。
+// 另两项由原厂仪表 WarningIcon 解码：当前智驾模式与激活/提醒色调，供顶栏状态显示。
+// 原值日志由 Kotlin 层在回调里记录。
 
 export module deepal.vehicle_control.drive_assist;
 
@@ -23,7 +24,11 @@ public:
   Property<int> target_cruise_speed { -1 };    // TAR_CRUISE_SPD
   Property<int> ads_auto_drive_state { -1 };   // ADS_AUTODRIVESTATE
   Property<int> ads_nda_status { -1 };         // ADS_NDA_STATUS
+  Property<int> smart_mode { -1 };             // 智驾模式：-1 未知，0 未激活，1 ACC，2 IACC，3 NCA
+  Property<int> smart_tone { 0 };              // 智驾色调：0 中性，1 激活，2 提醒
 
+  /** 创建服务；Windows 预览使用设计稿状态。 */
+  DriveAssistService();
 };
 
 DriveAssistService &drive_assist();
@@ -31,6 +36,14 @@ DriveAssistService &drive_assist();
 } // namespace deepal
 
 namespace deepal {
+
+DriveAssistService::DriveAssistService() {
+#ifdef _WIN32
+  // 预览沿用设计稿的未激活状态；这些初值不编入车机 APK。
+  smart_mode = 0;
+  smart_tone = 0;
+#endif
+}
 
 DriveAssistService &drive_assist() {
   return *yuri::injector->get_required_service<DriveAssistService>();

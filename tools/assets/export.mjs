@@ -68,7 +68,7 @@ async function extract() {
     const mirror = ['right', 'next', 'seatRight'].includes(name);
     const transform = mirror ? 'translate(24 0) scale(-1 1)' : name.startsWith('compass') ? 'rotate(22 12 12)' : '';
     const width = ['trunk', 'window', 'plug', 'mirror'].includes(name) ? 1.55 :
-      ['camera', 'lamps', 'wifi', 'bell', 'sun', 'seat', 'seatRight', 'defrost', 'rearDefrost', 'volume'].includes(name) ? 2 : 1.75;
+      ['camera', 'lamps', 'wifi', 'bell', 'sun', 'seat', 'seatRight', 'defrost', 'rearDefrost', 'volume', 'driveAssist'].includes(name) ? 2 : 1.75;
     const bg = backgrounds[name];
     // 页面按日间配色求值；相机和指南针的夜间变体里，.red 要改用深色主题的 --favorite。
     const red = name.endsWith('Dark') ? '#ff7187' : token('favorite');

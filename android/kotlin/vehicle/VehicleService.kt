@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Log
 import dev.deepal.desktop.Native
 import dev.deepal.desktop.core.Channel
+import dev.deepal.desktop.core.DriveAssistKey
 import dev.deepal.desktop.core.Task
 import dev.deepal.desktop.core.VehicleKey
 import dev.deepal.desktop.core.Workers
@@ -47,6 +48,15 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private val assistSeen = hashMapOf<Int, Any?>()
     private var lastSpeed: Int? = null
     private var currentGear = -1
+    private var turnLeft = -1 // 顶栏转向灯：-1 未知，0 关闭，1 点亮
+    private var turnRight = -1
+    private var accLight: Int? = null // 仪表 ACC 指示灯原值，null 未知
+    private var iaccLight: Int? = null // 仪表 IACC 指示灯原值
+    private var ncaLight: Int? = null // 仪表 NCA 指示灯原值
+    private var publishedTurnLeft = -1
+    private var publishedTurnRight = -1
+    private var publishedSmartMode = -1
+    private var publishedSmartTone = 0
     private var poll: Task? = null
     @Volatile var started = true
 
@@ -123,6 +133,29 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         }
     }
 
+    private fun publishCluster(force: Boolean = false) {
+        if (!started) return
+        if (force || turnLeft != publishedTurnLeft) {
+            publishedTurnLeft = turnLeft
+            Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_LEFT, turnLeft)
+        }
+        if (force || turnRight != publishedTurnRight) {
+            publishedTurnRight = turnRight
+            Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_RIGHT, turnRight)
+        }
+        val state = L06Signals.smartDrive(accLight, iaccLight, ncaLight)
+        val mode = state?.first ?: -1
+        val tone = state?.second ?: 0
+        if (force || mode != publishedSmartMode) {
+            publishedSmartMode = mode
+            Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.SMART_MODE, mode)
+        }
+        if (force || tone != publishedSmartTone) {
+            publishedSmartTone = tone
+            Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.SMART_TONE, tone)
+        }
+    }
+
     private fun publishEvents(force: Boolean = false) {
         if (!started) return
         if (force || reading.soc != published.soc) {
@@ -147,6 +180,7 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         if (!started) return
         publishEvents(true)
         publishPeriodic(true)
+        publishCluster(true)
         Native.publishInt(Channel.VEHICLE, VehicleKey.SPEED, lastSpeed ?: -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.CURRENT_GEAR, currentGear)
         for ((id, value) in assistSeen) publishAssist(id, value)
@@ -158,7 +192,7 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
 
     // CarPropertySink 的回调在 CarService 指定的线程执行，转交到 vehicle 线程与其他更新串行。
     override fun changed(id: Int, area: Int, value: Any?) {
-        if (started) Workers.run { onCar(id, value) }
+        if (started) Workers.run { onCar(id, area, value) }
     }
 
     override fun unavailable(id: Int, area: Int) {
@@ -166,7 +200,7 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     }
 
     /** 处理一个 Android Car 属性事件：按编号分发，不认识的属性只记录原值。 */
-    private fun onCar(id: Int, value: Any?) {
+    private fun onCar(id: Int, area: Int, value: Any?) {
         if (!started) return
         when (id) {
             VehicleIds.CLUSTER_SPEED -> {
@@ -215,8 +249,30 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
                     ?.takeIf { it.isFinite() && it in -80f..90f }?.roundToInt()
                 publishPeriodic()
             }
+            VehicleIds.CLUSTER_WARN_ICON_INFO -> onCluster(area, value)
             else -> assist(id, value)
         }
+    }
+
+    /** 仪表警告图标：转向灯与 ACC/IACC/NCA 指示灯，其余区域不参与顶栏显示。 */
+    private fun onCluster(area: Int, value: Any?) {
+        when {
+            value == null && area == 0 -> {
+                // 属性整体不可用或服务断开时清除全部图标状态。
+                turnLeft = -1
+                turnRight = -1
+                accLight = null
+                iaccLight = null
+                ncaLight = null
+            }
+            area == VehicleIds.CLUSTER_TURN_LEFT -> turnLeft = L06Signals.turnSignal(value) ?: -1
+            area == VehicleIds.CLUSTER_TURN_RIGHT -> turnRight = L06Signals.turnSignal(value) ?: -1
+            area == VehicleIds.CLUSTER_ACC_LIGHT -> accLight = (value as? Number)?.toInt()
+            area == VehicleIds.CLUSTER_IACC_LIGHT -> iaccLight = (value as? Number)?.toInt()
+            area == VehicleIds.CLUSTER_NCA_LIGHT -> ncaLight = (value as? Number)?.toInt()
+            else -> return
+        }
+        publishCluster()
     }
 
     /** 电量百分比：round(100 × 剩余 Wh ÷ 容量 Wh)，不是厂商表显 SOC；分母无效时不显示。 */
@@ -256,9 +312,10 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         Native.publishInt(Channel.VEHICLE, VehicleKey.SPEED, speed)
     }
 
-    /** 需要订阅的 Android Car 属性：仪表车速、实际挡位和智驾；其他车型订阅标准车况。 */
+    /** 需要订阅的 Android Car 属性：仪表车速、仪表图标、实际挡位和智驾；其他车型订阅标准车况。 */
     private fun carIds(): Set<Int> = buildSet {
         add(VehicleIds.CLUSTER_SPEED)
+        add(VehicleIds.CLUSTER_WARN_ICON_INFO)
         add(VehicleIds.CURRENT_GEAR)
         if (virtual == null) {
             add(VehicleIds.GEAR_SELECTION)
@@ -325,6 +382,8 @@ internal object VehicleService {
     /** 把全部车辆状态复位为未知。 */
     private fun publishUnavailable() {
         for (key in 1..VehicleIds.driveAssist.size) Native.publishInt(Channel.DRIVE_ASSIST, key, -1)
+        Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.SMART_MODE, -1)
+        Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.SMART_TONE, 0)
         Native.publishInt(Channel.VEHICLE, VehicleKey.SPEED, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.GEAR, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.CURRENT_GEAR, -1)
@@ -334,5 +393,7 @@ internal object VehicleService {
         Native.publishFloat(Channel.VEHICLE, VehicleKey.CHARGE_CONSUMPTION, -1000f)
         Native.publishInt(Channel.VEHICLE, VehicleKey.LAMPS, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.OUTSIDE, kOutsideUnknown)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_LEFT, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_RIGHT, -1)
     }
 }

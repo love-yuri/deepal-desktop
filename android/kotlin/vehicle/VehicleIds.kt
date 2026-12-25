@@ -10,6 +10,13 @@ internal object VehicleIds {
     // 已在实车使用
     /** ID_IP_CLUSTER_SPEED：仪表 IP 域车速，原始值 0.01 km/h。 */
     const val CLUSTER_SPEED = 557855977
+    /** ID_IP_CLUSTER_WARN_ICON_INFO：仪表警告图标，按区域返回状态码，和 SystemUI ClusterView 同源。 */
+    const val CLUSTER_WARN_ICON_INFO = 692073946
+    const val CLUSTER_TURN_LEFT = 30 // 左转向灯：0 关闭，1 点亮
+    const val CLUSTER_TURN_RIGHT = 31 // 右转向灯：0 关闭，1 点亮
+    const val CLUSTER_ACC_LIGHT = 64 // ACC 指示灯状态码
+    const val CLUSTER_IACC_LIGHT = 65 // IACC 指示灯状态码
+    const val CLUSTER_NCA_LIGHT = 68 // NCA 指示灯状态码
     const val GEAR_SELECTION = VehiclePropertyIds.GEAR_SELECTION // 289408000
     const val CURRENT_GEAR = VehiclePropertyIds.CURRENT_GEAR     // 289408001
 
@@ -49,6 +56,7 @@ internal object VehicleIds {
     fun name(id: Int): String = driveAssist.firstOrNull { it.second == id }?.first
         ?: when (id) {
             CLUSTER_SPEED -> "IP_CLUSTER_SPEED"
+            CLUSTER_WARN_ICON_INFO -> "IP_CLUSTER_WARN_ICON_INFO"
             GEAR_SELECTION -> "GEAR_SELECTION"
             CURRENT_GEAR -> "CURRENT_GEAR"
             else -> "property#$id"
