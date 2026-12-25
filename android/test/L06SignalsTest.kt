@@ -31,6 +31,12 @@ fun main() {
     check(L06Signals.network(4, 3) == (5 to 3))
     check(L06Signals.network(3, 0) == (4 to 0))
     check(L06Signals.network(0, 4) == null && L06Signals.network(3, 99) == null)
+
+    check(L06Signals.chargeKm(12345) == 12.3f && L06Signals.chargeKm(0) == 0f)
+    check(L06Signals.chargeKm(-1) == null && L06Signals.chargeKm(null) == null)
+    check(L06Signals.chargeConsumption(328) == 12.8f)
+    check(L06Signals.chargeConsumption(0) == -20f && L06Signals.chargeConsumption(510) == 31f)
+    check(L06Signals.chargeConsumption(511) == null && L06Signals.chargeConsumption(-1) == null)
     val tag = "  1797738994.855  3586  5486 I EVS_APP_1.0.0.499_alph: "
     val monitor = tag + "[DvrCycleRecordMonitor][76](DvrCycleRecordMonitor.java:118):userCycleRecordSwitch: true"
     val time = 1797738994855L

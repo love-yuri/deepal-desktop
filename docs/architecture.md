@@ -36,7 +36,7 @@ android/kotlin/
   Native.kt                上报入口；DesktopActivity.kt 生命周期与宿主方法
   MediaNotificationService.kt、CardDisplayProvider.kt、ShellTouch.kt   清单或命令行引用的进程入口类，必须留在根包
   core/                    Workers（线程与调度器）、Channels（通道与键）、Services（启停顺序）、Binder、Appearance
-  vehicle/                 CarProperties（共用 Car 回调）、VirtualCar（原厂虚拟车服务及其回调）、VehicleService、VehicleIds、L06Signals
+  vehicle/                 CarProperties（共用 Car 回调）、VirtualCar（原厂虚拟车服务及其回调）、Polymeric（原厂聚合服务自充电起信号）、VehicleService、VehicleIds、L06Signals
   hvac/                    HvacService、L06Climate、L06Hvac
   media/  wifi/  status/  seat/   对应领域的服务与纯逻辑规则
   shell/                   ADB 助手、桌面设置应用与持久化、触摸转发、受信副屏、应用目录、卡片内存与恢复
@@ -50,7 +50,7 @@ libs/pixel-journey/        ui 库：基础控件、渲染、yuri.ui.capture 调�
 - 每一项状态是服务上的一个 `yuri::ui::Property`，界面用 `map` / `combine` 逐项绑定。没有“整体状态已变化”事件。
 - `Property::set` 在值相等时不通知；在非 UI 线程调用时自动投递到 UI 线程。所有平台上报都经 `native_bridge` 走 `set`，所以通知统一切到 UI 线程。
 - 需要保持一致的多个值用一条消息传递：一轮空调读回（八项读数、可调位图、步长）、一份媒体会话快照、一份 Wi-Fi 快照。`native_bridge` 在同一个 UI 任务里把它们逐项写入各属性，界面不会看到半新半旧的组合。
-- 相互独立的简单值逐项上报：车速、挡位、续航、电量、行程、大灯、车外温度、智驾原值、连接状态。
+- 相互独立的简单值逐项上报：车速、挡位、续航、电量、自充电起里程/电耗、大灯、车外温度、智驾原值、连接状态。
 - 界面自身的状态（当前面板、弹层开关、性能浮窗、轻提示）在 `ShellState`；跨面板动作用 `ShellAction` 信号请求，由主窗执行。
 - 控制失败等一次性事件用 `Signal`，都在 UI 线程发射。
 
@@ -58,7 +58,7 @@ libs/pixel-journey/        ui 库：基础控件、渲染、yuri.ui.capture 调�
 
 | 服务 | 模块 | 状态（每项一个 Property） | 来源 |
 | --- | --- | --- | --- |
-| `VehicleStateService` | `vehicle_control.vehicle_state` | 车速、选挡、当前实际挡位原值、续航、电量、行程时间/里程/电耗、大灯、车外温度 | C518 行程、能耗和车外温度每秒读取，其余车况仅用属性回调 |
+| `VehicleStateService` | `vehicle_control.vehicle_state` | 车速、选挡、当前实际挡位原值、续航、电量、自充电起里程/电耗、大灯、车外温度 | C518 自充电起数据在连接时读取初值，之后由事件推送，车外温度每秒读取，其余车况使用属性回调 |
 | `HvacService` | `vehicle_control.hvac` | 八项显示值、可调位图、状态说明 | C518 使用原厂空调回调，其他车型使用 Android Car 回调；本地预测 → 读回确认，2 秒超时回退 |
 | `SeatService` | `vehicle_control.seat` | 无（目前只打开原厂座椅设置） | — |
 | `DriveAssistService` | `vehicle_control.drive_assist` | 九项智驾与巡航属性的原值 | Android Car 属性回调；含义待实车验证，界面不绑定 |
@@ -80,8 +80,7 @@ Kotlin 只通过 `Native.kt` 的六个 `publish*` 上报状态，`postFrame` 单
 | channel | key | 类型 | 内容 |
 | --- | --- | --- | --- |
 | APPEARANCE | FLAGS | Int | bit0 深色，bit1 关闭动画，bit8 起字体缩放百分比 |
-| VEHICLE | SPEED / GEAR / CURRENT_GEAR / RANGE_KM / BATTERY / MINUTES / LAMPS / OUTSIDE | Int | 单项状态；GEAR 为 VehicleGear 位值，OUTSIDE 以 `Int.MIN_VALUE` 表示未知 |
-| VEHICLE | TRIP_KM / CONSUMPTION | Float | 单项状态 |
+| VEHICLE | SPEED / GEAR / CURRENT_GEAR / RANGE_KM / BATTERY / CHARGE_KM / CHARGE_CONSUMPTION / LAMPS / OUTSIDE | Int / Float | 单项状态；GEAR 为 VehicleGear 位值，OUTSIDE 以 `Int.MIN_VALUE` 表示未知，CHARGE_KM/CHARGE_CONSUMPTION 为自充电起里程（km）与电耗（kWh/100km） |
 | DRIVE_ASSIST | 1–9 | Int | 九项属性的原值，-1 表示不可用；非整数只写日志 |
 | HVAC | ROUND | Int[17] | 八项读数、可调位图、八项步长 |
 | HVAC | DIAGNOSTIC | String | 不可用原因或连接说明 |
@@ -113,7 +112,7 @@ Kotlin 只通过 `Native.kt` 的六个 `publish*` 上报状态，`postFrame` 单
 | --- | ---: | --- |
 | Android 主线程 | 1 | Activity 生命周期、虚拟屏与触摸、Wi-Fi 状态机、接收系统回调 |
 | `deepal-scheduler` | 1 | 唯一定时来源：只计时并把工作转交目标线程 |
-| `deepal-vehicle` | 1 | 车辆与空调的 Binder 读写、事件处理和行程、能耗、车外温度采样 |
+| `deepal-vehicle` | 1 | 车辆与空调的 Binder 读写、事件处理和车外温度采样、聚合服务连接看门狗 |
 | `deepal-io` | 1 | ADB、socket、子进程、RSS 采样、T-Box、媒体会话读取 |
 | `deepal-art` | 1 | 封面下载与解码 |
 | `ShellTouchSender` | 1 | 触摸包发往回环 socket；延迟敏感，保留独立线程 |
@@ -125,14 +124,14 @@ Kotlin 只通过 `Native.kt` 的六个 `publish*` 上报状态，`postFrame` 单
 
 ### 回调驱动的状态
 
-车速、挡位与智驾属性（Android Car `onChangeEvent`）、原厂车况与空调属性变化（`IVirturalCarProperty.register`）、其他车型的 Android Car 标准属性、媒体会话与播放状态、Wi-Fi 广播与网络回调、Wi-Fi/蓝牙/蜂窝制式、系统外观、卡片帧、返回键。
+车速、挡位与智驾属性（Android Car `onChangeEvent`）、原厂车况与空调属性变化（`IVirturalCarProperty.register`）、原厂聚合服务自充电起里程/电耗事件（`IPolymericEventListener.onEvent`，事件号 6001）、其他车型的 Android Car 标准属性、媒体会话与播放状态、Wi-Fi 广播与网络回调、Wi-Fi/蓝牙/蜂窝制式、系统外观、卡片帧、返回键。
 
 ### 仍需周期读取的任务（全部登记在调度器）
 
 | 周期 | 任务 | 线程 | 说明 |
 | --- | --- | --- | --- |
 | 1 s | 时钟、播放进度、性能浮窗采样 | UI | 只在对应控件可见时执行 |
-| 1 s | C518 行程里程、时间、能耗和车外温度 | vehicle | 含车外温度两个有效性标记。上一轮未完成时跳过本次 |
+| 1 s | C518 车外温度和聚合服务连接看门狗 | vehicle | 车外温度含两个有效性标记；聚合服务未连接或断线时重连、登记别名并读初值，数值由事件回调更新。上一轮未完成时跳过本次 |
 | 2 s | C518 蜂窝格数与记录仪状态 | io | 这两个接口没有回调可用 |
 | 30 s | 媒体进度校准 | io | 仅播放中 |
 | 5 s | 媒体授权重试 | io | 仅未获通知使用权时 |
@@ -170,6 +169,7 @@ ui::save_capture(window, "output/frame.png", window.background());
 
 ## 无法在本地验证的部分
 
+- 自充电起信号所用的原厂聚合服务 `polymeric_service` 对普通安装包是否开放，方法 1039/1044 的返回与刷新延迟，需实车核对。
 - 九项智驾属性与 `CURRENT_GEAR`：车机是否支持、权限、值类型和含义，只能实车看 `DriveAssist` 日志。
 - 原厂虚拟车服务 `register` 对普通签名应用是否生效；回调线程与频率。
 - 其他车型的 Android Car 路径（空调订阅、电量合并）：普通安装没有 `CONTROL_CAR_CLIMATE` 授权，C518 上走原厂路径。

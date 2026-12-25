@@ -17,7 +17,7 @@ private const val TAG = "VehicleService"
 private const val kEnergy = "android.car.permission.CAR_ENERGY"
 private const val kCarSpeedPermission = "android.car.permission.CAR_SPEED"
 private const val kPermissionRequest = 101
-private const val kPeriodMs = 1_000L // 行程、能耗、车外温度
+private const val kPeriodMs = 1_000L // 车外温度与聚合服务连接检查
 private const val kClusterSpeedInvalid = 65535 // 无效信号，不能用来确认收到真实的零车速
 private const val kClusterSpeedMax = 360 // 原厂显示上限
 private val kKnownGears = setOf(4, 2, 1, 8) // VehicleGear 的 P、R、N、D
@@ -38,6 +38,7 @@ private fun number(value: Any?): Float? = (value as? Number)?.toFloat()?.takeIf 
 private class Session(context: Context, library: Boolean) : CarPropertySink {
     private val car = if (library) CarProperties(context) else null
     private val virtual = if (Build.MODEL == "C518" || !library) VirtualCarClient() else null
+    private val polymeric = if (Build.MODEL == "C518") PolymericClient() else null
     private val reading = Reading()
     private val published = Reading()
     private var carLevel: Float? = null
@@ -66,6 +67,14 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         }
     )
 
+    private val polymericListener = PolymericListener { alias, value ->
+        if (started) Workers.run {
+            if (!started) return@run
+            reading.applyChargeAlias(alias, value)
+            publishPeriodic()
+        }
+    }
+
     fun begin() {
         if (!started) return
         virtual?.let { client ->
@@ -80,7 +89,9 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
             // every 首次立即执行，不额外读取初值。
             if (started) poll = Workers.every(kPeriodMs, skipIfBusy = true) {
                 if (started) {
-                    client.sample(SystemClock.elapsedRealtime(), reading)
+                    val now = SystemClock.elapsedRealtime()
+                    client.sample(now, reading)
+                    polymeric?.ensure(now, polymericListener, reading)
                     publishPeriodic()
                 }
             }
@@ -91,23 +102,20 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     fun close() {
         started = false
         poll?.cancel()
+        polymeric?.close()
         virtual?.unregister(VirtualCarClient.vehicleIds, listener)
         car?.release()
     }
 
     private fun publishPeriodic(force: Boolean = false) {
         if (!started) return
-        if (force || reading.minutes != published.minutes) {
-            published.minutes = reading.minutes
-            Native.publishInt(Channel.VEHICLE, VehicleKey.MINUTES, reading.minutes ?: -1)
+        if (force || reading.chargeKm != published.chargeKm) {
+            published.chargeKm = reading.chargeKm
+            Native.publishFloat(Channel.VEHICLE, VehicleKey.CHARGE_KM, reading.chargeKm ?: -1f)
         }
-        if (force || reading.tripKm != published.tripKm) {
-            published.tripKm = reading.tripKm
-            Native.publishFloat(Channel.VEHICLE, VehicleKey.TRIP_KM, reading.tripKm ?: -1f)
-        }
-        if (force || reading.consumption != published.consumption) {
-            published.consumption = reading.consumption
-            Native.publishFloat(Channel.VEHICLE, VehicleKey.CONSUMPTION, reading.consumption ?: -1000f)
+        if (force || reading.chargeConsumption != published.chargeConsumption) {
+            published.chargeConsumption = reading.chargeConsumption
+            Native.publishFloat(Channel.VEHICLE, VehicleKey.CHARGE_CONSUMPTION, reading.chargeConsumption ?: -1000f)
         }
         if (force || reading.outside != published.outside) {
             published.outside = reading.outside
@@ -322,9 +330,8 @@ internal object VehicleService {
         Native.publishInt(Channel.VEHICLE, VehicleKey.CURRENT_GEAR, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.RANGE_KM, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.BATTERY, -1)
-        Native.publishInt(Channel.VEHICLE, VehicleKey.MINUTES, -1)
-        Native.publishFloat(Channel.VEHICLE, VehicleKey.TRIP_KM, -1f)
-        Native.publishFloat(Channel.VEHICLE, VehicleKey.CONSUMPTION, -1000f)
+        Native.publishFloat(Channel.VEHICLE, VehicleKey.CHARGE_KM, -1f)
+        Native.publishFloat(Channel.VEHICLE, VehicleKey.CHARGE_CONSUMPTION, -1000f)
         Native.publishInt(Channel.VEHICLE, VehicleKey.LAMPS, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.OUTSIDE, kOutsideUnknown)
     }

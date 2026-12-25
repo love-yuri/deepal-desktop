@@ -36,9 +36,6 @@ private const val kStatusAccessDenied = -203
 // 虚拟车属性编号，取自桌面.apk 内 VirtualCarSensorManager、VirtualCarCabinManager 等的具名常量。
 private const val kSocDisplay = 826279295 // ID_PCU_SOC_DSP：仪表显示的电量，%
 private const val kRangeDisplay = 826279620 // ID_PCU_EDTE_DISP：仪表显示的纯电续航，km
-private const val kTripMetres = 826279312 // ID_REEV_THIS_TRIP_ELEC_DRIVING_DISTANCE：本次行程纯电里程，m
-private const val kTripMinutes = 826279313 // ID_REEV_THIS_TRIP_ELEC_DRIVING_TIME：本次行程纯电行驶时间，min
-private const val kTripConsumption = 826279375 // ID_REEV_THIS_TRIP_ELEC_AVERAGE_POWER：本次行程平均电耗，(原值-200)/10
 private const val kGear = 826278449 // SENSOR_TYPE_CURRENT_GEAR：位值与 VehicleGear 相同
 private const val kLowBeam = 826278785 // ID_HEADLIGHTS_ON：近光灯，2 开启、1 关闭
 private const val kAirTemperature = 945815826 // ID_INOUT_AIR_TEMP：区域 2 为车外温度，°C
@@ -51,18 +48,9 @@ private const val kDenyRetryMs = 60_000L
 
 // 原厂左侧卡片的解码规则，见 com.adayo.apacard.utils.DataFormatUtil。
 private const val kRangeLimit = 2047 // 只把 0–2046 km 当作有效续航
-private const val kConsumptionLimit = 510 // 电耗原值的上限
-private const val kConsumptionOffset = 200 // 电耗原值的偏移
-private const val kTripLimitMetres = 9_999_999
-private const val kTripLimitMinutes = 65_534
-private const val kTripSlackMetres = 2_000f // 行驶时间按分钟取整，起步的最后一分钟留出余量
-private const val kMetresPerMinute = 200_000f / 60f // 200 km/h，用来排除被误读的其他信号
 private val kKnownGears = setOf(4, 2, 1, 8) // VehicleGear 的 P、R、N、D
 
 private class VcarUnavailable : Exception()
-
-/** 一轮行程读数；时间或电耗为 null 表示该分项未知。 */
-private class Trip(val metres: Int, val minutes: Int?, val consumption: Float?)
 
 /** 周期采样和事件更新各自只修改自己的字段。 */
 internal class Reading {
@@ -70,9 +58,8 @@ internal class Reading {
     var range: Int? = null
     var gear: Int? = null
     var lamps: Int? = null
-    var minutes: Int? = null
-    var tripKm: Float? = null
-    var consumption: Float? = null
+    var chargeKm: Float? = null
+    var chargeConsumption: Float? = null
     var outside: Int? = null
 
     fun apply(event: VirtualEvent) {
@@ -86,18 +73,11 @@ internal class Reading {
     }
 
     fun clearPeriodic() {
-        minutes = null
-        tripKm = null
-        consumption = null
         outside = null
     }
 
-    /** C518 每秒只读行程三项、车外温度及其两个有效性标记。 */
+    /** C518 每秒只读车外温度及其两个有效性标记；自充电起数据由 PolymericClient 读取。 */
     fun sample(read: (Int, Int) -> Any?) {
-        val trip = decodeTrip(read(kTripMetres, 0), read(kTripMinutes, 0), read(kTripConsumption, 0))
-        minutes = trip?.minutes
-        tripKm = trip?.let { it.metres / 1000f }
-        consumption = trip?.consumption
         outside = L06Signals.outside(read(kAirTemperature, kOutsideArea), read(kVendorValid, 4), read(kTimeout, 0))
     }
 }
@@ -134,18 +114,6 @@ private fun decodeLamps(value: Any?): Int? {
         1 -> 0
         else -> null
     }
-}
-
-private fun decodeTrip(metresValue: Any?, minutesValue: Any?, consumptionValue: Any?): Trip? {
-    val distance = (metresValue as? Number)?.toFloat() ?: return null
-    if (!distance.isFinite() || distance < 0f || distance > kTripLimitMetres) return null
-    val rawMinutes = (minutesValue as? Number)?.toFloat()
-    val minutes = rawMinutes?.takeIf { it.isFinite() && it >= 0f && it <= kTripLimitMinutes }?.toInt()
-    // 里程除以行驶时间不可能超过车速上限，用来排除被误读的其他信号。
-    if (minutes != null && distance > minutes * kMetresPerMinute + kTripSlackMetres) return null
-    val rawConsumption = (consumptionValue as? Number)?.toInt()
-    val consumption = if (distance > 0f && rawConsumption != null && rawConsumption in 0..kConsumptionLimit) (rawConsumption - kConsumptionOffset) / 10f else null
-    return Trip(distance.toInt(), minutes, consumption)
 }
 
 /**

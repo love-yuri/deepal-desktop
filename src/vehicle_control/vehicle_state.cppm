@@ -28,9 +28,8 @@ public:
   Property<int> current_gear { -1 };                  // CURRENT_GEAR 原值，只记录，不解释
   Property<int> range_km { -1 };                      // 剩余续航里程，km
   Property<int> battery { -1 };                       // 动力电池电量，%
-  Property<int> minutes { -1 };                       // 本次行驶时间，min
-  Property<float> trip_km { -1.f };                   // 本次行驶里程，km
-  Property<float> consumption { -1000.f };            // 平均电耗，kWh/100km，允许负值，-1000 表示未上报
+  Property<float> charge_km { -1.f };                 // 自充电起里程，km
+  Property<float> charge_consumption { -1000.f };     // 自充电起平均电耗，kWh/100km，允许负值，-1000 表示未上报
   Property<int> lamps { -1 };                         // 前大灯：1 开启，0 关闭，-1 未知
   Property<std::optional<int>> outside { std::nullopt }; // 车外摄氏温度，允许负值
 
@@ -85,9 +84,8 @@ VehicleStateService::VehicleStateService() {
   speed_kph = 0;
   range_km = 428;
   battery = 82;
-  minutes = 48;
-  trip_km = 32.6f;
-  consumption = 12.8f;
+  charge_km = 126.4f;
+  charge_consumption = 12.8f;
   gear = Gear::Park;
   lamps = 1;
   outside = 26;

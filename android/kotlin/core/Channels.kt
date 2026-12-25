@@ -28,11 +28,10 @@ internal object VehicleKey {
     const val CURRENT_GEAR = 3
     const val RANGE_KM = 4
     const val BATTERY = 5
-    const val MINUTES = 6
-    const val TRIP_KM = 7
-    const val CONSUMPTION = 8
-    const val LAMPS = 9
-    const val OUTSIDE = 10
+    const val CHARGE_KM = 6
+    const val CHARGE_CONSUMPTION = 7
+    const val LAMPS = 8
+    const val OUTSIDE = 9
 }
 
 /** 智驾与巡航属性，顺序与原厂属性清单一一对应。 */

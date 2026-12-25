@@ -15,7 +15,7 @@ using layout::Insets;
 
 export namespace deepal {
 
-/** 左屏车辆状态、快捷控制和本次行程。 */
+/** 左屏车辆状态、快捷控制和自充电起行程。 */
 class Vehicle final : public Widget {
 public:
   /**
@@ -124,14 +124,11 @@ dsl::Create Vehicle::shortcut(const std::size_t index, const std::string_view na
 }
 
 dsl::Create Vehicle::trip() {
-  // 每一项只绑定自己的属性；读不到时显示占位。
-  const auto kilometres = vehicle().trip_km.map([](const float value) {
+  // 只展示原厂补能后行驶卡片同源的自充电起里程与平均电耗；读不到时显示占位。
+  const auto kilometres = vehicle().charge_km.map([](const float value) {
     return value < 0.f ? std::string("--") : std::format("{:.1f}", value);
   });
-  const auto minutes = vehicle().minutes.map([](const int value) {
-    return value < 0 ? std::string("--") : std::to_string(value);
-  });
-  const auto power = vehicle().consumption.map([](const float value) {
+  const auto power = vehicle().charge_consumption.map([](const float value) {
     return value < -20.f ? std::string("--") : std::format("{:.1f}", value);
   });
   const auto column = [](const std::string_view title, const std::string_view unit, const auto &value, const float weight) {
@@ -146,9 +143,8 @@ dsl::Create Vehicle::trip() {
   return dsl::VBox(44).width(1240).height(202).align(Alignment::BottomCenter).margin(Insets(42, 0, 42, 0))(
     separator().height(2).flex(0),
     dsl::HBox()(
-      column("本次行驶", "km", kilometres, 3), separator().fixed_size(2, 92),
-      column("行驶时间", "min", minutes, 3), separator().fixed_size(2, 92),
-      column("平均电耗", "kWh/100km", power, 4)
+      column("自充电起里程", "km", kilometres, 1), separator().fixed_size(2, 92),
+      column("自充电起电耗", "kWh/100km", power, 1)
     )
   ).take();
 }

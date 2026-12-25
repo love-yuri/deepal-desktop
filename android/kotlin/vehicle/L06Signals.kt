@@ -20,6 +20,20 @@ internal object L06Signals {
     fun network(type: Int, level: Int): Pair<Int, Int>? =
         if (type in 1..4 && level in 0..4) type + 1 to level else null
 
+    /** 自充电起里程：原值单位米，按原厂卡片截断到 0.1 km；负数或空值无效。 */
+    fun chargeKm(value: Any?): Float? {
+        val metres = (value as? Number)?.toInt() ?: return null
+        if (metres < 0) return null
+        return (metres / 100) / 10f
+    }
+
+    /** 自充电起平均电耗：原值偏移 200 后除 10，0..510 有效。 */
+    fun chargeConsumption(value: Any?): Float? {
+        val raw = (value as? Number)?.toInt() ?: return null
+        if (raw !in 0..510) return null
+        return (raw - 200) / 10f
+    }
+
     const val DVR_VALID_MS = 15_000L
     private val recordingLine = Regex(
         """^\s*(\d+)\.(\d{3})\s+\d+\s+\d+\s+I EVS_APP_\S+: .*?""" +

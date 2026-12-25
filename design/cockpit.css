@@ -164,7 +164,7 @@ button[aria-pressed=true] { color: var(--accent-text); }
   position: absolute;
   inset: 842px 42px auto;
   display: grid;
-  grid-template-columns: 1fr 1fr 1.3fr;
+  grid-template-columns: 1fr 1fr;
   padding-top: 45px;
   margin: 0;
   border-top: 2px solid var(--separator);

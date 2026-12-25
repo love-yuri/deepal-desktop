@@ -46,7 +46,7 @@ enum class Channel : int {
 enum class AppearanceKey : int { Flags = 1 };
 enum class VehicleKey : int {
   Speed = 1, Gear = 2, CurrentGear = 3, RangeKm = 4, Battery = 5,
-  Minutes = 6, TripKm = 7, Consumption = 8, Lamps = 9, Outside = 10,
+  ChargeKm = 6, ChargeConsumption = 7, Lamps = 8, Outside = 9,
 };
 enum class DriveAssistKey : int {
   AccWorkMode = 1, IaccWorkMode = 2, AccIacchwaMode = 3, AdsStatusInfo = 4, DriveAssistFeedback = 5,
@@ -202,9 +202,6 @@ void publish_int(const int channel, const int key, const int value) {
         case VehicleKey::Battery:
           vehicle().battery = value;
           break;
-        case VehicleKey::Minutes:
-          vehicle().minutes = value;
-          break;
         case VehicleKey::Lamps:
           vehicle().lamps = value;
           break;
@@ -280,11 +277,11 @@ void publish_float(const int channel, const int key, const float value) {
     return;
   }
   switch (static_cast<VehicleKey>(key)) {
-    case VehicleKey::TripKm:
-      vehicle().trip_km = value;
+    case VehicleKey::ChargeKm:
+      vehicle().charge_km = value;
       break;
-    case VehicleKey::Consumption:
-      vehicle().consumption = value;
+    case VehicleKey::ChargeConsumption:
+      vehicle().charge_consumption = value;
       break;
     default:
       break;

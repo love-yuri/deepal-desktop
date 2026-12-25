@@ -13,7 +13,6 @@ fun main() {
     check(VirtualCarClient.vehicleIds.toList() == events.map { it.id })
     val state = Reading()
     val periodic = mapOf(
-        (826279312 to 0) to 2400, (826279313 to 0) to 8, (826279375 to 0) to 312,
         (945815826 to 2) to -6.5f, (960498194 to 4) to 2, (829437214 to 0) to ByteArray(72)
     )
     val reads = mutableListOf<Pair<Int, Int>>()
@@ -28,10 +27,12 @@ fun main() {
     tick()
     check(state.soc == null && state.range == null && state.gear == null && state.lamps == null)
     for (event in events) state.apply(event)
+    state.chargeKm = 12.3f
+    state.chargeConsumption = 12.8f
     repeat(20) { tick() }
-    check(state.tripKm == 2.4f && state.minutes == 8 && state.consumption == 11.2f && state.outside == -6)
+    check(state.outside == -6 && state.chargeKm == 12.3f && state.chargeConsumption == 12.8f)
     state.clearPeriodic()
-    check(state.tripKm == null && state.minutes == null && state.consumption == null && state.outside == null)
+    check(state.outside == null && state.chargeKm == 12.3f && state.chargeConsumption == 12.8f)
     check(state.soc == 77 && state.range == 429 && state.gear == 4 && state.lamps == 1)
     state.apply(VirtualEvent(826279295, 1, 88))
     check(state.soc == 77)
