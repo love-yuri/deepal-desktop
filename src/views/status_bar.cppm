@@ -1,5 +1,6 @@
 // 顶部状态栏：个人入口、挡位、续航、大灯、转向灯、智驾，以及记录仪、蜂窝、Wi-Fi、蓝牙、时钟和车外温度。
 // 全部逐项绑定服务属性；只有本地时间需要每秒刷新。
+// 大灯后的车辆状态指示按优先级依次排列：转向灯在前、智驾在后，点亮才显示、不占位，后续指示继续往后追加。
 
 module;
 #ifdef __ANDROID__
@@ -58,8 +59,21 @@ public:
   explicit StatusBar(Widget *parent);
 
 private:
+  Property<bool> turn_left_ { false };     // 左转向箭头是否显示：仪表点亮中或延迟隐藏期内
+  Property<bool> turn_right_ { false };    // 右转向箭头是否显示：仪表点亮中或延迟隐藏期内
   Property<std::string> time_ { "09:41" }; // 24 小时制
+  Scheduler::Handle turn_left_hold_;       // 左箭头的延迟隐藏
+  Scheduler::Handle turn_right_hold_;      // 右箭头的延迟隐藏
   Scheduler::Handle clock_;                // Android 上每秒刷新本地时间
+
+#ifdef _WIN32
+  /** 切换到下一组演示：无指示、仅智驾、左转闪烁且智驾激活、仅智驾、双闪。 */
+  void preview_next();
+
+  int preview_stage_ = 0;                  // 当前演示组
+  bool preview_lit_ = false;               // 模拟仪表闪烁的点亮半周
+  Scheduler::Handle preview_blink_;        // 模拟仪表状态码的周期跳变
+#endif
 };
 
 } // namespace deepal
@@ -127,15 +141,6 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
     const auto color = lamps == 1 ? (dark ? 0xff56e5acu : 0xff008463u) : (dark ? 0xffc6d1dfu : 0xff475364u);
     return image("icons/lamps", lamps < 0 ? color & 0x66ffffffu : color);
   });
-  const auto turn_indicator = [](const Property<int> &state, const std::string_view name) {
-    return combine(state, appearance().dark, [name](const int value, const bool dark) {
-      const auto idle = dark ? style::kSecondaryDark : style::kSecondary;
-      if (value == 1) {
-        return image(name, dark ? 0xff56e5acu : 0xff008463u);
-      }
-      return image(name, value < 0 ? idle & 0x66ffffffu : idle);
-    });
-  };
   const auto drive_badge = combine(
     drive_assist().smart_mode,
     combine(drive_assist().smart_tone, appearance().dark, [](const int tone, const bool dark) {
@@ -143,15 +148,17 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
     }),
     [](const int mode, const std::pair<int, bool> &state) {
       const auto [tone, dark] = state;
-      const auto idle = dark ? style::kSecondaryDark : style::kSecondary;
       if (mode >= 1 && mode <= 3 && tone >= 1 && tone <= 2) {
         const auto ink = tone == 2 ? (dark ? 0xffffb454u : 0xff8c4500u) : (dark ? 0xff56e5acu : 0xff005e3eu);
         const auto label = mode == 1 ? std::string("ACC") : mode == 2 ? std::string("IACC") : std::string("NCA");
         return DriveBadgeStyle { label, ink, yuri::graphics::with_alpha(ink, dark ? 0x29 : 0x1f) };
       }
-      return DriveBadgeStyle { std::string("智驾"), mode < 0 ? idle & 0x66ffffffu : idle, 0u };
+      return DriveBadgeStyle {};
     }
   );
+  const auto show_drive = drive_badge.map([](const DriveBadgeStyle &badge) {
+    return !badge.label.empty();
+  });
   const auto drive_label = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.label; });
   const auto drive_ink = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.ink; });
   const auto drive_pill = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.pill; });
@@ -161,6 +168,25 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
   const auto symbol = [](const std::string_view name) {
     return icon(name, 42, style::kInk, style::kInkDark).vcenter();
   };
+  // 仪表转向灯状态码随闪烁在 0/1 间跳变。沿用原厂仪表 380 ms 的延迟移除：状态码回到 0 先保留箭头，
+  // 下一次点亮只取消隐藏，箭头不随闪烁抽动，排在后面的智驾胶囊也不会跟着左右跳动。
+  const auto watch_turn = [](Property<bool> &shown, Scheduler::Handle &hold) {
+    return [&shown, &hold](const int value) {
+      if (value == 1) {
+        hold.cancel();
+        shown = true;
+      } else if (value == 0 && shown.get()) {
+        hold = scheduler().after(kTurnLinger, [set = shown.setter()] {
+          set(false);
+        });
+      } else {
+        hold.cancel();
+        shown = false;
+      }
+    };
+  };
+  events().append(vehicle().turn_left.bind(watch_turn(turn_left_, turn_left_hold_)));
+  events().append(vehicle().turn_right.bind(watch_turn(turn_right_, turn_right_hold_)));
   // 右侧图标保持 88×88 触控区，可见底色只比 42×42 图标外扩 7（原型悬停、原生按下）。
   constexpr float kIconFeedbackRadius = 28.f;
   constexpr float kIconFeedbackInset = 16.f;
@@ -216,12 +242,18 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
       dsl::HBox(4).flex(0)(gear(Gear::Park), gear(Gear::Reverse), gear(Gear::Neutral), gear(Gear::Drive))
         .margin(Insets(-16, 0, 0, 0)),
       std::move(range_status),
+#ifdef _WIN32
+      // Windows 预览点按大灯循环演示转向灯与智驾；车机上大灯只是状态图标。
+      tap([this] { preview_next(); }, dsl::Image().source(lamp)).fixed_size(48, 48).vcenter(),
+#else
       dsl::Image().source(lamp).fixed_size(48, 48).vcenter(),
-      dsl::HBox(6).flex(0).vcenter()(
-        dsl::Image().source(turn_indicator(car.turn_left, "icons/turnLeft")).fixed_size(36, 36).vcenter(),
-        dsl::Image().source(turn_indicator(car.turn_right, "icons/turnRight")).fixed_size(36, 36).vcenter()
+#endif
+      // 车辆状态指示按优先级依次排列：点亮才显示、不占位；后续新增的指示继续往后追加。
+      dsl::HBox(6).flex(0).vcenter().visible(turn_left_ || turn_right_)(
+        icon("turnLeft", 36, 0xff008463u, 0xff56e5acu).visible(turn_left_),
+        icon("turnRight", 36, 0xff008463u, 0xff56e5acu).visible(turn_right_)
       ),
-      dsl::Border().fixed_size(132, 48).radius(24).background(drive_pill).vcenter()(
+      dsl::Border().fixed_size(132, 48).radius(24).background(drive_pill).vcenter().visible(show_drive)(
         dsl::HBox(8).center()(
           dsl::Image().source(drive_icon).fixed_size(30, 30).vcenter(),
           label_colored(drive_label, 24, drive_ink, true).font(desktop_font(24, true, false)).vcenter()
@@ -258,5 +290,31 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
     )
   ).mount(this);
 }
+
+#ifdef _WIN32
+void StatusBar::preview_next() {
+  preview_stage_ = (preview_stage_ + 1) % 5;
+  preview_blink_.cancel();
+  preview_lit_ = false;
+  vehicle().turn_left = 0;
+  vehicle().turn_right = 0;
+  // 第 2 组只闪左转，第 4 组双闪；中间三组让 NCA 保持激活，检查箭头与胶囊并排、箭头熄灭后胶囊前移。
+  const bool assist = preview_stage_ >= 1 && preview_stage_ <= 3;
+  const bool both = preview_stage_ == 4;
+  drive_assist().smart_mode = assist ? 3 : 0;
+  drive_assist().smart_tone = assist ? 1 : 0;
+  if (preview_stage_ != 2 && !both) {
+    return;
+  }
+  // 模拟仪表状态码：点亮与熄灭各 360 ms，熄灭半周比箭头的保留时间略短。
+  constexpr std::chrono::milliseconds kPreviewBlink { 360 };
+  preview_blink_ = scheduler().every(kPreviewBlink, [this, both] {
+    preview_lit_ = !preview_lit_;
+    const int lit = preview_lit_ ? 1 : 0;
+    vehicle().turn_left = lit;
+    vehicle().turn_right = both ? lit : 0;
+  });
+}
+#endif
 
 } // namespace deepal

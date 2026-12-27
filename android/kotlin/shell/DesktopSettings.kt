@@ -140,6 +140,15 @@ internal object DesktopSettings {
         return ""
     }
 
+    /** 本应用是默认桌面时先让原厂桌面接管前台，避免退出后系统立即重新启动本应用。 */
+    fun openOriginalDesktopIfDefault(activity: Activity) {
+        if (currentDesktop(activity) != activity.packageName) return
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .setPackage(kOriginalDesktop).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { activity.startActivity(home) }
+            .onFailure { Log.w(TAG, "无法打开原厂桌面，继续退出", it) }
+    }
+
     /** 切换默认桌面：经本机 ADB 写入 HOME 角色，结果以系统回读为准；变更需重启车机生效。 */
     fun setDefaultDesktop(activity: Activity, packageName: String) {
         val context = activity.applicationContext

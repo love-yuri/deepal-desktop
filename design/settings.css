@@ -104,6 +104,15 @@
 .settings-nav.active i:last-child { opacity: 1; }
 .settings-nav:disabled { opacity: .42; cursor: default; }
 
+.settings-exit {
+  margin-top: auto;
+  border-radius: 14px;
+  background: var(--fill-2);
+  color: var(--exit);
+  font-size: 2rem;
+  font-weight: 600;
+}
+
 .settings-detail {
   position: relative;
   min-width: 0;

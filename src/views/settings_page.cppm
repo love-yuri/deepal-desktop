@@ -266,11 +266,11 @@ SettingsPage::SettingsPage(Widget *parent) : Widget(parent) {
   });
   const auto never = category_.map([](const Category) { return false; });
 
-  auto sidebar = dsl::Border()
-    .radius(18)
-    .background(style::surface())
-    .padding(24, 24)(
-      dsl::VBox(14)(
+  auto sidebar =
+    dsl::Border()
+      .radius(18)
+      .background(style::surface())
+      .padding(24, 24)(dsl::VBox(14)(
         dsl::VBox(2).height(88).flex(0).vcenter()(
           label("设置", 44, style::kInk, style::kInkDark, true)
             .height(54)
@@ -281,15 +281,44 @@ SettingsPage::SettingsPage(Widget *parent) : Widget(parent) {
         ),
         settings_divider(),
         settings_group_label("系统"),
-        menu_item("home", "桌面设置", is_desktop, [this] { category_ = Category::Desktop; }),
-        menu_item("bell", "通知设置", is_notifications, [this] { category_ = Category::Notifications; }),
-        menu_item("settings", "显示与界面", never, [] {}, false),
+        menu_item(
+          "home",
+          "桌面设置",
+          is_desktop,
+          [this] {
+            category_ = Category::Desktop;
+          }
+        ),
+        menu_item(
+          "bell",
+          "通知设置",
+          is_notifications,
+          [this] {
+            category_ = Category::Notifications;
+          }
+        ),
+        menu_item(
+          "settings", "显示与界面", never, [] {}, false
+        ),
         settings_group_label("信息"),
-        menu_item("profile", "关于桌面", never, [] {}, false)
-      )
-    )
-    .ref(sidebar_)
-    .take();
+        menu_item(
+          "profile", "关于桌面", never, [] {}, false
+        ),
+        dsl::VBox().flex(1),
+        tap(
+          [] {
+            shell().request(ShellAction::ExitDesktop);
+          },
+          dsl::Border().radius(14).background(style::fill())(
+            label("退出桌面", style::kBody, 0xffa61e33, 0xffff9aaa, true)
+          ),
+          14.f
+        )
+          .fixed_size(372, style::kHit)
+          .flex(0)
+      ))
+      .ref(sidebar_)
+      .take();
   dsl::mount_into(*this, std::move(sidebar));
 
   auto close = dsl::Button("")

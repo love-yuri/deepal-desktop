@@ -21,14 +21,15 @@ enum class Sheet { Notifications, Profile, Climate, Volume, Phone, Apps, Wifi };
 
 /** 跨面板动作。面板只发出请求，由主窗决定如何执行。 */
 enum class ShellAction {
-  Dismiss,         // 关闭最上层的弹层或浮窗
-  Home,            // 退出应用卡片，回到此前的布局
-  ShowVehicle,     // 车辆信息全屏
-  OpenMap,         // 独立打开导航
-  OpenMusic,       // 打开音乐：车机打开音乐应用，桌面预览显示播放队列
-  LaunchMusicApp,  // 直接打开系统音乐应用；没有可打开的应用时显示全部应用
-  MediaAccess,     // 打开通知使用权设置
-  OpenSeats,       // 打开原厂座椅设置
+  Dismiss,        // 关闭最上层的弹层或浮窗
+  ExitDesktop,    // 结束本次桌面任务
+  Home,           // 退出应用卡片，回到此前的布局
+  ShowVehicle,    // 车辆信息全屏
+  OpenMap,        // 独立打开导航
+  OpenMusic,      // 打开音乐：车机打开音乐应用，桌面预览显示播放队列
+  LaunchMusicApp, // 直接打开系统音乐应用；没有可打开的应用时显示全部应用
+  MediaAccess,    // 打开通知使用权设置
+  OpenSeats,      // 打开原厂座椅设置
 };
 
 /** 桌面壳层状态。所有属性在 UI 线程读写。 */

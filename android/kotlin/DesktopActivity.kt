@@ -9,6 +9,8 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Process
 import android.provider.Settings
 import android.system.Os
 import android.view.View
@@ -56,6 +58,7 @@ class DesktopActivity : NativeActivity() {
     private val gestureExclusionLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGestureExclusion() }
     private val systemBarGuards = AtomicInteger(0)
     private var intercepting = false
+    private var exitRequested = false
     internal val activityViews = ActivityViews(this)
     private val apps by lazy { AppHost(this) }
     private val clickAudio by lazy { getSystemService(AudioManager::class.java) }
@@ -81,6 +84,7 @@ class DesktopActivity : NativeActivity() {
         window.decorView.post { updateGestureExclusion() }
         // 首帧稳定后再预热本机 ADB，避免和原生桌面初始化抢资源。
         window.decorView.postDelayed({ if (!isDestroyed) LocalAdb.warmUp(this) }, 1500)
+        MediaNotificationService.reconnect(this)
         Services.start(this)
     }
 
@@ -152,6 +156,17 @@ class DesktopActivity : NativeActivity() {
     /** 设置页切换系统默认桌面；结果由 DesktopSettings 回读后上报。 */
     fun setDefaultDesktop(packageName: String): Boolean {
         DesktopSettings.setDefaultDesktop(this, packageName)
+        return true
+    }
+
+    /** 结束当前任务，卡片和服务统一由 onDestroy 释放。 */
+    fun exitDesktop(): Boolean {
+        runOnUiThread {
+            if (exitRequested || isFinishing || isDestroyed) return@runOnUiThread
+            exitRequested = true
+            DesktopSettings.openOriginalDesktopIfDefault(this)
+            finishAndRemoveTask()
+        }
         return true
     }
 
@@ -359,5 +374,12 @@ class DesktopActivity : NativeActivity() {
         activityViews.close()
         Services.stop()
         super.onDestroy()
+        if (exitRequested) {
+            MediaNotificationService.disconnect()
+            // 等 NativeActivity 和系统销毁回调返回后再退出，普通重建不结束进程。
+            Handler(mainLooper).post {
+                if (!running) Process.killProcess(Process.myPid())
+            }
+        }
     }
 }

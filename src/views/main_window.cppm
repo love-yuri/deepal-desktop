@@ -298,6 +298,14 @@ void MainWindow::open_music_app() const {
 
 void MainWindow::perform(const ShellAction action) {
   switch (action) {
+    case ShellAction::ExitDesktop:
+#ifdef __ANDROID__
+      if (invoke_host("exitDesktop", "()Z", nullptr)) {
+        return;
+      }
+#endif
+      close();
+      break;
     case ShellAction::Dismiss:
       if (shell().modal.get() && controls_) {
         controls_->dismiss();

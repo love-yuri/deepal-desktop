@@ -361,6 +361,7 @@ settingsPage.querySelectorAll('.settings-row[data-setting]').forEach(button => {
   button.onclick = () => syncDesktopSetting(button, button.ariaPressed !== 'true');
 });
 settingsPage.querySelector('.settings-close').onclick = closeSettings;
+settingsPage.querySelector('.settings-exit').onclick = () => window.close();
 
 function action(label, callback) {
   const button = document.createElement('button');

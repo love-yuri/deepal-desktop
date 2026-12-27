@@ -1,7 +1,7 @@
 :root {
   color-scheme: light dark;
   --width: 2560px;
-  --height: 1300px;
+  --height: 1440px;
   --status: 94px;
   --dock: 162px;
   --edge: 32px;
@@ -29,6 +29,7 @@
   --battery: #12ad76;
   --running: #008463;
   --favorite: #dc3856;
+  --exit: #a61e33;
   --gear-p: #a61e33;
   --gear-r: #8c4500;
   --gear-n: #104ea6;
@@ -98,6 +99,7 @@
     --battery: #40e3a9;
     --running: #56e5ac;
     --favorite: #ff7187;
+    --exit: #ff9aaa;
     --gear-p: #ff7187;
     --gear-r: #ffb454;
     --gear-n: #9bceff;
