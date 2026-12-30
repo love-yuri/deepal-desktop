@@ -352,10 +352,38 @@ settingsNav.forEach(button => {
   };
 });
 
-const desktopChoices = Array.from(settingsPage.querySelectorAll('.settings-choice'));
-desktopChoices.forEach(button => {
-  button.onclick = () => desktopChoices.forEach(item => { item.ariaPressed = String(item === button); });
-});
+// 离线预览与原生共用示意图。未知桌面只画通用图标。
+function showDesktopChoices(entries, current) {
+  const group = find('.settings-choices');
+  const note = find('.settings-footnote span');
+  const select = name => {
+    for (const option of group.children) option.ariaPressed = String(option.dataset.desktop === name);
+    note.textContent = entries.some(entry => entry.name === name)
+      ? '切换默认桌面后需重启车机生效'
+      : '当前默认桌面不可用，切换默认桌面后需重启车机生效';
+  };
+  group.replaceChildren();
+  group.hidden = !entries.length;
+  find('.settings-empty').hidden = !!entries.length;
+  find('.settings-footnote').hidden = !entries.length;
+  for (const { name, title, preview } of entries) {
+    const button = find('#desktopChoice').content.firstElementChild.cloneNode(true);
+    button.dataset.desktop = name;
+    button.querySelector('strong').textContent = title;
+    const art = document.createElement('img');
+    art.src = `assets/home-${preview || 'generic'}.svg`;
+    art.alt = '';
+    button.prepend(art);
+    button.onclick = () => select(name);
+    group.append(button);
+  }
+  select(current);
+}
+
+showDesktopChoices([
+  { name: 'com.tinnove.launcher', title: '原厂桌面', preview: 'factory' },
+  { name: 'yuri.deepal.desktop', title: '深蓝桌面', preview: 'deepal' }
+], 'com.tinnove.launcher');
 
 settingsPage.querySelectorAll('.settings-row[data-setting]').forEach(button => {
   button.onclick = () => syncDesktopSetting(button, button.ariaPressed !== 'true');
@@ -518,6 +546,9 @@ monitor.onlostpointercapture = () => { monitor.onpointermove = null; };
 document.querySelectorAll('[data-open]').forEach(button => {
   button.onclick = () => openSheet(button.dataset.open);
 });
+if (location.hash === '#settings') {
+  openSettings();
+}
 find('#close').onclick = () => sheet.close();
 sheet.onclick = event => {
   if (event.target !== sheet) return;

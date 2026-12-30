@@ -1,4 +1,8 @@
 const glyphs = {
+  display: `<rect x='2' y='4' width='20' height='14' rx='3'/><path d='M8 21h8M12 18v3'/>`,
+  info: `<circle cx='12' cy='12' r='9.5'/><path d='M11 11h1v5m-1 0h2'/><circle class='solid' cx='12' cy='7.5' r='1.15'/>`,
+  startup: `<path d='M4 7.5a9 9 0 1 1-1 7M4 3v5h5'/><path class='solid' d='M10 8.5a.6.6 0 0 0-1 .5v6a.6.6 0 0 0 1 .5l5.6-3a.6.6 0 0 0 0-1Z'/>`,
+  speed: `<path d='M4.3 18a10 10 0 1 1 15.4 0M5.5 13H7m1-5 1 1m3-3v1.6m5.5 5.4H19M12 15l4-6'/><circle cx='12' cy='15' r='2'/>`,
   power: `<path d='M12 2v10m-5-8a9.5 9.5 0 1 0 10 0'/>`,
   engine: `<path d='M5 9h10a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2ZM8 9V6h5v3M13 6h3M3 11H1v4h2M9 16v3m5-3v3M17 11h2l2-2v8l-2-2h-2'/>`,
   snowflake: `${[0,60,120,180,240,300].map(angle=>`<path transform='rotate(${angle} 12 12)' d='M12 12V1.5M9 4l3 3 3-3'/>`).join('')}`,

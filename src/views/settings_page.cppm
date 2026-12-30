@@ -1,5 +1,4 @@
-// 设置页：与弹层共用水滴水滴展开和收拢动画，从底栏设置图标中心流出为页面。
-// 分类菜单切换“桌面设置”（默认桌面与开机自启）和“通知设置”（现有三个桌面开关）。
+// 设置页沿用车辆卡片和右侧大窗的分栏，开合时从底栏图标中心铺展。
 
 export module deepal.views.settings_page;
 
@@ -12,7 +11,6 @@ import deepal.services.appearance;
 import deepal.services.settings;
 
 using namespace yuri::ui;
-using components::Border;
 using layout::Alignment;
 using layout::Insets;
 using yuri::graphics::Canvas;
@@ -26,58 +24,41 @@ using yuri::graphics::with_alpha_f;
 
 export namespace deepal {
 
-/** 桌面设置页。 */
+/** 桌面设置页，常驻栏在页面外继续响应操作。 */
 class SettingsPage final : public Widget {
 public:
-  /** 挂载设置页内容和分类菜单。 */
+  /**
+   * 挂载设置页内容和分类菜单。
+   * @param parent 主窗内容层
+   */
   explicit SettingsPage(Widget *parent);
 
   /**
-   * 按打开进度绘制水滴水滴、页面内容和收起状态。
+   * 按开合进度绘制水滴和页面内容。
    * @param canvas 目标画布
    */
   void render(Canvas *canvas) override;
 
-  /** 页面完全展开并覆盖内容区时为真，主窗据此隐藏下层分屏。 */
-  Property<bool> covering { false };
+  Property<bool> covering { false }; // 完全展开时通知主窗隐藏分屏
 
 private:
-  /** 设置页分类。 */
+  /** 目前可用的设置分类。 */
   enum class Category { Desktop, Notifications };
 
-  /** 摆放左右两栏；页面内容自行裁切和过渡，不参与外层布局。 */
-  void layout_children() override;
+  /**
+   * 创建分类按钮，选中状态与右侧显示的内容共用同一属性。
+   * @param symbol 图标资源名
+   * @param title 分类名称
+   * @param category 目标分类
+   * @return 分类按钮
+   */
+  dsl::Create menu_item(std::string_view symbol, std::string_view title, Category category);
 
   /**
-   * 创建左侧菜单行。
-   * @param symbol 图标名称
-   * @param title 分类标题
-   * @param selected 是否选中
-   * @param click 点击动作
-   * @param enabled 是否可用
+   * 创建车辆插图、分类和固定在底部的退出按钮。
+   * @return 左侧栏
    */
-  template <typename Selected>
-  dsl::Create menu_item(std::string_view symbol, std::string_view title, const Selected &selected,
-                        std::function<void()> click, bool enabled = true);
-
-  /** 创建“桌面设置”页：默认桌面选择与开机自启。 */
-  dsl::Create desktop_page();
-
-  /** 创建“通知设置”页：现有三个桌面开关。 */
-  dsl::Create notifications_page();
-
-  /**
-   * 创建默认桌面单选项。
-   * @param title 桌面名称
-   * @param package 目标桌面包名
-   * @param summary 说明文字
-   */
-  dsl::Create desktop_choice(const std::string &title, const std::string &package,
-                             const std::string &summary);
-
-  /** 创建一行可点击开关。 */
-  dsl::Create row(Property<bool> &state, std::string_view title, std::string_view summary,
-                  std::function<void(bool)> change);
+  dsl::Create sidebar();
 
   /**
    * 启动向目标进度的过渡，中途切换从当前进度折返。
@@ -91,78 +72,349 @@ private:
    */
   void advance(float progress);
 
-  /** 绘制页面底色。 */
-  void paint_surface(Canvas *canvas) const;
-
-  float transition_ = 0.f;    // 打开进度：0 收起，1 完全展开
-  bool shown_ = false;        // 壳层设置页状态，用于忽略绑定首次回放
+  float transition_ = 0.f;                            // 打开进度，0 收起，1 完全展开
+  bool shown_ = false;                                // 忽略首次绑定时回放的相同状态
   Property<Category> category_ { Category::Desktop }; // 当前分类
-  Border *sidebar_ = nullptr; // 左侧分类栏
-  Border *detail_ = nullptr;  // 右侧配置区
-  components::Button *close_button_ = nullptr; // 右上角关闭按钮
 };
 
 } // namespace deepal
 
 namespace deepal {
 
-static dsl::Create settings_divider() {
-  return dsl::Border()
-    .background(tone(0x1f1c3047, 0x33dceaff))
-    .height(2)
+constexpr float kSettingsSidebar = 744.f;                     // 对齐三屏布局的车辆卡片
+constexpr Color kRowDay = 0xfff1f5fa, kRowNight = 0xff2e343e; // 设置项底色
+constexpr Color kMarkNight = 0xff3580ee;                      // 夜间滑轨、单选和选中边框
+
+/**
+ * 创建带整块按压反馈的设置按钮。关闭系统动画后只改变底色。
+ * @param click 点按动作
+ * @param content 按钮内容
+ * @param radius 可见圆角
+ * @param fill 随主题和选择状态变化的底色
+ * @return 保留系统点击音效的按钮
+ */
+dsl::ButtonNode settings_button(
+  std::function<void()> click,
+  dsl::Create content,
+  const float radius,
+  const Expression<Color> &fill = tone(0, 0)
+) {
+  const auto styles =
+    combine(fill, appearance().reduce_motion, [radius](const Color color, const bool reduce) {
+      auto result = touch_style();
+      for (auto *state : { &result.normal, &result.hovered, &result.pressed, &result.disabled }) {
+        state->radius = radius;
+        state->scale_duration = reduce ? 0.f : 160.f;
+      }
+      result.normal.background = color;
+      const bool dark = appearance().dark.get();
+      const Color hover = dark ? 0x1ebec8deu : 0x1a516b8fu;
+      result.hovered.background = color ? color : hover;
+      result.pressed.background = dark ? 0xff35475fu : 0xffd7e8fcu;
+      result.pressed.scale = reduce ? 1.f : .98f;
+      return result;
+    });
+  return tap(std::move(click), std::move(content), radius).bind([styles](Widget &widget) {
+    auto *const button = static_cast<components::Button *>(&widget);
+    return styles.bind([button](const components::ButtonStyles &value) {
+      button->set_style(value);
+    });
+  });
+}
+
+/**
+ * 绘制随主题变色的轮廓，描边不参与布局测量。
+ * @param radius 圆角半径
+ * @param color 描边颜色
+ * @return 透明底的描边层
+ */
+dsl::BorderNode settings_outline(const float radius, const Expression<Color> &color) {
+  return dsl::Border().radius(radius).background(0u).bind([color](Widget &widget) {
+    auto *const border = static_cast<components::Border *>(&widget);
+    return color.bind([border](const Color ink) {
+      border->set_border(ink, 4.f);
+    });
+  });
+}
+
+/**
+ * 创建未接入分类，保留真实的不可用说明，不注册点击动作。
+ * @param symbol 图标资源名
+ * @param title 分类名称
+ * @return 不可交互的菜单行
+ */
+dsl::Create unavailable_category(const std::string_view symbol, const std::string_view title) {
+  return dsl::HBox(28)
+    .height(112)
     .flex(0)
-    .margin(Insets(0, 16, 0, 16))
+    .padding(Insets(36, 0))
+    .enabled(false)(
+      icon(symbol, 44, style::kSecondary, style::kSecondaryDark).vcenter(),
+      label(title, style::kBody, style::kSecondary, style::kSecondaryDark)
+        .content_align(Alignment::CenterLeft),
+      label("暂不可用", style::kCaption, style::kSecondary, style::kSecondaryDark).flex(0)
+    )
     .take();
 }
 
-static dsl::Create settings_group_label(std::string_view text) {
-  return label(text, 24, style::kSecondary, style::kSecondaryDark, true)
-    .height(34)
-    .flex(0)
-    .content_align(Alignment::CenterLeft)
-    .take();
-}
-
-/** 默认桌面选项的说明文字，不暴露系统包名。 */
-static std::string desktop_summary(const std::string_view package) {
-  if (package == "dev.deepal.desktop") {
-    return "使用深蓝 L06 车机桌面";
-  }
+/**
+ * 根据实际桌面选择布局示意图，未知桌面不借用其他应用的画面。
+ * @param package 系统枚举的桌面包名
+ * @return 桌面布局或通用主页图标
+ */
+dsl::Create desktop_preview(const std::string_view package) {
+  std::string_view artwork = "home-generic";
   if (package == "com.tinnove.launcher") {
-    return "切换回原厂车机桌面";
+    artwork = "home-factory";
+  } else if (package == "yuri.deepal.desktop" || package == "dev.deepal.desktop") {
+    artwork = "home-deepal";
   }
-  return "使用该应用作为默认桌面";
+  return dsl::Image().image(image(artwork)).radius(18).height(368).flex(0).take();
 }
 
-/** 右上角关闭按钮的四态样式：默认透明，悬停时显示圆形底片。 */
-components::ButtonStyles settings_close_style(const bool dark) {
-  using namespace components;
-  ButtonStyle base;
-  base.background = 0;
-  base.border = 0;
-  base.border_width = 0;
-  base.padding = {};
-  base.radius = style::kHit * .5f;
-  base.scale_duration = 160;
-  ButtonStyles styles { base, base, base, base };
-  styles.hovered.background = dark ? 0x1ebec8de : 0x1a516b8f;
-  styles.pressed.background = styles.hovered.background;
-  styles.pressed.scale = .93f;
-  return styles;
+/**
+ * 创建默认桌面单选项。点击只提交请求，选中态完全由平台回读驱动。
+ * @param entry 可选桌面
+ * @return 可整块点按的选项
+ */
+dsl::Create desktop_choice(const DesktopEntry &entry) {
+  const auto selected = settings().default_desktop == entry.package;
+  const auto fill =
+    combine(selected, appearance().dark, [](const bool on, const bool dark) -> Color {
+      if (on) {
+        return dark ? 0xff1b3a5d : 0xffe6f1ff;
+      }
+      return dark ? kRowNight : kRowDay;
+    });
+  const auto mark = tone(style::kPrimary, kMarkNight);
+  auto radio = dsl::Layers().fixed_size(48, 48).vcenter()(
+    settings_outline(24, tone(style::kSecondary, style::kSecondaryDark)).visible(!selected),
+    dsl::Border().background(mark).radius(24).visible(selected)(
+      dsl::Border().background(0xffffffff).fixed_size(18, 18).center().radius(9)
+    )
+  );
+  auto content = dsl::Layers()(
+    settings_outline(32, mark).visible(selected),
+    dsl::VBox().padding(Insets(20, 20, 20, 0))(
+      desktop_preview(entry.package),
+      dsl::HBox(24).height(116).flex(0).padding(Insets(16, 0))(
+        label(entry.label, style::kBody, style::kInk, style::kInkDark, true)
+          .width(0)
+          .flex(1)
+          .content_align(Alignment::CenterLeft),
+        label("当前默认", style::kCaption, style::kLink, style::kLinkDark, true)
+          .flex(0)
+          .visible(selected),
+        std::move(radio)
+      )
+    )
+  );
+  return settings_button(
+           [package = entry.package, selected] {
+             if (!selected.get()) {
+               settings().set_default_desktop(package);
+             }
+           },
+           std::move(content).take(),
+           32.f,
+           fill
+  )
+    .height(504)
+    .take();
 }
 
-/** 平滑过渡曲线的两端缓入缓出。 */
+/**
+ * 创建与系统设置状态绑定的开关行。
+ * @param state 当前开关状态
+ * @param symbol 图标资源名
+ * @param title 设置名称
+ * @param summary 功能说明
+ * @param change 设置服务的写入方法
+ * @return 可整行点按的开关
+ */
+dsl::Create setting_row(
+  Property<bool> &state,
+  const std::string_view symbol,
+  const std::string_view title,
+  const std::string_view summary,
+  void (SettingsService::*change)(bool)
+) {
+  const auto status = state.map([](const bool enabled) {
+    return std::string(enabled ? "已开启" : "已关闭");
+  });
+  const auto ink = combine(state, appearance().dark, [](const bool enabled, const bool dark) {
+    if (enabled) {
+      return dark ? style::kLinkDark : style::kLink;
+    }
+    return dark ? style::kSecondaryDark : style::kSecondary;
+  });
+  const auto track =
+    combine(state, appearance().dark, [](const bool enabled, const bool dark) -> Color {
+      if (enabled) {
+        return dark ? kMarkNight : style::kPrimary;
+      }
+      return dark ? 0xff73849c : 0xff697c95;
+    });
+  auto toggle = dsl::Border().fixed_size(112, 64).vcenter().background(track).radius(32).padding(6)(
+    dsl::Layers()(
+      dsl::Border()
+        .background(0xffffffff)
+        .radius(26)
+        .fixed_size(52, 52)
+        .align(Alignment::CenterLeft)
+        .visible(!state),
+      dsl::Border()
+        .background(0xffffffff)
+        .radius(26)
+        .fixed_size(52, 52)
+        .align(Alignment::CenterRight)
+        .visible(state)
+    )
+  );
+  auto content = dsl::HBox(32).padding(Insets(44, 0))(
+    dsl::Border().fixed_size(96, 96).vcenter().radius(48).background(style::surface())(
+      icon(symbol, 50, style::kLink, style::kLinkDark).center()
+    ),
+    dsl::VBox(10).flex(1).vcenter()(
+      label(title, style::kBody, style::kInk, style::kInkDark, true)
+        .height(42)
+        .content_align(Alignment::CenterLeft),
+      label(summary, style::kCaption, style::kSecondary, style::kSecondaryDark)
+        .height(34)
+        .content_align(Alignment::CenterLeft)
+    ),
+    label_colored(status, style::kCaption, ink, true).flex(0),
+    std::move(toggle)
+  );
+  return settings_button(
+           [&state, change] {
+             (settings().*change)(!state.get());
+           },
+           std::move(content).take(),
+           32.f,
+           tone(kRowDay, kRowNight)
+  )
+    .height(200)
+    .flex(0)
+    .take();
+}
+
+/**
+ * 按实际 HOME 应用生成选择区。过多时整个右侧内容可以滚动，标题与关闭按钮不动。
+ * @return 默认桌面选择区和启动设置
+ */
+dsl::Create desktop_options() {
+  const auto entries = settings().desktops();
+  std::vector<dsl::Create> items;
+  if (entries.empty()) {
+    items.push_back(
+      dsl::Border()
+        .radius(32)
+        .background(tone(kRowDay, kRowNight))
+        .height(176)(
+          label("没有可切换的桌面", style::kCaption, style::kSecondary, style::kSecondaryDark)
+        )
+        .take()
+    );
+  } else {
+    std::vector<dsl::Create> choices;
+    for (const auto &entry : entries) {
+      choices.push_back(desktop_choice(entry));
+    }
+    items.push_back(dsl::Grid(2).spacing(32)(std::move(choices)).take());
+    const auto note = settings().default_desktop.map([entries](const std::string &current) {
+      return std::string(
+        std::ranges::contains(entries, current, &DesktopEntry::package) ?
+          "切换默认桌面后需重启车机生效" :
+          "当前默认桌面不可用，切换默认桌面后需重启车机生效"
+      );
+    });
+    items.push_back(
+      dsl::HBox(14)
+        .height(96)(
+          icon("info", 32, style::kSecondary, style::kSecondaryDark).vcenter(),
+          label(note, style::kCaption, style::kSecondary, style::kSecondaryDark)
+            .content_align(Alignment::CenterLeft)
+        )
+        .take()
+    );
+  }
+  items.push_back(label("启动选项", style::kTitle, style::kInk, style::kInkDark, true)
+                    .height(72)
+                    .margin(Insets(0, 48, 0, 28))
+                    .content_align(Alignment::CenterLeft)
+                    .take());
+  items.push_back(setting_row(
+    settings().boot_start,
+    "startup",
+    "开机自动启动",
+    "车机启动后自动打开深蓝桌面",
+    &SettingsService::set_boot_start
+  ));
+  return dsl::ScrollArea()(std::move(items)).take();
+}
+
+/**
+ * 创建原厂提示和状态栏的开关列表。
+ * @return 通知设置区
+ */
+dsl::Create notification_options() {
+  return dsl::ScrollArea()
+    .spacing(24)(
+      setting_row(
+        settings().guide_bar,
+        "turn",
+        "导航引导条",
+        "在底栏上方显示原厂导航引导",
+        &SettingsService::set_guide_bar
+      ),
+      setting_row(
+        settings().system_bar,
+        "signal",
+        "系统状态栏",
+        "在屏幕顶部显示原厂系统状态栏",
+        &SettingsService::set_system_bar
+      ),
+      setting_row(
+        settings().speed_overlay,
+        "speed",
+        "车速悬浮控件",
+        "非 P 挡时显示原厂车速与告警悬浮条",
+        &SettingsService::set_speed_overlay
+      )
+    )
+    .take();
+}
+
+/**
+ * 两端缓入缓出的平滑过渡。
+ * @param value 线性进度
+ * @return 平滑进度
+ */
 float page_smooth(const float value) {
   const float t = std::clamp(value, 0.f, 1.f);
   return t * t * (3.f - 2.f * t);
 }
 
-/** 将总进度映射到指定区间的平滑进度。 */
+/**
+ * 将总进度映射到指定区间。
+ * @param start 区间起点
+ * @param end 区间终点
+ * @param progress 总进度
+ * @return 区间内的平滑进度
+ */
 float page_range(const float start, const float end, const float progress) {
   return page_smooth((progress - start) / (end - start));
 }
 
-/** 水滴头部向前移动，尾部滞后、收拢。局部坐标的正 X 轴指向页面中心。 */
+/**
+ * 绘制滞后、收拢的水滴尾部，局部坐标的正 X 轴指向页面中心。
+ * @param canvas 目标画布
+ * @param offset 圆心相对启动图标的偏移
+ * @param reach 尾迹长度
+ * @param radius 圆滴半径
+ * @param paint 页面底色画笔
+ */
 void draw_drop_tail(
   Canvas &canvas,
   const Point offset,
@@ -170,8 +422,10 @@ void draw_drop_tail(
   const float radius,
   const Paint &paint
 ) {
-  if (reach <= radius) return;
-  const float tip = std::min({18.f, radius * .5f, reach - radius});
+  if (reach <= radius) {
+    return;
+  }
+  const float tip = std::min({ 18.f, radius * .5f, reach - radius });
   const float neck = (reach + radius) * .5f;
   PathBuilder path;
   path.move_to(0.f, -radius)
@@ -185,329 +439,154 @@ void draw_drop_tail(
   canvas.restore();
 }
 
-/** 单选圆点：选中为强调色实心圆加白色圆点，未选中为空心圆环。 */
-template <typename Selected>
-dsl::Create settings_radio(const Selected &selected) {
-  const auto look = combine(selected, appearance().dark, [](const bool on, const bool dark) {
-    return std::pair {
-      on ? (dark ? 0xff3b82f6u : 0xff115fccu) : (dark ? 0xffc6d1dfu : 0xff475364u),
-      on,
-    };
+dsl::Create SettingsPage::menu_item(
+  const std::string_view symbol,
+  const std::string_view title,
+  const Category category
+) {
+  const auto selected = category_ == category;
+  const auto fill =
+    combine(selected, appearance().dark, [](const bool active, const bool dark) -> Color {
+      if (!active) {
+        return 0;
+      }
+      return dark ? 0xff35475f : style::kSurface;
+    });
+  const auto ink = combine(selected, appearance().dark, [](const bool active, const bool dark) {
+    if (active) {
+      return dark ? style::kLinkDark : style::kLink;
+    }
+    return dark ? style::kInkDark : style::kInk;
   });
-  return dsl::Layers().fixed_size(56, 56)(
-    dsl::Border()
-      .background(0x00000000u)
-      .radius(28)
-      .fixed_size(56, 56)
-      .bind([look](Widget &widget) {
-        auto *const mark = static_cast<components::Border *>(&widget);
-        return look.bind([mark](const std::pair<Color, bool> &state) {
-          const auto [color, on] = state;
-          if (on) {
-            mark->set_background(color);
-            mark->set_border(color, 0.f);
-          } else {
-            mark->set_background(0x00000000u);
-            mark->set_border(color, 4.f);
-          }
-        });
-      }),
-    dsl::Border()
-      .background(tone(0xffffffff, 0xfff4f7ff))
-      .radius(10)
-      .fixed_size(20, 20)
-      .center()
-      .visible(selected)
-  ).take();
+  auto content = dsl::HBox(28).padding(Insets(36, 0))(
+    dsl::Layers().fixed_size(44, 44).vcenter()(
+      icon(symbol, 44, style::kLink, style::kLinkDark).visible(selected),
+      icon(symbol, 44, style::kInk, style::kInkDark).visible(!selected)
+    ),
+    label_colored(title, style::kBody, ink, true).content_align(Alignment::CenterLeft),
+    icon("right", 30, style::kLink, style::kLinkDark).vcenter().visible(selected)
+  );
+  return settings_button(
+           [this, category] {
+             category_ = category;
+           },
+           std::move(content).take(),
+           28.f,
+           fill
+  )
+    .height(112)
+    .flex(0)
+    .take();
 }
 
-template <typename Selected>
-dsl::Create SettingsPage::menu_item(const std::string_view symbol, const std::string_view title,
-                                    const Selected &selected, std::function<void()> click,
-                                    const bool enabled) {
-  const auto title_color = combine(selected, appearance().dark, [](const bool on, const bool dark) {
-    if (on) {
-      return dark ? style::kInkDark : style::kInk;
-    }
-    return dark ? style::kSecondaryDark : style::kSecondary;
-  });
-  const auto unselected = selected.map([](const bool on) { return !on; });
-  const auto chevron_opacity = selected.map([](const bool on) { return on ? 1.f : .35f; });
-  return tap(
-    std::move(click),
-    dsl::Layers().fixed_size(372, 76)(
-      dsl::Border()
-        .background(tone(0xffe6f1ff, 0xff1b3a5d))
-        .radius(14)
-        .visible(selected),
-      dsl::HBox(16).padding(Insets(20, 0))(
-        dsl::Layers().fixed_size(32, 32)(
-          icon(symbol, 32, style::kLink, style::kLinkDark).visible(selected),
-          icon(symbol, 32, style::kSecondary, style::kSecondaryDark).visible(unselected)
-        ).vcenter(),
-        label_colored(title, 30, title_color, true)
-          .flex(1)
-          .content_align(Alignment::CenterLeft),
-        icon("right", 24, style::kSecondary, style::kSecondaryDark)
-          .opacity(chevron_opacity)
-          .vcenter()
+dsl::Create SettingsPage::sidebar() {
+  // 山景和车型只作插图，与车辆卡片共用资源，不在设置里重复实时读数。
+  auto scenery = dsl::VBox().height(560).valignment(layout::VerticalAlignment::Top)(
+    gradient(0xffcbdff5, 0xfff4faff, 0xff1d304a, 0xff537199).height(192).flex(0),
+    gradient(0xfff4faff, 0xffc5d6e6, 0xff537199, 0xff394f68).height(64).flex(0),
+    gradient(0xffc5d6e6, 0xfff1f6fd, 0xff394f68, 0xff222b38).height(304).flex(0)
+  );
+  auto exit = settings_button(
+    [] {
+      shell().request(ShellAction::ExitDesktop);
+    },
+    dsl::HBox(18)
+      .center()(
+        icon("power", 36, 0xffa61e33, 0xffff9aaa).vcenter(),
+        label("退出桌面", style::kBody, 0xffa61e33, 0xffff9aaa, true)
       )
-    ),
-    20.f
-  ).fixed_size(372, 76).flex(0).enabled(enabled).take();
+      .take(),
+    28.f
+  );
+  return dsl::Border()
+    .width(kSettingsSidebar)
+    .min_width(kSettingsSidebar)
+    .flex(0)
+    .radius(kCardRadius)
+    .clip_content()
+    .background(tone(0xfff1f6fd, 0xff222b38))(dsl::Layers()(
+      std::move(scenery),
+      dsl::Image()
+        .image(image("mountains"))
+        .opacity(.34f)
+        .fixed_size(kSettingsSidebar, 244)
+        .align(Alignment::TopCenter)
+        .margin(Insets(0, 68, 0, 0)),
+      dsl::Image()
+        .image(image("l06"))
+        .fixed_size(620, 223)
+        .align(Alignment::TopCenter)
+        .margin(Insets(0, 170, 0, 0)),
+      label("设置", style::kTitle, style::kInk, style::kInkDark, true)
+        .height(88)
+        .align(Alignment::TopLeft)
+        .margin(Insets(64, 44, 0, 0)),
+      dsl::VBox(12)
+        .valignment(layout::VerticalAlignment::Top)
+        .margin(Insets(44, 456, 44, 0))(
+          menu_item("headUnit", "桌面设置", Category::Desktop),
+          menu_item("bell", "通知设置", Category::Notifications),
+          unavailable_category("display", "显示与界面"),
+          unavailable_category("info", "关于桌面")
+        ),
+      std::move(exit)
+        .height(96)
+        .valignment(layout::VerticalAlignment::Bottom)
+        .margin(Insets(44, 0, 44, 44))
+    ))
+    .take();
 }
 
 SettingsPage::SettingsPage(Widget *parent) : Widget(parent) {
-  const auto is_desktop = category_.map([](const Category value) {
-    return value == Category::Desktop;
+  const auto desktop = category_ == Category::Desktop;
+  const auto heading = desktop.map([](const bool active) {
+    return std::string(active ? "默认桌面" : "通知显示");
   });
-  const auto is_notifications = category_.map([](const Category value) {
-    return value == Category::Notifications;
-  });
-  const auto never = category_.map([](const Category) { return false; });
-
-  auto sidebar =
-    dsl::Border()
-      .radius(18)
-      .background(style::surface())
-      .padding(24, 24)(dsl::VBox(14)(
-        dsl::VBox(2).height(88).flex(0).vcenter()(
-          label("设置", 44, style::kInk, style::kInkDark, true)
-            .height(54)
-            .content_align(Alignment::CenterLeft),
-          label("深蓝 L06 车机桌面", 22, style::kSecondary, style::kSecondaryDark)
-            .height(30)
-            .content_align(Alignment::CenterLeft)
-        ),
-        settings_divider(),
-        settings_group_label("系统"),
-        menu_item(
-          "home",
-          "桌面设置",
-          is_desktop,
-          [this] {
-            category_ = Category::Desktop;
-          }
-        ),
-        menu_item(
-          "bell",
-          "通知设置",
-          is_notifications,
-          [this] {
-            category_ = Category::Notifications;
-          }
-        ),
-        menu_item(
-          "settings", "显示与界面", never, [] {}, false
-        ),
-        settings_group_label("信息"),
-        menu_item(
-          "profile", "关于桌面", never, [] {}, false
-        ),
-        dsl::VBox().flex(1),
-        tap(
-          [] {
-            shell().request(ShellAction::ExitDesktop);
-          },
-          dsl::Border().radius(14).background(style::fill())(
-            label("退出桌面", style::kBody, 0xffa61e33, 0xffff9aaa, true)
-          ),
-          14.f
-        )
-          .fixed_size(372, style::kHit)
-          .flex(0)
-      ))
-      .ref(sidebar_)
-      .take();
-  dsl::mount_into(*this, std::move(sidebar));
-
-  auto close = dsl::Button("")
-    .style(settings_close_style(appearance().dark.get()))
-    .content(icon("close", 38, style::kInk, style::kInkDark).center())
-    .on_click([] {
-      click_sound();
+  auto close = settings_button(
+    [] {
       shell().settings = false;
-    })
-    .fixed_size(style::kHit, style::kHit)
-    .align(Alignment::TopRight)
-    .ref(close_button_)
-    .take();
-
-  auto detail = dsl::Border()
-    .radius(18)
-    .background(style::surface())
-    .padding(24, 24)(
-      dsl::Layers()(
-        dsl::VBox(0).flex(1).visible(is_desktop)(desktop_page()),
-        dsl::VBox(0).flex(1).visible(is_notifications)(notifications_page()),
+    },
+    icon("close", 44, style::kInk, style::kInkDark).center().take(),
+    style::kHit * .5f
+  );
+  auto detail =
+    dsl::Border()
+      .radius(kCardRadius)
+      .background(style::surface())
+      .width(0)
+      .flex(1)(dsl::Layers()(
+        dsl::VBox(32).padding(Insets(64, 44, 64, 64))(
+          label(heading, style::kTitle, style::kInk, style::kInkDark, true)
+            .height(88)
+            .flex(0)
+            .content_align(Alignment::CenterLeft),
+          dsl::Layers().height(0).flex(1)(
+            dsl::Layers().visible(desktop)(desktop_options()),
+            dsl::Layers().visible(!desktop)(notification_options())
+          )
+        ),
         std::move(close)
-      )
-    )
-    .ref(detail_)
-    .take();
-  dsl::mount_into(*this, std::move(detail));
-  bind(appearance().dark, [this](const bool dark) {
-    if (close_button_ != nullptr) {
-      close_button_->set_style(settings_close_style(dark));
-    }
-  });
+          .fixed_size(style::kHit, style::kHit)
+          .align(Alignment::TopRight)
+          .margin(Insets(0, 44, 44, 0))
+      ));
+  dsl::HBox(kPanelGap).padding(Insets(kOuterMargin, 0))(sidebar(), std::move(detail)).mount(this);
 
-  const bool initial = shell().settings.get();
-  shown_ = initial;
-  transition_ = initial ? 1.f : 0.f;
-  covering = initial;
-  set_visible(initial);
+  shown_ = shell().settings.get();
+  transition_ = shown_ ? 1.f : 0.f;
+  covering = shown_;
+  set_visible(shown_);
   bind(shell().settings, [this](const bool shown) {
-    if (shown == shown_) return;
+    if (shown == shown_) {
+      return;
+    }
     shown_ = shown;
     if (shown) {
       set_visible(true);
-      covering = false;
-      animate_to(1.f);
-    } else {
-      covering = false;
-      animate_to(0.f);
     }
+    covering = false;
+    animate_to(shown ? 1.f : 0.f);
   });
-}
-
-dsl::Create SettingsPage::desktop_page() {
-  const auto entries = settings().desktops();
-  std::vector<dsl::Create> choices;
-  choices.push_back(
-    dsl::HBox(20).height(56).flex(0).padding(Insets(28, 0)).vcenter()(
-      label("默认桌面", 26, style::kSecondary, style::kSecondaryDark, true)
-        .content_align(Alignment::CenterLeft)
-    ).take()
-  );
-  choices.push_back(settings_divider());
-  if (entries.empty()) {
-    choices.push_back(
-      label("没有可切换的桌面", 26, style::kSecondary, style::kSecondaryDark)
-        .height(128)
-        .flex(0)
-        .content_align(Alignment::CenterLeft)
-        .margin(Insets(28, 0))
-        .take()
-    );
-  } else {
-    bool first = true;
-    for (const auto &entry : entries) {
-      if (!first) {
-        choices.push_back(settings_divider());
-      }
-      first = false;
-      choices.push_back(desktop_choice(entry.label, entry.package, desktop_summary(entry.package)));
-    }
-  }
-  choices.push_back(
-    label("切换默认桌面后需重启车机生效", 22, style::kSecondary, style::kSecondaryDark)
-      .height(30)
-      .flex(0)
-      .content_align(Alignment::CenterLeft)
-      .margin(Insets(28, 4, 28, 16))
-      .take()
-  );
-  auto default_card = dsl::Border()
-    .radius(18)
-    .background(style::surface())
-    .flex(0)
-    .padding(18, 12)(dsl::VBox(0)(std::move(choices)));
-
-  auto boot_card = dsl::Border()
-    .radius(18)
-    .background(style::surface())
-    .flex(0)
-    .padding(18, 12)(
-      dsl::VBox(0)(
-        dsl::HBox(20).height(56).flex(0).padding(Insets(28, 0)).vcenter()(
-          label("自启", 26, style::kSecondary, style::kSecondaryDark, true)
-            .content_align(Alignment::CenterLeft)
-        ),
-        settings_divider(),
-        row(
-          settings().boot_start,
-          "开机自动启动",
-          "车机启动后自动打开深蓝桌面",
-          [](const bool enabled) { settings().set_boot_start(enabled); }
-        )
-      )
-    );
-
-  return dsl::VBox(12)(std::move(default_card), std::move(boot_card)).take();
-}
-
-dsl::Create SettingsPage::notifications_page() {
-  auto settings_card = dsl::Border()
-    .radius(18)
-    .background(style::surface())
-    .flex(0)
-    .padding(18, 12)(
-      dsl::VBox(0)(
-        dsl::HBox(20).height(56).flex(0).padding(Insets(28, 0)).vcenter()(
-          label("显示项", 26, style::kSecondary, style::kSecondaryDark, true)
-            .content_align(Alignment::CenterLeft)
-        ),
-        settings_divider(),
-        row(
-          settings().guide_bar,
-          "导航引导条",
-          "显示底栏上方的原厂导航引导条",
-          [](const bool enabled) { settings().set_guide_bar(enabled); }
-        ),
-        settings_divider(),
-        row(
-          settings().system_bar,
-          "系统状态栏",
-          "显示原厂顶部系统状态栏",
-          [](const bool enabled) { settings().set_system_bar(enabled); }
-        ),
-        settings_divider(),
-        row(
-          settings().speed_overlay,
-          "车速悬浮控件",
-          "非 P 挡时显示原厂车速与告警悬浮条",
-          [](const bool enabled) { settings().set_speed_overlay(enabled); }
-        )
-      )
-    );
-  return dsl::VBox(0).flex(0)(std::move(settings_card)).take();
-}
-
-dsl::Create SettingsPage::desktop_choice(const std::string &title, const std::string &package,
-                                         const std::string &summary) {
-  const auto selected = settings().default_desktop.map(
-    [package](const std::string &current) { return current == package; }
-  );
-  const auto state_text = selected.map([](const bool on) {
-    return std::string(on ? "当前默认" : "");
-  });
-  return tap(
-    [package, selected] {
-      if (selected.get()) {
-        return;
-      }
-      settings().set_default_desktop(package);
-    },
-    dsl::HBox(28).height(128).flex(0).padding(Insets(28, 0)).vcenter()(
-      dsl::VBox(6).flex(1).vcenter()(
-        label(title, 32, style::kInk, style::kInkDark, true)
-          .height(44)
-          .content_align(Alignment::CenterLeft),
-        label(summary, 24, style::kSecondary, style::kSecondaryDark)
-          .height(34)
-          .content_align(Alignment::CenterLeft)
-      ),
-      dsl::HBox(20).flex(0).vcenter()(
-        label(state_text, 26, style::kLink, style::kLinkDark, true)
-          .fixed_size(128, 42)
-          .vcenter()
-          .content_align(Alignment::CenterRight),
-        settings_radio(selected)
-      )
-    ),
-    28.f
-  ).take();
 }
 
 void SettingsPage::animate_to(const float target) {
@@ -533,40 +612,13 @@ void SettingsPage::advance(const float progress) {
   request_repaint();
 }
 
-void SettingsPage::layout_children() {
-  constexpr float kPadding = 24.f;
-  constexpr float kGap = 24.f;
-  constexpr float kSidebarWidth = 420.f;
-  const float inner_width = std::max(0.f, width_ - kPadding * 2.f);
-  const float inner_height = std::max(0.f, height_ - kPadding * 2.f);
-  const float sidebar_width = std::min(kSidebarWidth, inner_width);
-  if (sidebar_ != nullptr) {
-    sidebar_->apply_layout_geometry(Rect::make_xywh(kPadding, kPadding, sidebar_width, inner_height));
-  }
-  if (detail_ != nullptr) {
-    const float detail_x = kPadding + sidebar_width + kGap;
-    detail_->apply_layout_geometry(Rect::make_xywh(
-      detail_x, kPadding, std::max(0.f, width_ - detail_x - kPadding), inner_height
-    ));
-  }
-  Widget::layout_children();
-}
-
-void SettingsPage::paint_surface(Canvas *const canvas) const {
-  Paint paint;
-  paint.set_color(appearance().dark.get() ? 0xff121720u : 0xffe5ebf3u);
-  canvas->draw_rect(local_bounds(), paint);
-}
-
 void SettingsPage::render(Canvas *const canvas) {
-  if (transition_ <= 0.f) return;
+  if (transition_ <= 0.f) {
+    return;
+  }
   if (transition_ >= 1.f) {
-    const int save = canvas->save();
-    canvas->translate(x_, y_);
-    paint_surface(canvas);
-    if (sidebar_ != nullptr) sidebar_->render(canvas);
-    if (detail_ != nullptr) detail_->render(canvas);
-    canvas->restore_to_count(save);
+    // 展开后下层分屏已隐藏，直接沿用主窗背景，让卡片间隙和常驻栏连成一体。
+    Widget::render(canvas);
     return;
   }
 
@@ -610,54 +662,15 @@ void SettingsPage::render(Canvas *const canvas) {
     // 内容与页面同步长大，剩下的圆滴半径给四周留白。
     canvas->scale(spread, spread);
     canvas->translate(-target_center.x, -target_center.y);
-    if (sidebar_ != nullptr) sidebar_->render(canvas);
-    if (detail_ != nullptr) detail_->render(canvas);
+    canvas->clip_rect(target);
+    canvas->draw_image_rect(
+      image(appearance().dark.get() ? "halo-dark" : "halo-light"),
+      Rect::make_xywh(0, -kTopBarHeight, width_, height_ + kTopBarHeight + kDockHeight)
+    );
+    paint_subtree(canvas);
     canvas->restore();
   }
   canvas->restore();
-}
-
-dsl::Create SettingsPage::row(Property<bool> &state, const std::string_view title,
-                              const std::string_view summary, std::function<void(bool)> change) {
-  const auto state_text = state.map([](const bool enabled) {
-    return std::string(enabled ? "已开启" : "已关闭");
-  });
-  const auto state_ink = combine(state, appearance().dark, [](const bool enabled, const bool dark) {
-    if (enabled) return dark ? style::kLinkDark : style::kLink;
-    return dark ? style::kSecondaryDark : style::kSecondary;
-  });
-  const auto track = combine(state, appearance().dark, [](const bool enabled, const bool dark) {
-    if (enabled) return static_cast<yuri::graphics::Color>(dark ? 0xff3b82f6u : 0xff115fccu);
-    return static_cast<yuri::graphics::Color>(dark ? 0xff55657au : 0xff8a9ab0u);
-  });
-  auto switch_view = dsl::Layers().fixed_size(104, 56)(
-    dsl::Border().background(track).radius(28),
-    dsl::Border().background(tone(0xffffffff, 0xfff4f7ff)).radius(22).fixed_size(44, 44)
-      .align(Alignment::CenterLeft).margin(Insets(6, 0, 0, 0)).visible(!state),
-    dsl::Border().background(tone(0xffffffff, 0xfff4f7ff)).radius(22).fixed_size(44, 44)
-      .align(Alignment::CenterRight).margin(Insets(0, 0, 6, 0)).visible(state)
-  );
-  return tap(
-    [&state, change = std::move(change)] { change(!state.get()); },
-    dsl::HBox(28).height(128).flex(0).padding(Insets(28, 0)).vcenter()(
-      dsl::VBox(6).flex(1).vcenter()(
-        label(title, 32, style::kInk, style::kInkDark, true)
-          .height(44)
-          .content_align(Alignment::CenterLeft),
-        label(summary, 24, style::kSecondary, style::kSecondaryDark)
-          .height(34)
-          .content_align(Alignment::CenterLeft)
-      ),
-      dsl::HBox(20).flex(0).vcenter()(
-        label_colored(state_text, 26, state_ink, true)
-          .fixed_size(112, 42)
-          .vcenter()
-          .content_align(Alignment::CenterRight),
-        std::move(switch_view)
-      )
-    ),
-    28.f
-  ).take();
 }
 
 } // namespace deepal

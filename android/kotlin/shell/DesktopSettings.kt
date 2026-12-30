@@ -5,6 +5,7 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
@@ -92,15 +93,29 @@ internal object DesktopSettings {
 
     /** 车机启动后拉起桌面；C518 通过本机 ADB 取得 shell 身份，规避后台启动限制。 */
     fun launchBoot(context: Context): Boolean {
+        // 本应用是默认桌面时必须按 HOME 意图启动：am start -n 会落到标准任务，
+        // 之后按 HOME 系统会再建一个 home 任务，同一进程出现两套桌面实例。
+        val home = currentDesktop(context) == context.packageName
         if (Build.MODEL == "C518") {
-            return LocalAdb.runShell(context, "am start -n ${context.packageName}/.DesktopActivity")
+            val action = if (home) "-a android.intent.action.MAIN -c android.intent.category.HOME" else ""
+            return LocalAdb.runShell(context, "am start $action -n ${context.packageName}/.DesktopActivity")
         }
         return runCatching {
-            context.startActivity(
-                Intent(context, DesktopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            val intent = if (home) {
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(context.packageName)
+            } else {
+                Intent(context, DesktopActivity::class.java)
+            }
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             true
         }.getOrDefault(false)
+    }
+
+    /** 系统设置的 FallbackHome 只在正常桌面尚未就绪时临时接管 HOME，不可设为默认桌面。 */
+    private fun ResolveInfo.isSelectableDesktop(): Boolean {
+        val info = activityInfo ?: return false
+        return info.enabled && info.applicationInfo.enabled &&
+            info.name != "com.android.settings.FallbackHome"
     }
 
     /** 本机可选桌面：按“显示名称、包名”成对返回 UTF-8 字节，只包含实际带 HOME 分类的启用应用。 */
@@ -108,9 +123,9 @@ internal object DesktopSettings {
         val context = activity.applicationContext
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val entries = context.packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
-            .mapNotNull { resolved ->
+            .filter { it.isSelectableDesktop() }
+            .map { resolved ->
                 val info = resolved.activityInfo
-                if (info == null || !info.enabled || !info.applicationInfo.enabled) return@mapNotNull null
                 val fallback = runCatching { resolved.loadLabel(context.packageManager).toString() }
                     .getOrDefault("")
                 val label = desktopLabel(context.packageName, info.packageName, fallback)
@@ -131,7 +146,7 @@ internal object DesktopSettings {
                 PackageManager.MATCH_DEFAULT_ONLY
             )
         }.getOrNull()
-        val packageName = resolved?.activityInfo?.packageName.orEmpty()
+        val packageName = resolved?.takeIf { it.isSelectableDesktop() }?.activityInfo?.packageName.orEmpty()
         if (packageName.isNotEmpty() && packageName != "android") return packageName
         val roleManager = context.getSystemService(RoleManager::class.java)
         if (roleManager != null && runCatching { roleManager.isRoleHeld(RoleManager.ROLE_HOME) }.getOrDefault(false)) {
@@ -205,7 +220,8 @@ internal object DesktopSettings {
 
     private fun isDesktop(context: Context, packageName: String): Boolean = runCatching {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
-        context.packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0)).isNotEmpty()
+        context.packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+            .any { it.isSelectableDesktop() }
     }.getOrDefault(false)
 
     private fun runRoleCommand(context: Context, action: String, packageName: String): Boolean =

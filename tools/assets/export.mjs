@@ -32,7 +32,7 @@ async function extract() {
   for (const name of ['profile', 'jasmine', 'yeh', 'l06', 'mountains']) {
     await render(name, `assets/${name}.webp`);
   }
-  for (const name of ['cabin', 'airflow']) {
+  for (const name of ['cabin', 'airflow', 'home-factory', 'home-deepal', 'home-generic']) {
     await render(name, `assets/${name}.svg`);
   }
   for (const [mode, halo, base] of [['light', '#f7fbff', '#e5ebf3'], ['dark', '#202935', '#121720']]) {

@@ -11,6 +11,9 @@ export module deepal.views.main_window;
 import std;
 import yuri.core;
 import yuri.ui;
+#ifdef _WIN32
+import yuri.platform;
+#endif
 import deepal.constants.layout;
 import deepal.controls;
 import deepal.app.shell_state;
@@ -66,6 +69,15 @@ public:
   MainWindow();
 
   ~MainWindow() override = default;
+
+#ifdef _WIN32
+  /**
+   * Windows 预览用 Esc 返回，设置页上方的弹层优先处理。
+   * @param key 按下的按键
+   * @param modifiers 修饰键状态
+   */
+  void on_key_press(yuri::platform::Key key, yuri::platform::Modifiers modifiers) override;
+#endif
 
 private:
   /** 创建分屏布局选择器。 */
@@ -180,6 +192,21 @@ MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop")
   bind(shell().settings, intercept);
 #endif
 }
+
+#ifdef _WIN32
+void MainWindow::on_key_press(
+  const yuri::platform::Key key,
+  const yuri::platform::Modifiers modifiers
+) {
+  // 在框架关闭弹层前记录顶层页面，避免一次返回同时收起两层。
+  const bool dismiss_settings = key == yuri::platform::Key::Escape && shell().settings.get()
+                                && !shell().modal.get() && !deck_->menu.get();
+  Window::on_key_press(key, modifiers);
+  if (dismiss_settings) {
+    perform(ShellAction::Dismiss);
+  }
+}
+#endif
 
 dsl::Create MainWindow::layout_menu() {
   const auto close = [this] {
