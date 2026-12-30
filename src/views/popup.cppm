@@ -16,9 +16,19 @@ float smooth(float start, float end, float progress) {
   return t * t * (3.f - 2.f * t);
 }
 
-/** 在弹层接管输入前记录启动控件中心。命中路径和指针均使用窗口设计坐标。 */
+/**
+ * 在弹层接管输入前记录启动控件中心。
+ * @param host 弹层所在的窗口
+ * @return 与命中路径一致的桌面设计坐标
+ */
 Point launch_center(const WindowBase &host) {
+#ifdef _WIN32
+  // 命中路径已经过 ViewBox 逆变换，窗口指针仍以逻辑像素计。
+  const auto pointer =
+    host.cursor_position() * (kDesignWidth / std::max(1.f, host.content().width()));
+#else
   const auto pointer = host.cursor_position();
+#endif
   for (const auto &hit : std::views::reverse(host.mouse_router().hover_path())) {
     if (hit.handler) {
       return {pointer.x - hit.x + hit.widget->width() / 2,

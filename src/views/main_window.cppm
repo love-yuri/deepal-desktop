@@ -39,6 +39,22 @@ using layout::Insets;
 namespace deepal {
 
 /**
+ * 浮层由窗口单独挂载，Windows 预览需与桌面使用相同的宽度缩放。
+ * @param panel 全窗弹层
+ * @return 使用桌面设计坐标的弹层
+ */
+dsl::Create modal_content(dsl::Create panel) {
+#ifdef _WIN32
+  return dsl::ViewBox()
+    .design_size(kDesignWidth, kDesignHeight)
+    .stretch(components::Stretch::FitWidth)(std::move(panel))
+    .take();
+#else
+  return panel;
+#endif
+}
+
+/**
  * 创建不拦截输入的提示胶囊。
  * @param text 提示内容
  * @param top 是否避开中屏地图显示在顶部
@@ -152,9 +168,14 @@ MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop")
     .modal()
     .dismiss_on_escape()
     .dismiss_on_focus_lost()
-    .content(dsl::Component<DropModal>().ref(controls_).configure([this](DropModal &view) {
-      view.mount(shell().modal, dsl::Component<ControlSheets>().center().ref(sheets_).take());
-    }))
+    .content(modal_content(
+      dsl::Component<DropModal>()
+        .ref(controls_)
+        .configure([this](DropModal &view) {
+          view.mount(shell().modal, dsl::Component<ControlSheets>().center().ref(sheets_).take());
+        })
+        .take()
+    ))
     .install(content());
   dsl::mount_into(*root_, capsule(deck_->hint, false))->set_hit_test_mode(HitTestMode::Ignore);
 #ifdef __ANDROID__
@@ -170,9 +191,14 @@ MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop")
     .modal()
     .dismiss_on_escape()
     .dismiss_on_focus_lost()
-    .content(dsl::Component<DropModal>().ref(layout_).configure([this](DropModal &view) {
-      view.mount(deck_->menu, layout_menu());
-    }))
+    .content(modal_content(
+      dsl::Component<DropModal>()
+        .ref(layout_)
+        .configure([this](DropModal &view) {
+          view.mount(deck_->menu, layout_menu());
+        })
+        .take()
+    ))
     .install(*root_);
 
   connect<&MainWindow::perform>(shell().actions);
