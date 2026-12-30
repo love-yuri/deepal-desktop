@@ -71,7 +71,11 @@ Vehicle::Vehicle(Widget *parent) : Widget(parent) {
 
 void Vehicle::layout_children() {
   const bool wide = width() >= kWidePanelWidth;
-  children_.front()->apply_layout_geometry(local_bounds());
+  // 控件留在两栏之间，背景随全屏卡片延伸。
+  const auto bars = margin();
+  children_.front()->apply_layout_geometry(
+    yuri::graphics::Rect::make_xywh(0, -bars.top, width(), height() + bars.top + bars.bottom)
+  );
   mountains_->apply_layout_geometry(yuri::graphics::Rect::make_xywh(0, wide ? 52.f : 140.f, width(), wide ? 460.f : 315.f));
   children_.back()->apply_layout_geometry(local_bounds());
   Widget::layout_children();

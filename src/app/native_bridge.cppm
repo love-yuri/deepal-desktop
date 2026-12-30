@@ -57,7 +57,7 @@ enum class HvacKey : int { Round = 1, Diagnostic = 2, ErrorTarget = 16, ErrorMes
 enum class MediaKey : int { Session = 1, Artwork = 2 };
 enum class WifiKey : int { Snapshot = 1 };
 enum class ConnectivityKey : int { State = 1 };
-enum class CardKey : int { MapEmbedded = 1, AppState = 2 };
+enum class CardKey : int { MapEmbedded = 1, AppState = 2, MapHome = 3, MapPhoneLoggedIn = 4 };
 enum class ShellKey : int { Back = 1 };
 enum class SettingsKey : int { State = 1, Message = 2, DefaultDesktop = 3 };
 
@@ -257,10 +257,11 @@ void publish_int(const int channel, const int key, const int value) {
       }
       break;
     case Channel::Card:
-      if (static_cast<CardKey>(key) == CardKey::MapEmbedded) {
-        map().publish_embedded(value != 0);
-      } else {
-        apps().publish_state(value);
+      switch (static_cast<CardKey>(key)) {
+        case CardKey::MapEmbedded: map().publish_embedded(value != 0); break;
+        case CardKey::AppState: apps().publish_state(value); break;
+        case CardKey::MapHome: map().home_visible = value != 0; break;
+        case CardKey::MapPhoneLoggedIn: map().phone_logged_in = value != 0; break;
       }
       break;
     case Channel::Hvac:
@@ -532,6 +533,40 @@ JNIEXPORT void JNICALL Java_dev_deepal_desktop_Native_cardViewport(
     deepal::DisplayCard::viewport(slot, display_width, display_height, visible_width, visible_height);
   });
 }
+
+/** 托管窗口实际生效的矩形，擦除范围据此收进窗口真正覆盖的区域。 */
+JNIEXPORT void JNICALL Java_dev_deepal_desktop_Native_hostedBounds(
+  JNIEnv *,
+  jobject,
+  const jint slot,
+  const jlong token,
+  const jint left,
+  const jint top,
+  const jint width,
+  const jint height,
+  const jboolean ready,
+  const jlong layout_id
+) {
+  yuri::ui::dispatcher.post([=] {
+    deepal::DisplayCard::bounds(
+      slot, token, { left, top, width, height }, ready == JNI_TRUE, layout_id
+    );
+  });
+}
+
+/** 托管卡片的会话状态在原生事件线程生效，触摸路由和镂空都只读这份状态。 */
+JNIEXPORT void JNICALL Java_dev_deepal_desktop_Native_cardHosted(
+  JNIEnv *,
+  jobject,
+  const jint slot,
+  const jlong token,
+  const jint state
+) {
+  yuri::ui::dispatcher.post([=] {
+    deepal::DisplayCard::hosted(slot, token, state);
+  });
+}
+
 
 } // extern "C"
 #endif

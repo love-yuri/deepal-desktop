@@ -1,0 +1,196 @@
+export module deepal.views.map_settings;
+
+import std;
+import yuri.ui;
+import deepal.app.shell_state;
+import deepal.controls;
+import deepal.services.map_host;
+
+using namespace yuri::ui;
+using layout::Alignment;
+using layout::Insets;
+
+export namespace deepal {
+
+constexpr float kMapSettingsWidth = 960.f; // 高德设置面板宽度，与三屏中间卡片对齐
+constexpr float kMapLogoutWidth = 840.f;   // 手机高德退出确认面板宽度
+
+/**
+ * 创建地图首页右上角的齿轮，供预览和托管地图共用。
+ * @return 带触摸反馈的设置入口
+ */
+dsl::ButtonNode map_settings_button();
+
+/**
+ * 创建高德账号与地图偏好两组入口。
+ * @return 控制面板的正文
+ */
+dsl::Create map_settings_panel();
+
+/**
+ * 创建手机高德退出确认页，与设置列表共用一个弹层。
+ * @return 带取消和退出按钮的面板正文
+ */
+dsl::Create map_logout_panel();
+
+} // namespace deepal
+
+namespace deepal {
+
+constexpr auto kLogoutText = 0xffa61e33u;     // 日间退出操作文字
+constexpr auto kLogoutTextDark = 0xffff9aaau; // 夜间退出操作文字
+constexpr float kActionGap = 20.f;            // 确认页两个操作之间的留白
+constexpr float kActionWidth =
+  (kMapLogoutWidth - 96.f - kActionGap) / 2; // 等分扣除左右内边距后的可用宽度
+
+/**
+ * 点击后交给高德处理登录状态、车辆数据和偏好，不在桌面复制一份状态。
+ * @param setting 对应的高德设置
+ * @param symbol 左侧图标
+ * @param title 操作名称
+ * @param detail 右侧功能说明
+ * @return 整行可点按的设置入口
+ */
+dsl::ButtonNode map_setting_row(
+  const MapSetting setting,
+  const std::string_view symbol,
+  const std::string_view title,
+  const std::string_view detail
+) {
+  return tap(
+           [setting, title] {
+             shell().request(ShellAction::Dismiss);
+             if (!map().open_setting(setting)) {
+               shell().notify(std::format("{}暂不可用", title));
+             }
+           },
+           dsl::HBox(24).padding(Insets(28, 0))(
+             icon(symbol, 44, style::kLink, style::kLinkDark).vcenter().flex(0),
+             label(title, style::kBody).content_align(Alignment::CenterLeft).flex(1),
+             label(detail, style::kCaption, style::kSecondary, style::kSecondaryDark).flex(0),
+             icon("right", 30, style::kSecondary, style::kSecondaryDark).vcenter().flex(0)
+           ),
+           28.f
+  )
+    .height(108)
+    .flex(0);
+}
+
+/**
+ * 分开账号资料和退出操作，点击资料不会触发退出。
+ * @return 仅在手机高德已登录时显示的账号行
+ */
+dsl::Create signed_in_row() {
+  return dsl::HBox()
+    .height(108)
+    .flex(0)
+    .visible(map().phone_logged_in)(
+      map_setting_row(MapSetting::PhoneAccount, "handset", "手机高德账号", "已登录").flex(1),
+      dsl::Border().fixed_size(2, 48).vcenter().background(style::rule()).flex(0),
+      tap(
+        [] {
+          shell().open(Sheet::MapLogout);
+        },
+        label("退出登录", 30, kLogoutText, kLogoutTextDark, true),
+        28.f
+      )
+        .fixed_size(204, 108)
+        .flex(0)
+    )
+    .take();
+}
+
+/**
+ * 从行标题起绘制组内分隔线。
+ * @return 不占用按钮热区的细线
+ */
+dsl::Create map_setting_rule() {
+  return dsl::Border()
+    .background(style::rule())
+    .height(2)
+    .flex(0)
+    .margin(Insets(96, 0, 28, 0))
+    .take();
+}
+
+dsl::ButtonNode map_settings_button() {
+  return tap(
+           [] {
+             shell().open(Sheet::MapSettings);
+           },
+           icon("mapGear", 56).center(),
+           44.f
+  )
+    .fixed_size(style::kHit, style::kHit)
+    .align(Alignment::TopRight)
+    .margin(Insets(0, 16, 16, 0));
+}
+
+dsl::Create map_settings_panel() {
+  return dsl::VBox(22)
+    .visible(shell().sheet == Sheet::MapSettings)(
+      dsl::Border().radius(28).background(style::fill())(dsl::VBox()(
+        map_setting_row(MapSetting::PhoneAccount, "handset", "手机高德地图登录", "收藏与历史记录")
+          .visible(!map().phone_logged_in),
+        signed_in_row(),
+        map_setting_rule(),
+        map_setting_row(MapSetting::CarAccount, "headUnit", "车机高德登录", "接收手机发送的地点")
+      )),
+      dsl::Border().radius(28).background(style::fill())(dsl::VBox()(
+        map_setting_row(MapSetting::Plate, "plate", "车牌设置", "添加或管理车辆"),
+        map_setting_rule(),
+        map_setting_row(MapSetting::Skin, "shirt", "皮肤设置", "地图主题与车标"),
+        map_setting_rule(),
+        map_setting_row(MapSetting::Voice, "waveform", "语音设置", "导航语音包"),
+        map_setting_rule(),
+        map_setting_row(MapSetting::Layers, "mapLayers", "地图设置", "地图模式与显示内容")
+      ))
+    )
+    .take();
+}
+
+dsl::Create map_logout_panel() {
+  const auto line = [](const std::string_view text) {
+    return label(text, 28, style::kSecondary, style::kSecondaryDark)
+      .height(44)
+      .content_align(Alignment::CenterLeft);
+  };
+  return dsl::VBox(28)
+    .visible(shell().sheet == Sheet::MapLogout)(
+      dsl::VBox()(
+        line("再次查看部分地点详情时，可能需要重新登录。"), line("车机高德账号不受影响。")
+      ),
+      dsl::HBox(kActionGap)
+        .height(96)
+        .flex(0)(
+          tap(
+            [] {
+              shell().open(Sheet::MapSettings);
+            },
+            dsl::Border().radius(28).background(style::fill())(
+              label("取消", style::kBody, style::kInk, style::kInkDark, true)
+            ),
+            28.f
+          )
+            .width(kActionWidth)
+            .flex(0),
+          tap(
+            [] {
+              shell().request(ShellAction::Dismiss);
+              if (!map().open_setting(MapSetting::PhoneLogout)) {
+                shell().notify("退出登录暂不可用");
+              }
+            },
+            dsl::Border().radius(28).background(style::fill())(
+              label("退出登录", style::kBody, kLogoutText, kLogoutTextDark, true)
+            ),
+            28.f
+          )
+            .width(kActionWidth)
+            .flex(0)
+        )
+    )
+    .take();
+}
+
+} // namespace deepal

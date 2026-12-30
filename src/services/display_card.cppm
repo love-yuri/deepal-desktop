@@ -7,20 +7,132 @@ module;
 
 export module deepal.services.display_card;
 
-#ifdef __ANDROID__
 import std;
 import yuri.core;
 import yuri.ui;
 import yuri.graphics;
+#ifdef __ANDROID__
 import yuri.platform.android;
+#endif
 import deepal.app.platform;
 import deepal.controls;
+import deepal.services.appearance;
 
 namespace deepal {
 
 using yuri::graphics::Image;
 using yuri::graphics::ImagePtr;
 using yuri::ui::Widget;
+
+constexpr float kPlaceholderIconSize = 136.f;                   // 占位图标边长
+constexpr yuri::graphics::Color kPlaceholderDay = 0xfff3f4f5u;  // 拖动占位淡色底
+constexpr yuri::graphics::Color kPlaceholderDark = 0xff262e3eu; // 夜间拖动占位底色
+constexpr float kRevealDuration = 180.f; // 吸附并完成出画后的淡出时长（毫秒）
+
+/** 叠在应用及其浮动按钮之上、三点拖柄之下，独立于卡片的位移与回弹。 */
+export class CardCover final : public Widget {
+public:
+  /**
+   * 创建默认穿透的卡片遮罩。
+   * @param parent 卡片内容层
+   */
+  explicit CardCover(Widget *parent);
+
+  /**
+   * 开始拖动，打断上一次淡出并立即遮住应用。
+   * @param icon 当前应用图标
+   */
+  void hold(ImagePtr icon);
+
+  /** 目标画面已就绪，每次拖动只启动一次淡出。 */
+  void reveal();
+
+  /** 卡片收起或切换应用时丢弃旧图标和动画。 */
+  void clear();
+
+  /** @return 是否需要拦截应用输入 */
+  [[nodiscard]] inline bool active() const noexcept {
+    return opacity_ > 0.f;
+  }
+
+private:
+  /**
+   * 更新遮罩和图标的共同不透明度。
+   * @param opacity 当前不透明度
+   */
+  void fade(float opacity);
+
+  /**
+   * 在卡片圆角裁剪内绘制底色与居中图标。
+   * @param canvas 卡片局部画布
+   */
+  void paint(yuri::graphics::Canvas *canvas) override;
+
+  ImagePtr icon_;       // 本轮拖动使用的图标
+  float opacity_ = 0.f; // 遮罩不透明度
+  bool held_ = false;   // 正在拖动、吸附或等待应用完成绘制
+};
+
+CardCover::CardCover(Widget *parent) : Widget(parent) {
+  set_hit_test_mode(yuri::ui::HitTestMode::Ignore);
+}
+
+void CardCover::hold(ImagePtr icon) {
+  animation_manager->cancel(this);
+  icon_ = std::move(icon);
+  held_ = true;
+  opacity_ = 1.f;
+  set_hit_test_mode(yuri::ui::HitTestMode::Normal);
+  request_repaint();
+}
+
+void CardCover::reveal() {
+  if (!std::exchange(held_, false)) {
+    return;
+  }
+  if (appearance().reduce_motion.get()) {
+    fade(0.f);
+    return;
+  }
+  start_animation<&CardCover::fade>(
+    1.f, 0.f, kRevealDuration, yuri::ui::animation::CubicBezier(.2f, 0.f, .2f, 1.f)
+  );
+}
+
+void CardCover::clear() {
+  if (active()) {
+    animation_manager->cancel(this);
+    held_ = false;
+    fade(0.f);
+  }
+}
+
+void CardCover::fade(const float opacity) {
+  opacity_ = opacity;
+  if (!active()) {
+    icon_.reset();
+    set_hit_test_mode(yuri::ui::HitTestMode::Ignore);
+  }
+  request_repaint();
+}
+
+void CardCover::paint(yuri::graphics::Canvas *const canvas) {
+  if (!active()) {
+    return;
+  }
+  using yuri::graphics::Rect;
+  yuri::graphics::Paint backdrop;
+  const auto color = appearance().dark.get() ? kPlaceholderDark : kPlaceholderDay;
+  backdrop.set_color(yuri::graphics::with_alpha_f(color, opacity_));
+  canvas->draw_rect(Rect::make_wh(width(), height()), backdrop);
+  const float side = std::min({ kPlaceholderIconSize, width() * .5f, height() * .5f })
+                     * std::lerp(.92f, 1.f, opacity_);
+  canvas->draw_image_rect(
+    icon_, Rect::make_xywh((width() - side) / 2, (height() - side) / 2, side, side), opacity_
+  );
+}
+
+#ifdef __ANDROID__
 using FrameResult = Image::External::Frame;
 
 std::function<void(int)> swipe_callback; // 三指横向滑动回调：-1 向左，+1 向右
@@ -149,6 +261,35 @@ public:
     }
   }
 
+  /** @return 当前会话是否已呈现目标画面，或已退回桌面自己的入口 */
+  [[nodiscard]] bool is_presented() const noexcept {
+    if (!is_live()) {
+      return true;
+    }
+    if (hosted_) {
+      return hosted_ready_ && submitted_layout_ == requested_layout_ && actual_rect_ == area_;
+    }
+    return view_size_ == std::array { area_[2], area_[3] };
+  }
+
+  /** 新布局到位时请求托管地图回到当前位置，窗口矩形相同也须等本次出画。 */
+  void request_location() {
+    ++requested_layout_;
+  }
+
+  /**
+   * 桌面是否要求这张卡片接管画面：false 时露出下方的导航入口，true 时卡片始终保持不透明底色，
+   * 只有已出画且收到窗口实际矩形后才擦出托管画面，避免中间状态透出桌面窗口下面的桌面图标。
+   * @param value 当前嵌入状态
+   */
+  void set_embedded(const bool value) {
+    if (embedded_ == value) return;
+    embedded_ = value;
+    if (on_screen_) {
+      request_repaint();
+    }
+  }
+
   /** 清理上一应用画面，避免快速切换时显示旧内容。 */
   void clear() {
     stream_.reset();
@@ -157,13 +298,36 @@ public:
     output_ = {};
     display_size_ = {};
     view_size_ = {};
+    mark_layout_dirty();
     request_repaint();
   }
 
   /**
    * @param canvas 目标画布，继承父级的缩放、裁剪和不透明度
    */
-  void render(yuri::graphics::Canvas *canvas) override {
+  void render(yuri::graphics::Canvas *const canvas) override {
+    if (frozen_) {
+      return;
+    }
+    if (hosted_) {
+      // 桌面已收回卡片（嵌入状态为 false）：让下面的导航入口显示出来。
+      if (!embedded_) {
+        return;
+      }
+      // 托管画面合成在窗口之下：把卡片区域连同 alpha 擦成 0，父级的圆角裁剪同时约束擦除范围。
+      // 拖动回弹或窗口尺寸还没生效时，擦除范围可能超出托管窗口实际覆盖的区域而露出桌面，
+      // 这里再与平台上报的窗口实际矩形求交；还没收到实际矩形时不擦除，只保留卡片底色。
+      yuri::graphics::Paint backdrop;
+      backdrop.set_color(appearance().dark.get() ? kPlaceholderDark : kPlaceholderDay);
+      canvas->draw_rect(yuri::graphics::Rect::make_wh(width(), height()), backdrop);
+      // 旧窗口可能还在另一侧。实际窗口裁剪只约束镂空，不能裁掉随后绘制的图标和拖柄。
+      canvas->save();
+      if (hosted_live_ && clip_to_actual(canvas)) {
+        canvas->erase_round_rect(yuri::graphics::Rect::make_wh(width(), height()), 0.f);
+      }
+      canvas->restore();
+      return;
+    }
     if (!image_) {
       return;
     }
@@ -185,10 +349,58 @@ public:
    * @param height 物理高度
    * @param enabled 布局已稳定且无模态遮罩
    * @param opening 用户已选择应用时的目标宽度，仅用于首次展开
+   * @param frozen 拖动或吸附中，保持下层窗口的原始位置和尺寸
    */
-  void place(int left, int top, int width, int height, bool enabled, int opening) {
+  void place(
+    const int left,
+    const int top,
+    const int width,
+    const int height,
+    const bool enabled,
+    const int opening,
+    const bool frozen
+  ) {
     on_screen_ = width > 0 && height > 0;
+    frozen_ = frozen;
+    if (frozen_) {
+      area_ = {};
+      return;
+    }
     const bool interactive = enabled && on_screen_;
+    if (hosted_) {
+      if (width <= 0 || height <= 0) {
+        area_ = {};
+        return;
+      }
+      // 托管窗口位置跟随卡片；尺寸只在布局稳定后提交，避免拖动换位或吸附动画中反复触发 resize。
+      const bool has_size = hosted_size_[0] > 0 && hosted_size_[1] > 0;
+      const bool resize = enabled || !has_size;
+      const int output_width = resize ? width : hosted_size_[0];
+      const int output_height = resize ? height : hosted_size_[1];
+      const std::array<int, 5> next {
+        left, top, output_width, output_height, static_cast<int>(interactive)
+      };
+      const auto layout_id = interactive ? requested_layout_ : submitted_layout_;
+      if (next != hosted_rect_ || layout_id != submitted_layout_ || !hosted_live_) {
+        const jvalue args[] = { { .i = slot_ },         { .i = left },
+                                { .i = top },           { .i = output_width },
+                                { .i = output_height }, { .z = static_cast<jboolean>(interactive) },
+                                { .j = layout_id } };
+        if (!invoke_host("hostedPlace", "(IIIIIZJ)Z", args)) {
+          return;
+        }
+        if (submitted_layout_ != layout_id) {
+          submitted_layout_ = layout_id;
+          hosted_ready_ = false;
+        }
+        hosted_rect_ = next;
+        if (resize) {
+          hosted_size_ = { output_width, output_height };
+        }
+      }
+      area_ = interactive ? std::array { left, top, width, height } : std::array<int, 4> {};
+      return;
+    }
     const auto output_width = interactive ? width : opening;
     const auto next = output_width > 0 && height > 0 ? std::array { output_width, height, int(interactive) }
                                                       : std::array<int, 3> {};
@@ -208,7 +420,7 @@ public:
   static void notify(int slot, jlong token, std::shared_ptr<ASurfaceTexture> surface, int event) {
     if (slot < 0 || slot >= 2) return;
     auto *card = cards_[slot];
-    if (!card) return;
+    if (!card || card->hosted_) return;
     auto &stream = card->stream_;
     if (surface) {
       stream = std::make_shared<CardStream>(std::move(surface), token);
@@ -229,6 +441,7 @@ public:
     } else if (event == 0) {
       stream.reset();
       card->image_.reset();
+      card->mark_layout_dirty();
     } else if (event == 1) {
       if (stream->pending) return;
       stream->pending = true;
@@ -236,6 +449,75 @@ public:
       stream->probe = true;
     }
     if (card->on_screen_) card->request_repaint();
+  }
+
+  /**
+   * 平台上报托管窗口实际生效的像素矩形（桌面内容区坐标）。
+   * @param slot 导航为 0
+   * @param token 托管窗口会话编号
+   * @param rect 窗口的左边、上边、宽度和高度
+   * @param ready 窗口和底图均已完成尺寸切换
+   * @param layout_id 已处理的布局编号
+   */
+  static void bounds(
+    const int slot,
+    const jlong token,
+    const std::array<int, 4> &rect,
+    const bool ready,
+    const jlong layout_id
+  ) {
+    if (slot < 0 || slot >= 2) {
+      return;
+    }
+    auto *card = cards_[slot];
+    if (
+      !card || !card->hosted_live_ || token != card->hosted_token_
+      || layout_id != card->submitted_layout_
+    ) {
+      return;
+    }
+    if (card->actual_rect_ == rect && card->hosted_ready_ == ready) {
+      return;
+    }
+    card->actual_rect_ = rect;
+    card->hosted_ready_ = ready;
+    if (card->on_screen_) {
+      card->mark_layout_dirty();
+      card->request_repaint();
+    }
+  }
+
+  /**
+   * 平台上报托管界面的会话状态；没有纹理，画面由系统合成在窗口之下。
+   * @param slot 导航为 0
+   * @param token 会话编号，隔离旧窗口的回调
+   * @param state 0 结束或失败，1 已出画
+   */
+  static void hosted(int slot, jlong token, int state) {
+    if (slot < 0 || slot >= 2) {
+      return;
+    }
+    auto *card = cards_[slot];
+    if (!card) {
+      return;
+    }
+    card->hosted_ = true;
+    if (card->hosted_token_ != token || state != 1) {
+      card->actual_rect_ = {};
+      card->hosted_ready_ = false;
+      card->submitted_layout_ = 0;
+      card->hosted_rect_ = {};
+    }
+    card->hosted_token_ = token;
+    if (state == 1) {
+      card->hosted_live_ = true;
+    } else {
+      card->hosted_live_ = false;
+      card->clear();
+    }
+    if (card->on_screen_) {
+      card->request_repaint();
+    }
   }
 
   /**
@@ -251,7 +533,7 @@ public:
       return;
     }
     auto *card = cards_[slot];
-    if (!card) {
+    if (!card || card->hosted_) {
       return;
     }
     const auto display = std::array { display_width, display_height };
@@ -262,11 +544,38 @@ public:
     card->display_size_ = display;
     card->view_size_ = visible;
     if (card->on_screen_) {
+      card->mark_layout_dirty();
       card->request_repaint();
     }
   }
 
 private:
+  /**
+   * 把当前绘制裁剪到托管窗口实际覆盖的矩形（本地坐标下调用 clip_rect，内部按矩阵映射到设备像素）。
+   * 尚未收到平台上报或变换不是轴对齐缩放平移时返回 false，调用方不做擦除，避免擦出托管窗口外的空洞。
+   * @param canvas 目标画布
+   * @return 是否已成功设置裁剪
+   */
+  bool clip_to_actual(yuri::graphics::Canvas *canvas) const noexcept {
+    if (actual_rect_[2] <= 0 || actual_rect_[3] <= 0) {
+      return false;
+    }
+    const auto &matrix = canvas->total_matrix();
+    if (matrix.skew_x != 0.f || matrix.skew_y != 0.f || matrix.scale_x == 0.f || matrix.scale_y == 0.f) {
+      return false;
+    }
+    const auto map_x = [&matrix](const float x) { return (x - matrix.trans_x) / matrix.scale_x; };
+    const auto map_y = [&matrix](const float y) { return (y - matrix.trans_y) / matrix.scale_y; };
+    const float x0 = map_x(static_cast<float>(actual_rect_[0]));
+    const float x1 = map_x(static_cast<float>(actual_rect_[0] + actual_rect_[2]));
+    const float y0 = map_y(static_cast<float>(actual_rect_[1]));
+    const float y1 = map_y(static_cast<float>(actual_rect_[1] + actual_rect_[3]));
+    canvas->clip_rect(yuri::graphics::Rect::make_ltrb(
+      std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1)
+    ));
+    return true;
+  }
+
   /**
    * 把一次触摸交给卡片所在虚拟屏。
    * @param card 目标卡片
@@ -333,7 +642,7 @@ private:
     if (masked == AMOTION_EVENT_ACTION_DOWN && count) {
       capture_ = -1;
       for (auto *card : cards_) {
-        if (!card || !card->stream_ || !card->stream_->live) continue;
+        if (!card || !card->is_live()) continue;
         const auto [left, top, w, h] = card->area_;
         const float x = AMotionEvent_getX(event, 0) - ox - left;
         const float y = AMotionEvent_getY(event, 0) - oy - top;
@@ -344,13 +653,13 @@ private:
         if (x < 0 || y < 0 || x >= w || y >= h || dx * dx + dy * dy > radius * radius) continue;
         if (card->overlay_hit_(x / scale, y / scale)) continue;
         capture_ = card->slot_;
-        captured_token_ = card->stream_->token;
+        captured_token_ = card->token();
         break;
       }
     }
     if (masked == AMOTION_EVENT_ACTION_POINTER_DOWN && count >= 3 && capture_ >= 0) {
       auto *card = cards_[capture_];
-      if (card && card->stream_ && captured_token_ == card->stream_->token && card->area_[2])
+      if (card && captured_token_ == card->token() && card->area_[2])
         forward(card, event, ox, oy, AMOTION_EVENT_ACTION_CANCEL);
       swipe.start_x = average_x(event, count);
       swipe.start_y = average_y(event, count);
@@ -363,25 +672,47 @@ private:
     if (capture_ < 0) return false;
     auto *card = cards_[capture_];
     if (masked == AMOTION_EVENT_ACTION_CANCEL || masked == AMOTION_EVENT_ACTION_UP) capture_ = -1;
-    if (!card || !card->stream_ || captured_token_ != card->stream_->token || !card->area_[2])
+    if (!card || !card->is_live() || captured_token_ != card->token() || !card->area_[2])
       return true;
     forward(card, event, ox, oy, action);
     return true;
   }
 
+  /** 托管卡片没有纹理流，以会话编号和出画状态代替。 */
+  [[nodiscard]] inline bool is_live() const noexcept {
+    return hosted_ ? hosted_live_ : stream_ && stream_->live;
+  }
+
+  /** 当前会话编号：托管卡片用平台给的令牌，其余用输出面的令牌。 */
+  [[nodiscard]] inline jlong token() const noexcept {
+    return hosted_ ? hosted_token_ : (stream_ ? stream_->token : 0);
+  }
+
   int slot_;
   std::function<bool(float, float)> overlay_hit_;
   bool on_screen_ = false;
+  bool hosted_ = false;         // 画面由系统合成在窗口之下，不消费纹理
+  bool hosted_live_ = false;    // 托管界面已出画
+  bool hosted_ready_ = false;   // 当前实际矩形的底图也已出画
+  bool embedded_ = false;       // 桌面要求卡片接管画面（平台上报的嵌入状态）
+  jlong hosted_token_ = 0;      // 托管会话编号
+  jlong requested_layout_ = 0;  // 等待吸附到位的布局编号
+  jlong submitted_layout_ = 0;  // 已发给托管窗口的布局编号
   std::array<int, 4> area_ {};
   std::array<int, 3> output_ {}; // 虚拟屏宽高和输入开关，独立于动画每帧的几何变化
   std::array<int, 2> display_size_ {}; // 虚拟屏实际输出像素尺寸
   std::array<int, 2> view_size_ {};    // 卡片实际可见区域像素尺寸
+  std::array<int, 5> hosted_rect_ {};  // 已同步给平台的托管窗口矩形与输入开关
+  std::array<int, 2> hosted_size_ {};  // 最近一次提交给托管窗口的尺寸
+  std::array<int, 4> actual_rect_ {};  // 平台上报的托管窗口实际生效矩形（内容区像素）
   std::shared_ptr<CardStream> stream_;
   ImagePtr image_;
+  bool frozen_ = false; // 拖动及吸附期间暂停采样和下层窗口布局
   static inline DisplayCard *cards_[2] {};
   static inline int capture_ = -1;
   static inline jlong captured_token_ = 0;
 };
 
-} // namespace deepal
 #endif
+
+} // namespace deepal

@@ -32,7 +32,7 @@ async function extract() {
   for (const name of ['profile', 'jasmine', 'yeh', 'l06', 'mountains']) {
     await render(name, `assets/${name}.webp`);
   }
-  for (const name of ['cabin', 'airflow', 'home-factory', 'home-deepal', 'home-generic']) {
+  for (const name of ['cabin', 'airflow', 'route-car', 'route-finish', 'home-factory', 'home-deepal', 'home-generic']) {
     await render(name, `assets/${name}.svg`);
   }
   for (const [mode, halo, base] of [['light', '#f7fbff', '#e5ebf3'], ['dark', '#202935', '#121720']]) {
@@ -82,6 +82,33 @@ async function extract() {
   return result;
 }
 
+/** 分开导出 Windows 预览底图和透明路线，退出导航时只隐藏路线。 */
+async function exportMaps(call) {
+  const evaluate = expression => call('Runtime.evaluate', { expression, awaitPromise: true });
+  const capture = async (name, x, width, height) => {
+    const { data } = await call('Page.captureScreenshot', {
+      format: 'png', clip: { x, y: 0, width, height, scale: 1 }
+    });
+    await writeFile(`resources/map-${name}.png`, Buffer.from(data, 'base64'));
+  };
+  // SVG 的 (512,674) 对齐纹理的 (1856,1264)。首页车标居中时，底图还要延伸到底栏下方。
+  await call('Emulation.setDeviceMetricsOverride', { width: 3712, height: 2048, deviceScaleFactor: 1, mobile: false });
+  await call('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+  await evaluate(`
+    document.body.replaceChildren(document.querySelector('#map'));
+    document.body.style.background = document.documentElement.style.background = 'transparent';
+    document.querySelector('#map').style.cssText = 'top:590px;left:1344px;overflow:visible';
+    const layers = document.head.appendChild(document.createElement('style'));
+  `);
+  for (const mode of ['light', 'dark']) {
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+    await evaluate("layers.textContent = '.active-route { display: none }'; document.fonts.ready.then(() => true)");
+    await capture(mode, 0, 3712, 2048);
+    await evaluate("layers.textContent = '#map svg > g > :not(.active-route) { display: none }'");
+    await capture(`route-${mode}`, 1664, 640, 1312);
+  }
+}
+
 const directory = await mkdtemp(join(tmpdir(), 'deepal-assets-'));
 const chrome = spawn(process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
   '--headless', '--no-first-run', '--disable-extensions', '--remote-debugging-port=0', '--allow-file-access-from-files',
@@ -99,17 +126,30 @@ try {
   const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const socket = new WebSocket(pages.find(page => page.url.endsWith('/design/index.html')).webSocketDebuggerUrl);
   await once(socket, 'open');
-  socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: {
-    expression: `(${extract})()`, returnByValue: true, awaitPromise: true
-  }}));
-  const [message] = await once(socket, 'message', {signal: AbortSignal.timeout(30000)});
-  const {result} = JSON.parse(message.data);
-  socket.close();
-  if (result.exceptionDetails) throw Error(result.result.description);
+  let id = 0;
+  const call = async (method, params) => {
+    socket.send(JSON.stringify({ id: ++id, method, params }));
+    const signal = AbortSignal.timeout(30000);
+    while (true) {
+      const [message] = await once(socket, 'message', { signal });
+      const response = JSON.parse(message.data);
+      if (response.id !== id) continue;
+      if (response.error) throw Error(response.error.message);
+      if (response.result.exceptionDetails) throw Error(response.result.result.description);
+      return response.result;
+    }
+  };
   await mkdir('resources/icons', {recursive: true});
-  for (const [name, bytes] of Object.entries(result.result.value)) {
-    await writeFile(`resources/${name}.png`, Buffer.from(bytes, 'base64'));
+  if (!process.argv.includes('--maps')) {
+    const result = await call('Runtime.evaluate', {
+      expression: `(${extract})()`, returnByValue: true, awaitPromise: true
+    });
+    for (const [name, bytes] of Object.entries(result.result.value)) {
+      await writeFile(`resources/${name}.png`, Buffer.from(bytes, 'base64'));
+    }
   }
+  await exportMaps(call);
+  socket.close();
 } finally {
   chrome.kill();
 }

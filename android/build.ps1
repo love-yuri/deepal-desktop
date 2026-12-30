@@ -460,7 +460,7 @@ function Add-DirectoryToZip([System.IO.Compression.ZipArchive]$Archive, [string]
   $files = Get-ChildItem -Path $base -Recurse -File
   foreach ($file in $files) {
     $relative = $file.FullName.Substring($base.Length).TrimStart('\', '/').Replace('\', '/')
-    if ($relative -in @('map-light.png', 'map-dark.png')) { continue }
+    if ($relative -in @('map-light.png', 'map-dark.png', 'map-route-light.png', 'map-route-dark.png')) { continue }
     $entryName = "$ZipPrefix/$relative"
     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
       $Archive, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal
@@ -491,6 +491,12 @@ function New-Apk {
     throw "LLVM strip tool not found; refusing to package native debug symbols."
   }
   Invoke-External $llvmStrip @("--strip-unneeded", $packagedSo)
+  # 隐藏接口放行库：与主程序库同目录产出，一并去符号后打包。
+  $hostSource = Join-Path (Split-Path $so) "libdeepal_host.so"
+  if (-not (Test-Path $hostSource)) { throw "Host helper library not found: $hostSource" }
+  $hostSo = Join-Path $PkgDir "libdeepal_host.so"
+  Copy-Item -Force $hostSource $hostSo
+  Invoke-External $llvmStrip @("--strip-unneeded", $hostSo)
 
   $activityJar = Join-Path $PkgDir "activity.jar"
   if (Test-Path $activityJar) { Remove-Item $activityJar -Force }
@@ -551,6 +557,9 @@ function New-Apk {
     )
     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
       $archive, $adbLib, "lib/$Abi/libadb.so", [System.IO.Compression.CompressionLevel]::NoCompression
+    )
+    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+      $archive, $hostSo, "lib/$Abi/libdeepal_host.so", [System.IO.Compression.CompressionLevel]::NoCompression
     )
     $resourcesDir = Join-Path $Root "resources"
     if (Test-Path $resourcesDir) {

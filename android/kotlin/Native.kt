@@ -41,4 +41,27 @@ internal object Native {
      * @param visibleHeight 卡片可见区域高度
      */
     external fun cardViewport(slot: Int, displayWidth: Int, displayHeight: Int, visibleWidth: Int, visibleHeight: Int)
+
+
+    /**
+     * 托管卡片的会话状态。界面窗口由 Kotlin 直接挂在桌面窗口之下，原生侧只负责镂空和触摸路由。
+     * @param slot 导航为 0
+     * @param token 会话编号，隔离旧窗口的回调
+     * @param state 0 结束或失败，1 已出画
+     */
+    external fun cardHosted(slot: Int, token: Long, state: Int)
+
+    /**
+     * 托管窗口实际生效的矩形（桌面内容区像素坐标），原生把擦除范围收进窗口真正覆盖的区域，
+     * 避免卡片缩放回弹或窗口还没跟上布局时在边缘露出桌面。
+     * @param slot 导航为 0
+     * @param token 托管窗口会话编号
+     * @param left 窗口左边
+     * @param top 窗口上边
+     * @param width 窗口宽度
+     * @param height 窗口高度
+     * @param ready 窗口和底图均已完成尺寸切换
+     * @param layoutId 当前托管窗口处理的布局编号
+     */
+    external fun hostedBounds(slot: Int, token: Long, left: Int, top: Int, width: Int, height: Int, ready: Boolean, layoutId: Long)
 }

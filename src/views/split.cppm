@@ -76,9 +76,11 @@ namespace deepal {
 
 Frames Layout::frames() const {
   // “右侧大窗”保留左侧一张卡片（744），右侧面板占另外两格（960 + 24 + 744）。
-  constexpr float kWidths[][3] = { { 744, 960, 744 }, { 1648, 824 }, { 744, 1728 }, { kSpan } };
+  constexpr float kWidths[][3] = {
+    { 744, 960, 744 }, { 1648, 824 }, { 744, 1728 }, { kDesignWidth }
+  };
   Frames result {};
-  float left = kOuterMargin;
+  float left = mode == Mode::Full ? 0.f : kOuterMargin;
   for (std::size_t index = 0; index < panels.size(); ++index) {
     const auto width = kWidths[static_cast<int>(mode)][index];
     result[panels[index]] = { left, width };

@@ -39,9 +39,14 @@ android/kotlin/
   vehicle/                 CarProperties（共用 Car 回调）、VirtualCar（原厂虚拟车服务及其回调）、Polymeric（原厂聚合服务自充电起信号）、VehicleService、VehicleIds、L06Signals
   hvac/                    HvacService、L06Climate、L06Hvac
   media/  wifi/  status/  seat/   对应领域的服务与纯逻辑规则
-  shell/                   ADB 助手、桌面设置应用与持久化、触摸转发、受信副屏、应用目录、卡片内存与恢复
+  shell/                   ADB 助手、桌面设置应用与持久化、触摸转发、受信副屏、应用目录、卡片内存与恢复、HostedCard（高德同进程托管）、HostedAmapChrome（托管高德首页精简、窄卡密度与首页居中）、HostedNavi（导航直通：程序化起导航、关高德弹窗）
+  host_entry.cpp           libdeepal_host：隐藏接口放行、APK 路径重定向、安全库裸系统调用截获
+  amap/                    合并包专用 Kotlin（HostFactory 组件工厂、SignatureSpoof 签名改写、carlink/ 手机推送路线的引擎服务与主进程侧）与编译期替身
+deepal-amap/                manifest_tool.py（二进制清单 ↔ 文本）、merge.py（合并、重签名、安装校验）
 libs/pixel-journey/        ui 库：基础控件、渲染、yuri.ui.capture 调试截图
 ```
+
+桌面有两种产物，包名都是 `yuri.deepal.desktop`：独立桌面包（`build-android.bat`）和与高德合并的包（再运行 `deepal-amap/merge.py`）。合并包里进程最早的代码是组件工厂 `HostFactory`，它先于高德完成签名改写，再由 `DesktopActivity` 承载桌面；见 [map-host.md](map-host.md#合并包高德同进程托管)。
 
 与车机业务无关的控件（按钮、滑杆、弹层、拖柄、ViewBox、页码圆点等）在 ui 库里；`src/ui/controls.cppm` 只放车机语义的控件（跟随系统主题和字体缩放的标签、图标、点击反馈）。
 

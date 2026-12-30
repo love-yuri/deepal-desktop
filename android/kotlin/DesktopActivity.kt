@@ -1,18 +1,22 @@
 package dev.deepal.desktop
 
+import android.app.ActivityManager
 import android.app.NativeActivity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Process
 import android.provider.Settings
 import android.system.Os
+import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -20,6 +24,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.deepal.desktop.core.Appearance
 import dev.deepal.desktop.core.Channel
+import dev.deepal.desktop.core.HiddenApi
 import dev.deepal.desktop.core.Services
 import dev.deepal.desktop.core.ShellKey
 import dev.deepal.desktop.hvac.HvacService
@@ -27,7 +32,9 @@ import dev.deepal.desktop.media.MediaService
 import dev.deepal.desktop.seat.SeatService
 import dev.deepal.desktop.shell.ActivityViews
 import dev.deepal.desktop.shell.AppHost
+import dev.deepal.desktop.shell.CarLinkHook
 import dev.deepal.desktop.shell.DesktopSettings
+import dev.deepal.desktop.shell.HostedCard
 import dev.deepal.desktop.shell.LocalAdb
 import dev.deepal.desktop.vehicle.VehicleService
 import dev.deepal.desktop.wifi.WifiService
@@ -36,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 private const val kWifiPermissionRequest = 0x5749
+private const val kLogTag = "DesktopActivity"
 private const val kDesignWidth = 2560
 private const val kStatusBarDesignHeight = 94
 private const val kDisableSystemBarsAction = "com.tinnove.globalactions.ACTION_DISABLE_SYSTEM_BARS"
@@ -49,7 +57,18 @@ class DesktopActivity : NativeActivity() {
     companion object {
         /** 桌面 Activity 是否已创建；开机自启据此避免重复拉起。 */
         @Volatile internal var running = false
+        /** 当前持有原生界面的桌面实例；原生界面在一个进程里只能有一套。 */
+        @Volatile private var current: DesktopActivity? = null
     }
+
+    /** 重复入口创建的占位实例：只维持 NativeActivity 生命周期，不创建第二套原生界面。 */
+    private var shellOnly = false
+    /** 正在等待结果的运行时权限请求；托管界面要等这些系统权限页结束后再启动。 */
+    private val pendingPermissions = mutableSetOf<Int>()
+    internal val permissionsPending: Boolean get() = pendingPermissions.isNotEmpty()
+
+    /** 供原生入口判断是否只服务生命周期，避免两个桌面同时创建原生窗口。 */
+    fun isShellOnly(): Boolean = shellOnly
 
     private val closeOverlay = OnBackInvokedCallback {
         // 返回键是一次事件而不是状态：请求 native 关闭最上层的弹层或浮窗。
@@ -65,11 +84,29 @@ class DesktopActivity : NativeActivity() {
 
     /** 在加载原生库之前准备资源目录和窗口标识。 */
     override fun onCreate(savedInstanceState: Bundle?) {
+        val previous = current
+        if (previous != null && previous !== this && !previous.isDestroyed && !previous.isFinishing) {
+            // HOME 等入口可能在标准任务之外再建一个 home 任务里的桌面实例。原生界面是全局单例，
+            // 这里只保留已有的原生实例：当前实例作为占位只服务胶水生命周期，随后把旧任务带回前台。
+            shellOnly = true
+            Log.i(kLogTag, "已有桌面实例，结束重复入口")
+            super.onCreate(savedInstanceState)
+            finishAndRemoveTask()
+            bringExistingToFront(previous)
+            return
+        }
+        current = this
         running = true
         DesktopSettings.prepareWindow(this)
         Os.setenv("YURI_FILES_DIR", filesDir.absolutePath, true)
+        // 模拟器的 ARM 转译层下，上面这次只写到了宿主进程的环境，原生库也要自己写一遍。
+        if (HiddenApi.exempt()) {
+            HiddenApi.setenv("YURI_FILES_DIR", filesDir.absolutePath)
+        }
         val stamp = File(filesDir, "resources.version")
-        val version = File(applicationInfo.sourceDir).lastModified().toString()
+        // 合并版读取 APK 时间时可能命中同一份高德原包。覆盖安装后用安装目录区分桌面资源。
+        val apk = File(applicationInfo.sourceDir)
+        val version = "${apk.path}:${apk.lastModified()}"
         if (!stamp.exists() || stamp.readText() != version) {
             extract("resources")
             stamp.writeText(version)
@@ -77,15 +114,85 @@ class DesktopActivity : NativeActivity() {
         System.loadLibrary("deepal_desktop")
         super.onCreate(savedInstanceState)
         DesktopSettings.prepareWindow(this)
+        // NativeActivity 会把窗口格式设成不透明的 RGB_565；桌面要带 alpha 合成，卡片镂空处才能透出下层托管窗口。
+        window.setFormat(PixelFormat.TRANSLUCENT)
         // 桌面固定按整屏布局，系统栏只覆盖内容区，不参与内容区尺寸计算。
         window.setDecorFitsSystemWindows(false)
         syncNavigationBar(resources.configuration)
         window.decorView.addOnLayoutChangeListener(gestureExclusionLayout)
         window.decorView.post { updateGestureExclusion() }
-        // 首帧稳定后再预热本机 ADB，避免和原生桌面初始化抢资源。
-        window.decorView.postDelayed({ if (!isDestroyed) LocalAdb.warmUp(this) }, 1500)
+        // 车机首帧稳定后预热本机 ADB（厂商验证值已内置）。平板等设备上本地 ADB 只服务应用卡片，
+        // 导航已由同进程托管承载，改为首次打开应用时再按需连接，避免启动即弹出调试授权。
+        if (Build.MODEL.startsWith("C518", ignoreCase = true)) {
+            window.decorView.postDelayed({ if (!isDestroyed) LocalAdb.warmUp(this) }, 1500)
+        }
         MediaNotificationService.reconnect(this)
         Services.start(this)
+        handleCarLink(intent)
+        handleNaviIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!shellOnly) {
+            handleCarLink(intent)
+            handleNaviIntent(intent)
+        }
+    }
+
+    /**
+     * 调试入口：`am start -n yuri.deepal.desktop/dev.deepal.desktop.DesktopActivity --es navi "lon,lat,name"`
+     * 在托管的高德里直接起导航，`--es navi stop` 结束。托管界面要几秒才建好，所以延迟执行并靠重试。
+     */
+    private fun handleNaviIntent(intent: Intent?) {
+        if (shellOnly || intent?.action == Intent.ACTION_MAIN) return
+        val spec = intent?.getStringExtra("navi") ?: return
+        window.decorView.postDelayed({
+            if (isDestroyed) return@postDelayed
+            if (spec == "stop") {
+                Log.i(kLogTag, "结束导航 -> ${activityViews.hostedStopNavi()}")
+                return@postDelayed
+            }
+            val parts = spec.split(",")
+            val lon = parts.getOrNull(0)?.toDoubleOrNull()
+            val lat = parts.getOrNull(1)?.toDoubleOrNull()
+            if (lon == null || lat == null) {
+                Log.w(kLogTag, "navi 参数格式应为 lon,lat[,name]")
+                return@postDelayed
+            }
+            val name = parts.drop(2).joinToString(",").ifEmpty { "目的地" }
+            Log.i(kLogTag, "起导航 $lon,$lat,$name -> ${activityViews.hostedStartNavi(lon, lat, name)}")
+        }, 3000)
+    }
+
+    /** C++ 侧入口：在托管的高德里直接起驾车导航。 */
+    fun startNavigation(lon: Double, lat: Double, name: String): Boolean = activityViews.hostedStartNavi(lon, lat, name)
+
+    /** C++ 侧入口：结束导航。 */
+    fun stopNavigation(): Boolean = activityViews.hostedStopNavi()
+
+    /** 桌面齿轮面板选中的高德页面，由当前导航卡片打开。 */
+    fun openMapSetting(id: Int): Boolean = activityViews.openMapSetting(id)
+
+    /** 手机互联面板的入口：桌面菜单或其他入口用这个动作打开扫码登录与账号状态。 */
+    private fun handleCarLink(intent: Intent?) {
+        if (shellOnly) return
+        if (intent?.action == CarLinkHook.ACTION_SHOW && activityViews.hostedActive) {
+            CarLinkHook.show()
+        }
+    }
+
+    /** 把已有桌面任务带回前台；配合新入口占位实例的退出，避免留下两个桌面。 */
+    private fun bringExistingToFront(previous: DesktopActivity) {
+        runCatching {
+            val tasks = getSystemService(ActivityManager::class.java)?.appTasks.orEmpty()
+            val target = tasks.firstOrNull {
+                it.taskInfo.taskId != taskId &&
+                    (it.taskInfo.baseActivity?.packageName == packageName || it.taskInfo.topActivity?.packageName == packageName)
+            }
+            target?.moveToFront()
+        }.onFailure { Log.w(kLogTag, "无法把已有桌面任务移到前台", it) }
     }
 
     /** 保留 assets 的目录层次。 */
@@ -115,6 +222,14 @@ class DesktopActivity : NativeActivity() {
 
     fun cardTouch(token: Long, action: Int, down: Long, time: Long, points: FloatArray) {
         runOnUiThread { if (!isDestroyed) activityViews.touch(token, action, down, time, points) }
+    }
+
+    /** 原生同步托管窗口在内容区内的像素矩形；位置由桌面布局决定，窗口由系统合成在桌面之下。 */
+    fun hostedPlace(slot: Int, left: Int, top: Int, width: Int, height: Int, interactive: Boolean, layoutId: Long): Boolean {
+        runOnUiThread {
+            if (!isDestroyed) activityViews.hostedPlace(slot, left, top, width, height, interactive, layoutId)
+        }
+        return true
     }
 
     /** 用户主动打开独立地图任务。 */
@@ -192,22 +307,33 @@ class DesktopActivity : NativeActivity() {
         return true
     }
 
+    /** 是否有需要响应返回键的桌面弹层或浮窗。 */
+    val backIntercepting: Boolean get() = intercepting
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // 合并包沿用了高德的设置，系统不启用 OnBackInvokedCallback，返回键走传统路径。
+        Native.publishInt(Channel.SHELL, ShellKey.BACK, 0)
+    }
+
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
-        activityViews.onDesktopTopChanged(isTopResumedActivity)
+        if (!shellOnly) activityViews.onDesktopTopChanged(isTopResumedActivity)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) DesktopSettings.reapplyWindow(this)
+        if (hasFocus && !shellOnly) DesktopSettings.reapplyWindow(this)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (shellOnly) return
         syncNavigationBar(newConfig)
         DesktopSettings.reapplyWindow(this)
         // 日夜、字体缩放和动画开关在这里推送给 native，不需要每秒查询。
         Services.onConfigurationChanged(this)
+        activityViews.onDesktopAppearanceChanged()
         window.decorView.post { updateGestureExclusion() }
     }
 
@@ -230,13 +356,21 @@ class DesktopActivity : NativeActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (shellOnly) return
         DesktopSettings.reapplyWindow(this)
         Services.onResume()
     }
 
     override fun onPause() {
-        systemBarGuards.set(0)
-        setSystemBarsEnabled(true)
+        if (shellOnly) {
+            super.onPause()
+            return
+        }
+        // 托管界面压在桌面上时桌面只是暂时让出前台，状态栏开关保持不变，离开前台时再恢复。
+        if (!activityViews.hostedActive) {
+            systemBarGuards.set(0)
+            setSystemBarsEnabled(true)
+        }
         super.onPause()
     }
 
@@ -261,7 +395,7 @@ class DesktopActivity : NativeActivity() {
     }
 
     private fun syncNavigationBar(config: Configuration) {
-        val dark = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val dark = Appearance.isDark(config)
         window.navigationBarColor = if (dark) 0xff121720.toInt() else 0xffe5ebf3.toInt()
         val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
@@ -307,10 +441,21 @@ class DesktopActivity : NativeActivity() {
         return true
     }
 
+    /** 发起运行时权限申请并登记等待状态；结果在 onRequestPermissionsResult 里清除。 */
+    internal fun requestRuntimePermissions(permissions: Array<String>, requestCode: Int) {
+        pendingPermissions.add(requestCode)
+        try {
+            requestPermissions(permissions, requestCode)
+        } catch (error: Throwable) {
+            pendingPermissions.remove(requestCode)
+            throw error
+        }
+    }
+
     /** 请求附近设备与定位权限，结果回到 Activity 后重新扫描。 */
     fun wifiRequestPermissions(): Boolean {
         runOnUiThread {
-            if (!isDestroyed) requestPermissions(WifiService.requiredPermissions(), kWifiPermissionRequest)
+            if (!isDestroyed) requestRuntimePermissions(WifiService.requiredPermissions(), kWifiPermissionRequest)
         }
         return true
     }
@@ -331,6 +476,9 @@ class DesktopActivity : NativeActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == kWifiPermissionRequest) WifiService.onPermissionsResult()
         VehicleService.onPermissionsResult(requestCode)
+        if (pendingPermissions.remove(requestCode) && pendingPermissions.isEmpty()) {
+            activityViews.hostedPermissionsSettled()
+        }
     }
 
     fun cardMemory(): Array<ByteArray> = activityViews.cardMemory()
@@ -354,19 +502,37 @@ class DesktopActivity : NativeActivity() {
     fun launchApp(): Boolean = apps.launch()
 
     override fun onStart() {
+        if (shellOnly) {
+            super.onStart()
+            return
+        }
         super.onStart()
         Services.onStart(this)
         activityViews.resume()
     }
 
     override fun onStop() {
+        if (shellOnly) {
+            super.onStop()
+            return
+        }
         Services.onStop()
         activityViews.pause()
+        systemBarGuards.set(0)
+        setSystemBarsEnabled(true)
         super.onStop()
     }
 
     override fun onDestroy() {
-        running = false
+        if (shellOnly) {
+            // 占位实例没有启动任何服务或原生窗口，直接交给 NativeActivity 释放胶水即可。
+            super.onDestroy()
+            return
+        }
+        if (current === this) {
+            current = null
+            running = false
+        }
         systemBarGuards.set(0)
         setSystemBarsEnabled(true)
         interceptBack(false, false)

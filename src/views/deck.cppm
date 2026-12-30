@@ -9,6 +9,7 @@ import std;
 import yuri.core;
 import yuri.ui;
 import yuri.graphics;
+import deepal.constants.layout;
 import deepal.controls;
 import deepal.views.split;
 import deepal.services.map_host;
@@ -16,6 +17,7 @@ import deepal.services.apps;
 import deepal.services.display_card;
 import deepal.views.vehicle;
 import deepal.views.navigation;
+import deepal.views.map_settings;
 import deepal.views.music;
 import deepal.views.performance;
 import deepal.app.platform;
@@ -116,7 +118,19 @@ private:
   void drag(int index, bool divider, float delta);
 
   /**
-   * 提交或回滚手势并播放吸附动画。
+   * 在布局变化前冻结应用窗口，并盖住参与过渡的卡片。
+   * @param layout 拖动时的当前布局或直接切换的目标布局
+   */
+  void cover_apps(const Layout &layout);
+
+  /**
+   * 直接切换布局，跳过重复选择。
+   * @param target 目标布局
+   */
+  void switch_layout(Layout target);
+
+  /**
+   * 提交布局或回滚手势并播放吸附动画。
    * @param target 目标布局
    */
   void settle(Layout target);
@@ -128,15 +142,24 @@ private:
   void advance(float progress);
 
   /**
+   * 同步卡片边缘和控件安全区，应用本身铺到常驻栏下方。
+   * @param expansion 从分屏到全屏的展开比例
+   */
+  void set_expansion(float expansion);
+
+  /**
    * 推进换位时其他卡片的弹性滑移动画。
    * @param progress 线性进度
    */
   void slide_advance(float progress);
 
   Vehicle *vehicle_ = nullptr;
+  CardCover *map_cover_ = nullptr; // 导航图标与遮罩，位于地图设置按钮上方
 #ifdef __ANDROID__
   DisplayCard *map_card_ = nullptr;
+  Widget *map_settings_ = nullptr; // 首页齿轮在托管窗口上方，由桌面处理触摸
   DisplayCard *app_card_ = nullptr;
+  CardCover *app_cover_ = nullptr; // 当前分屏应用的过渡遮罩
   Widget *app_close_ = nullptr;
   float opening_width_ = 0; // 点选应用后按最终宽度启动，动画期间不转发触摸
 #endif
@@ -156,7 +179,10 @@ private:
   Frames origin_ {};                                              // 动画起点
   std::optional<Panel> moving_;                                   // 抬起的面板
   float progress_ = 1;                                            // 回弹进度
+  float expansion_ = 0.f;                                         // 当前延伸到常驻栏下方的比例
+  float origin_expansion_ = 0.f;                                  // 允许连续切换从当前画面开始
   bool dragging_ = false;                                         // 正在预览
+  bool apps_frozen_ = false; // 从拖动或点选布局到吸附结束，冻结应用几何
   std::shared_ptr<bool> life_ = std::make_shared<bool>(true);     // 手势回调存活标记
   std::optional<Frames> drag_target_;                             // 换位时其他卡片的目标位置
   Frames slide_from_ {};                                          // 换位滑移动画起点
@@ -188,58 +214,124 @@ Deck::Deck(Widget *parent) : Widget(parent) {
   // 原生触摸先于控件树分发，按实际布局把浮动控件和分隔条留给桌面。
   const auto overlay_hit = [this](Panel panel) {
     return [this, panel](float x, float y) {
-      if (monitor_->accepts_hit(x + cards_[panel]->x(), y + cards_[panel]->y())) return true;
-      if (grips_[panel]->accepts_hit(x, y)) return true;
-      if (panel == Player && app_close_->accepts_hit(x, y)) return true;
+      const float deck_y = y + cards_[panel]->y();
+      if (deck_y < 0.f || deck_y >= height()) {
+        return true;
+      }
+      if (monitor_->accepts_hit(x + cards_[panel]->x(), deck_y)) {
+        return true;
+      }
+      if (grips_[panel]->accepts_hit(x, y))
+        return true;
+      if ((panel == Map ? map_cover_ : app_cover_)->active()) {
+        return true;
+      }
+      if (panel == Map && map_settings_->accepts_hit(x, y)) {
+        return true;
+      }
+      // 地图首页顶部留白也能换位，左右各留出 16 + 88 的搜索与设置热区。
+      if (
+        panel == Map && split_.current().panels.size() > 1 && map().home_visible.get() && y < 104
+        && x >= 104 && x < cards_[Map]->width() - 104
+      ) {
+        return true;
+      }
+      if (panel == Player && app_close_->accepts_hit(x, y))
+        return true;
       return std::ranges::any_of(dividers_, [&](const Widget *divider) {
-        return divider->visible() && divider->accepts_hit(x + cards_[panel]->x(), y + cards_[panel]->y());
+        return divider->visible() && divider->accepts_hit(x + cards_[panel]->x(), deck_y);
       });
     };
   };
-  mount_panel(Map, dsl::Layers()(
-    dsl::Component<Navigation>().ref(navigation_),
-    dsl::Component<DisplayCard>(0, overlay_hit(Map)).ref(map_card_)
-  ).take());
+  mount_panel(
+    Map,
+    dsl::Layers()(
+      dsl::Component<Navigation>().ref(navigation_),
+      dsl::Component<DisplayCard>(0, overlay_hit(Map)).ref(map_card_),
+      map_settings_button()
+        .ref(map_settings_)
+        .visible(combine(
+          map().embedded,
+          map().home_visible,
+          [](const bool embedded, const bool home) {
+            return embedded && home;
+          }
+        )),
+      dsl::Component<CardCover>().ref(map_cover_)
+    )
+      .take()
+  );
   const auto active = app_title.map([](const std::string &title) { return !title.empty(); });
   const auto message = app_state_.map([](const AppState state) {
     return std::string(state == AppState::External ? "此应用无法在分屏中显示" : "正在打开…");
   });
-  mount_panel(Player, dsl::Layers()(
-    dsl::Component<Music>().ref(music_).visible(!active),
-    dsl::Border().visible(active).background(style::surface())(
-      dsl::VBox(18).width(680).center().visible(app_state_ != AppState::Visible)(
-        dsl::Image().source(app_icon_).fixed_size(136, 136).hcenter(),
-        label(app_title, style::kTitle, style::kInk, style::kInkDark, true).height(68),
-        label(message, 30, style::kSecondary, style::kSecondaryDark).height(54),
-        tap([] {
-          if (!apps().launch()) {
-            shell().notify("无法打开应用");
-          }
-        }, dsl::Border().background(style::kPrimary).radius(48)(label("独立打开", 32, 0xffffffff, 0xffffffff, true)), 48.f)
-          .fixed_size(328, 96).hcenter().visible(app_state_ == AppState::External)
+  mount_panel(
+    Player,
+    dsl::Layers()(
+      dsl::Component<Music>().ref(music_).visible(!active),
+      dsl::Border().visible(active).background(style::surface())(
+        dsl::VBox(18).width(680).center().visible(app_state_ != AppState::Visible)(
+          dsl::Image().source(app_icon_).fixed_size(136, 136).hcenter(),
+          label(app_title, style::kTitle, style::kInk, style::kInkDark, true).height(68),
+          label(message, 30, style::kSecondary, style::kSecondaryDark).height(54),
+          tap(
+            [] {
+              if (!apps().launch()) {
+                shell().notify("无法打开应用");
+              }
+            },
+            dsl::Border()
+              .background(style::kPrimary)
+              .radius(48)(label("独立打开", 32, 0xffffffff, 0xffffffff, true)),
+            48.f
+          )
+            .fixed_size(328, 96)
+            .hcenter()
+            .visible(app_state_ == AppState::External)
+        )
+      ),
+      dsl::Component<DisplayCard>(1, overlay_hit(Player)).ref(app_card_).visible(active),
+      tap(
+        [this] {
+          home();
+        },
+        icon("close", 38, style::kInk, style::kInkDark).center(),
+        44.f
       )
-    ),
-    dsl::Component<DisplayCard>(1, overlay_hit(Player)).ref(app_card_).visible(active),
-    tap([this] { home(); }, icon("close", 38, style::kInk, style::kInkDark).center(), 44.f)
-      .fixed_size(style::kHit, style::kHit).ref(app_close_).align(layout::Alignment::TopRight)
-      .margin(layout::Insets(0, 4, 18, 0)).visible(active)
-  ).take());
+        .fixed_size(style::kHit, style::kHit)
+        .ref(app_close_)
+        .align(layout::Alignment::TopRight)
+        .margin(layout::Insets(0, 4, 18, 0))
+        .visible(active),
+      dsl::Component<CardCover>().ref(app_cover_).visible(active)
+    )
+      .take()
+  );
 #else
-  mount_panel(Map, dsl::Component<Navigation>().ref(navigation_).take());
+  mount_panel(
+    Map,
+    dsl::Layers()(
+      dsl::Component<Navigation>().ref(navigation_), dsl::Component<CardCover>().ref(map_cover_)
+    )
+      .take()
+  );
   mount_panel(Player, dsl::Component<Music>().ref(music_).take());
 #endif
   for (int slot = 0; slot < 2; ++slot) dividers_[slot] = dsl::mount_into(*this, handle(slot, true));
   dsl::mount_into(*this, dsl::Component<PerformanceMonitor>().ref(monitor_));
   bind(menu, [this](bool) { mark_layout_dirty(); });
   bind(shell().modal, [this](bool) { mark_layout_dirty(); });
-  bind(appearance().dark, [this](const bool dark) {
-    for (auto *const card : cards_) {
-      card->set_border(dark ? 0x1fc9eaff : 0x86ffffff, 2);
-    }
+  bind(appearance().dark, [this](bool) {
+    set_expansion(expansion_);
   });
   // 系统地图接管画面时隐藏启动入口；由平台上报驱动，不再轮询。
   bind(map().embedded, [this](const bool embedded) {
     navigation_->set_embedded(embedded);
+#ifdef __ANDROID__
+    if (map_card_) {
+      map_card_->set_embedded(embedded);
+    }
+#endif
   });
   // 播放进度不是平台状态，由界面按秒推进；这是分屏区唯一的周期任务。
   clock_ = scheduler().every(kClockTick, [this] {
@@ -350,13 +442,39 @@ void Deck::drag(const int index, const bool divider, const float delta) {
       }
     }
   }
+  if (!dragging_) {
+    cover_apps(split_.current());
+  }
   dragging_ = true;
   mark_layout_dirty();
 }
 
+void Deck::cover_apps(const Layout &layout) {
+  apps_frozen_ = true;
+  // 从全屏恢复时，新加入的卡片尚不可见，须在首帧展开前盖住。
+  const auto frames = layout.frames();
+  if (frames[Map].width > 0) {
+    map_cover_->hold(image("icons/mapApp"));
+  }
+#ifdef __ANDROID__
+  if (before_app_ && frames[Player].width > 0) {
+    app_cover_->hold(app_icon_.get());
+  }
+#endif
+}
+
+void Deck::switch_layout(Layout target) {
+  const auto &current = split_.current();
+  if (current.mode == target.mode && current.panels == target.panels) {
+    return;
+  }
+  cover_apps(target);
+  settle(std::move(target));
+}
+
 void Deck::select(const Panel panel, const Mode mode) {
   pending_queue_ = false;
-  settle(split_.select(panel, mode));
+  switch_layout(split_.select(panel, mode));
 }
 
 void Deck::open_app(const AppEntry &entry) {
@@ -366,6 +484,7 @@ void Deck::open_app(const AppEntry &entry) {
   }
   if (!before_app_) before_app_ = split_.current();
 #ifdef __ANDROID__
+  app_cover_->clear();
   app_card_->clear();
 #endif
   app_title = entry.label.empty() ? entry.component : entry.label;
@@ -385,21 +504,21 @@ void Deck::home() {
 #ifdef __ANDROID__
   opening_width_ = 0;
   app_card_->clear();
+  app_cover_->clear();
 #endif
   app_title = std::string();
   app_icon_.set({});
   app_state_ = AppState::Waiting;
-  settle(std::move(*before_app_));
+  auto target = std::move(*before_app_);
   before_app_.reset();
+  switch_layout(std::move(target));
 }
 
 void Deck::show_navigation(const bool split) {
   if (before_app_ || menu.get() || shell().modal.get() || dragging_ || progress_ < 1) return;
   const auto panels = split ? std::vector {Garage, Map} : std::vector {Map};
   const auto mode = split ? Mode::WideRight : Mode::Full;
-  const auto &current = split_.current();
-  if (current.panels == panels && current.mode == mode) return;
-  settle(Layout {panels, mode});
+  switch_layout(Layout { panels, mode });
 }
 
 void Deck::show_queue() {
@@ -423,6 +542,19 @@ void Deck::settle(Layout target) {
   hint = std::string();
   animation_manager->cancel(this);
   origin_ = frames_;
+  origin_expansion_ = expansion_;
+  // 按提交的布局触发一次定位。同尺寸换位也要处理，短拖复位和取消则保留当前视野。
+  const auto &current = split_.current();
+  if (
+    (target.mode != current.mode || target.panels != current.panels)
+    && std::ranges::find(target.panels, Map) != target.panels.end()
+  ) {
+#ifdef __ANDROID__
+    map_card_->request_location();
+#elif defined(_WIN32)
+    navigation_->request_location();
+#endif
+  }
   split_.commit(std::move(target));
   drag_target_.reset();
   if (moving_) {
@@ -437,18 +569,57 @@ void Deck::settle(Layout target) {
 
 void Deck::advance(const float progress) {
   progress_ = progress;
-  frames_ = split_.current().frames();
-  if (progress >= 1) moving_.reset();
-  else {
-    const auto blend = CubicBezier(.2f, 1.34f, .34f, 1.f).solve(progress);
-    for (const auto panel : split_.current().panels) {
+  const auto &layout = split_.current();
+  const bool full = layout.mode == Mode::Full;
+  frames_ = layout.frames();
+  // 进出全屏不能越过屏幕边缘再弹回，否则图标和背景会在出画前反向移动。
+  const auto blend =
+    progress >= 1.f                 ? 1.f :
+    full || origin_expansion_ > 0.f ? CubicBezier(.2f, .8f, .25f, 1.f).solve(progress) :
+                                      CubicBezier(.2f, 1.34f, .34f, 1.f).solve(progress);
+  const float expansion = std::lerp(origin_expansion_, full ? 1.f : 0.f, blend);
+  if (expansion != expansion_) {
+    set_expansion(expansion);
+  }
+  if (progress >= 1) {
+    moving_.reset();
+    apps_frozen_ = false;
+  } else {
+    for (const auto panel : layout.panels) {
       auto &frame = frames_[panel];
       const auto &origin = origin_[panel];
-      if (origin.width > 0) frame.left = std::lerp(origin.left, frame.left, blend);
+      if (origin.width <= 0.f && full && origin_expansion_ == 1.f) {
+        continue;
+      }
       frame.width = std::lerp(origin.width, frame.width, blend);
+      if (origin.width > 0.f) {
+        frame.left = std::lerp(origin.left, frame.left, blend);
+      } else if (full) {
+        frame.left = (kDesignWidth - frame.width) / 2.f;
+      }
     }
   }
   mark_layout_dirty();
+}
+
+void Deck::set_expansion(const float expansion) {
+  expansion_ = expansion;
+  const float top = kTopBarHeight * expansion;
+  const float bottom = kDockHeight * expansion;
+  const auto border = appearance().dark.get() ? 0x1fc9eaffu : 0x86ffffffu;
+  for (const auto panel : { Garage, Map, Player }) {
+    cards_[panel]->set_radius(kCardRadius * (1.f - expansion));
+    cards_[panel]->set_border(border, 2.f * (1.f - expansion));
+    grips_[panel]->set_margin(layout::Insets(0, top, 0, 0));
+  }
+  const layout::Insets bars(0, top, 0, bottom);
+  vehicle_->set_margin(bars);
+  navigation_->set_margin(bars);
+  music_->set_margin(bars);
+#ifdef __ANDROID__
+  map_settings_->set_margin(layout::Insets(0, top + 16, 16, 0));
+  app_close_->set_margin(layout::Insets(0, top + 4, 18, 0));
+#endif
 }
 
 void Deck::slide_advance(const float progress) {
@@ -469,20 +640,26 @@ void Deck::slide_advance(const float progress) {
 
 void Deck::layout_children() {
   const auto &panels = split_.current().panels;
+  const float top = -kTopBarHeight * expansion_;
+  const float card_height = height() + (kTopBarHeight + kDockHeight) * expansion_;
   for (const auto panel : {Garage, Map, Player}) {
     auto *const card = cards_[panel];
     const auto frame = frames_[panel];
     const bool lifted = moving_ == panel;
-    const float scale = !lifted ? 1.f : dragging_ ? .956f : progress_ < .53f ? std::lerp(.956f, 1.017f, progress_ / .53f)
-      : progress_ < .78f ? std::lerp(1.017f, .995f, (progress_ - .53f) / .25f) : std::lerp(.995f, 1.f, (progress_ - .78f) / .22f);
+    const float scale =
+      !lifted          ? 1.f :
+      dragging_        ? .956f :
+      progress_ < .53f ? std::lerp(.956f, 1.017f, progress_ / .53f) :
+      progress_ < .78f ? std::lerp(1.017f, .995f, (progress_ - .53f) / .25f) :
+                         std::lerp(.995f, 1.f, (progress_ - .78f) / .22f);
     card->set_visible(frame.width >= 1 || (lifted && dragging_));
     card->set_visual_scale(scale);
     // 位置变化只更新命中和绘制，尺寸变化才重新排列卡片子树。
     const float width = std::max(0.f, frame.width);
-    if (card->width() != width || card->height() != height()) {
-      card->apply_layout_geometry(Rect::make_wh(width, height()));
+    if (card->width() != width || card->height() != card_height) {
+      card->apply_layout_geometry(Rect::make_wh(width, card_height));
     }
-    card->move(frame.left, lifted && dragging_ ? -8.f : 0.f);
+    card->move(frame.left, lifted && dragging_ ? -8.f : top);
   }
   for (std::size_t slot = 0; slot < dividers_.size(); ++slot) {
     auto *const divider = dividers_[slot];
@@ -498,13 +675,38 @@ void Deck::layout_children() {
   const auto scale = render_scale(*this);
   const auto pixels = [scale](const float value) { return static_cast<int>(std::round(value * scale)); };
   const bool settled = !dragging_ && progress_ >= 1 && !menu.get() && !shell().modal.get();
-  const auto place = [&](DisplayCard *card, Frame frame, float opening = 0.f) {
-    card->place(pixels(x() + frame.left), pixels(y()), pixels(frame.width), pixels(height()),
-                settled, pixels(opening));
-  };
+  const auto place =
+    [&](
+      DisplayCard *const card, CardCover *const cover, const Frame frame, const float opening = 0.f
+    ) {
+      card->place(
+        pixels(x() + frame.left),
+        pixels(y() + top),
+        pixels(frame.width),
+        pixels(card_height),
+        settled,
+        pixels(opening),
+        apps_frozen_
+      );
+      if (settled && frame.width < 1.f) {
+        cover->clear();
+      } else if (settled && card->is_presented()) {
+        cover->reveal();
+      }
+    };
   if (settled || dragging_) opening_width_ = 0;
-  if (before_app_) place(app_card_, frames_[Player], opening_width_);
-  place(map_card_, frames_[Map]);
+  if (before_app_) {
+    place(app_card_, app_cover_, frames_[Player], opening_width_);
+  }
+  place(map_card_, map_cover_, frames_[Map]);
+#else
+  if (!apps_frozen_ && progress_ >= 1.f) {
+    if (cards_[Map]->visible()) {
+      map_cover_->reveal();
+    } else {
+      map_cover_->clear();
+    }
+  }
 #endif
 }
 

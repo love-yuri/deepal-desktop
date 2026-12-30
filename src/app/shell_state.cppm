@@ -17,7 +17,17 @@ using yuri::Signal;
 using yuri::ui::Property;
 
 /** 控制面板（弹层）的内容。 */
-enum class Sheet { Notifications, Profile, Climate, Volume, Phone, Apps, Wifi };
+enum class Sheet {
+  Notifications,
+  Profile,
+  Climate,
+  Volume,
+  Phone,
+  Apps,
+  Wifi,
+  MapSettings,
+  MapLogout
+};
 
 /** 跨面板动作。面板只发出请求，由主窗决定如何执行。 */
 enum class ShellAction {

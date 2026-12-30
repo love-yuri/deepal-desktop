@@ -444,7 +444,12 @@ void Music::layout_children() {
   wide_ = panel_width >= kWidePanelWidth && panel_height >= kWidePanelHeight;
   const bool wide = wide_.get();
 
-  background_->apply_layout_geometry(yuri::graphics::Rect::make_xywh(0.f, 0.f, panel_width, panel_height));
+  const auto bars = margin();
+  background_->apply_layout_geometry(
+    yuri::graphics::Rect::make_xywh(
+      0.f, -bars.top, panel_width, panel_height + bars.top + bars.bottom
+    )
+  );
   header_->apply_layout_geometry(yuri::graphics::Rect::make_xywh(46.f, 30.f, std::max(0.f, panel_width - 72.f), 88.f));
 
   // 封面：窄布局在顶部居中，宽布局靠左垂直居中；投影按封面边长等比外扩

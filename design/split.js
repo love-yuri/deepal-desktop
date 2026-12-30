@@ -1,14 +1,18 @@
 const desktop = find('main');
 const splitters = Array.from(desktop.querySelectorAll('.splitter'));
 const hint = find('#splitHint');
+const mapPanel = find('main .navigation');
+let coveredTransition;
 const layoutStyle = getComputedStyle(desktop);
 const gap = parseFloat(layoutStyle.getPropertyValue('--gap'));
 const side = parseFloat(layoutStyle.getPropertyValue('--side'));
-const span = parseFloat(layoutStyle.getPropertyValue('--width')) - 2 * parseFloat(layoutStyle.getPropertyValue('--edge'));
+const edge = parseFloat(layoutStyle.getPropertyValue('--edge'));
+const screenWidth = parseFloat(layoutStyle.getPropertyValue('--width'));
+const span = screenWidth - 2 * edge;
 const triple = [side, span - 2 * (side + gap), side];
 const third = (span - gap) / 3;
 const wideLeft = [third * 2, third];
-const wideRight = [third, third * 2];
+const wideRight = [side, span - side - gap];
 let order = Array.from(desktop.querySelectorAll('section'));
 let visible = order.slice();
 let widths = triple;
@@ -16,7 +20,10 @@ let gesture;
 let suppressClick = false;
 
 function paintLayout(panels, sizes) {
-  let left = 0;
+  const full = panels.length === 1;
+  desktop.classList.toggle('edge-transition', full || !!desktop.querySelector('.expanded'));
+  for (const panel of order) panel.classList.toggle('expanded', full && panel === panels[0]);
+  let left = full ? -edge : 0;
   panels.forEach((panel, index) => {
     panel.style.left = `${left}px`;
     panel.style.width = `${sizes[index]}px`;
@@ -32,7 +39,15 @@ function paintLayout(panels, sizes) {
   splitters.forEach((bar, index) => { bar.hidden = index >= sizes.length - 1; });
 }
 
+function sameLayout(panels, sizes) {
+  return panels.length === visible.length &&
+    panels.every((panel, index) => panel === visible[index] && sizes[index] === widths[index]);
+}
+
 function arrange(panels, sizes) {
+  if (!sameLayout(panels, sizes) && panels.includes(mapPanel) && mapPanel.classList.contains('inactive')) {
+    mapPanel.classList.add('located');
+  }
   let index = 0;
   order = order.map(panel => panels.includes(panel) ? panels[index++] : panel);
   visible = panels;
@@ -40,8 +55,22 @@ function arrange(panels, sizes) {
   paintLayout(visible, widths);
 }
 
+function coverMap(transition, panels) {
+  if (!visible.includes(mapPanel) && !panels.includes(mapPanel)) return;
+  coveredTransition = transition;
+  mapPanel.classList.add('covered');
+}
+
+function selectLayout(panels, sizes) {
+  if (sameLayout(panels, sizes)) return;
+  const transition = {};
+  coverMap(transition, panels);
+  arrange(panels, sizes);
+  revealMap(transition);
+}
+
 function restore() {
-  arrange(order.slice(), triple);
+  selectLayout(order.slice(), triple);
 }
 
 function showLayouts(panel) {
@@ -50,9 +79,9 @@ function showLayouts(panel) {
   find('#sheetTitle').textContent = '分屏布局';
   body.replaceChildren();
   action('三分屏', restore);
-  action('2 : 1　当前窗口居左', () => arrange([panel, neighbor], wideLeft));
-  action('1 : 2　当前窗口居右', () => arrange([neighbor, panel], wideRight));
-  action('当前窗口全屏', () => arrange([panel], [span]));
+  action('2 : 1　当前窗口居左', () => selectLayout([panel, neighbor], wideLeft));
+  action('1 : 2　当前窗口居右', () => selectLayout([neighbor, panel], wideRight));
+  action('当前窗口全屏', () => selectLayout([panel], [screenWidth]));
   action(titles[key], () => openSheet(key));
   sheet.showModal();
 }
@@ -63,16 +92,12 @@ function reordered(from, to) {
   return panels;
 }
 
-function movePanel(from, to) {
-  arrange(reordered(from, to), widths);
-}
-
 function snap(index, delta) {
   const divider = widths[index] + (index ? widths[0] + gap : 0) + gap / 2 + delta;
   const left = visible[index];
   const right = visible[index + 1];
-  if (divider < span * .08) return [[right], [span], '全屏'];
-  if (divider > span * .92) return [[left], [span], '全屏'];
+  if (divider < span * .08) return [[right], [screenWidth], '全屏'];
+  if (divider > span * .92) return [[left], [screenWidth], '全屏'];
   if (visible.length === 2) {
     return divider > span / 2 ? [visible, wideLeft, '2 : 1'] : [visible, wideRight, '1 : 2'];
   }
@@ -140,6 +165,7 @@ desktop.addEventListener('pointermove', event => {
   if (!gesture.active) {
     if (Math.abs(delta) < 10) return;
     gesture.active = true;
+    coverMap(gesture, visible);
     desktop.classList.add(gesture.bar ? 'resizing' : 'reordering');
     gesture.panel?.classList.remove('settling');
     gesture.panel?.classList.add('moving');
@@ -148,6 +174,16 @@ desktop.addEventListener('pointermove', event => {
   if (gesture.bar) resizePanels(gesture.index, delta);
   else dragPanel(gesture);
 });
+
+// 离线预览的地图随浏览器布局重绘。等换位、宽度吸附和抬起回弹都完成再揭开。
+async function revealMap(transition) {
+  if (coveredTransition !== transition) return;
+  const motion = order.flatMap(panel => panel.getAnimations());
+  await Promise.allSettled(motion.map(animation => animation.finished));
+  if (coveredTransition !== transition) return;
+  coveredTransition = null;
+  mapPanel.classList.remove('covered');
+}
 
 function finishGesture(commit) {
   if (!gesture) return;
@@ -164,7 +200,8 @@ function finishGesture(commit) {
   }
   if (!commit) paintLayout(visible, widths);
   else if (state.bar) arrange(...snap(state.index, state.delta));
-  else movePanel(state.index, state.target);
+  else arrange(reordered(state.index, state.target), widths);
+  revealMap(state);
 }
 
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -190,7 +227,7 @@ for (const panel of order) {
   handle.onkeydown = event => {
     const index = visible.indexOf(panel);
     const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
-    if (step && visible[index + step]) movePanel(index, index + step);
+    if (step && visible[index + step]) selectLayout(reordered(index, index + step), widths);
   };
   panel.addEventListener('animationend', event => {
     if (event.animationName === 'bounce') panel.classList.remove('settling');
@@ -199,9 +236,9 @@ for (const panel of order) {
 splitters.forEach((bar, index) => {
   bar.onclick = () => showLayouts(visible[index]);
   bar.onkeydown = event => {
-    if (event.key === 'ArrowLeft') arrange(...snap(index, -600));
-    if (event.key === 'ArrowRight') arrange(...snap(index, 600));
+    if (event.key === 'ArrowLeft') selectLayout(...snap(index, -600));
+    if (event.key === 'ArrowRight') selectLayout(...snap(index, 600));
   };
 });
-find('#home').onclick = () => { restore(); locate(); notify('三分屏主页'); };
-restore();
+find('#home').onclick = () => selectLayout([mapPanel], [screenWidth]);
+paintLayout(visible, widths);

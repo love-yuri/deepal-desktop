@@ -350,7 +350,15 @@ internal object VehicleService {
                 if (Build.MODEL != "C518" && activity.checkSelfPermission(kEnergy) != PackageManager.PERMISSION_GRANTED) add(kEnergy)
                 if (activity.checkSelfPermission(kCarSpeedPermission) != PackageManager.PERMISSION_GRANTED) add(kCarSpeedPermission)
             }
-            if (needed.isNotEmpty()) activity.requestPermissions(needed.toTypedArray(), kPermissionRequest)
+            if (needed.isNotEmpty()) {
+                // 桌面实例统一登记等待状态：权限页显示期间不启动托管界面，避免权限页被顶掉后残留全屏窗口挡住触摸。
+                val desktop = activity as? dev.deepal.desktop.DesktopActivity
+                if (desktop != null) {
+                    desktop.requestRuntimePermissions(needed.toTypedArray(), kPermissionRequest)
+                } else {
+                    activity.requestPermissions(needed.toTypedArray(), kPermissionRequest)
+                }
+            }
         }
         val started = Session(context, library)
         session = started

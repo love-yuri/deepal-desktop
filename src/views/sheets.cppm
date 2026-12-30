@@ -9,6 +9,7 @@ import deepal.controls;
 import deepal.app.shell_state;
 import deepal.services.appearance;
 import deepal.views.climate_panel;
+import deepal.views.map_settings;
 import deepal.services.apps;
 import deepal.views.wifi_panel;
 
@@ -272,35 +273,60 @@ namespace deepal {
 ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = shell().sheet;
   const auto title = sheet.map([](const Sheet current) {
-    constexpr std::string_view kNames[] = {"通知", "驾驶员资料", "双区空调", "媒体音量",
-                                           "蓝牙电话", "全部应用", "Wi-Fi"};
+    constexpr std::string_view kNames[] = {
+      "通知",     "驾驶员资料", "双区空调",     "媒体音量",          "蓝牙电话",
+      "全部应用", "Wi-Fi",      "高德地图设置", "退出手机高德账号？"
+    };
     return std::string(kNames[static_cast<int>(current)]);
   });
   const auto message = [](const Sheet current, const std::string_view text) {
     return label(text, 30).height(60).content_align(Alignment::CenterLeft).visible(shell().sheet == current);
   };
   const auto width = sheet.map([](const Sheet current) {
-    if (current == Sheet::Apps) return kAppsSheetWidth;
-    if (current == Sheet::Wifi) return kWifiSheetWidth;
-    if (current == Sheet::Climate) return kClimateSheetWidth;
+    if (current == Sheet::MapSettings) {
+      return kMapSettingsWidth;
+    }
+    if (current == Sheet::MapLogout) {
+      return kMapLogoutWidth;
+    }
+    if (current == Sheet::Apps) {
+      return kAppsSheetWidth;
+    }
+    if (current == Sheet::Wifi) {
+      return kWifiSheetWidth;
+    }
+    if (current == Sheet::Climate) {
+      return kClimateSheetWidth;
+    }
     return kSheetWidth;
   });
   dsl::Layers()(
-    dsl::Border().width(width).center().radius(style::kSheetRadius).padding(48, 36).background(style::surface())(
-      dsl::VBox(22)(
+    dsl::Border()
+      .width(width)
+      .center()
+      .radius(style::kSheetRadius)
+      .padding(48, 36)
+      .background(style::surface())(dsl::VBox(22)(
         dsl::HBox().height(88)(
-          label(title, style::kTitle, style::kInk, style::kInkDark, true).content_align(Alignment::CenterLeft),
+          label(title, style::kTitle, style::kInk, style::kInkDark, true)
+            .content_align(Alignment::CenterLeft),
           climate_status(),
-          close_button([] { shell().request(ShellAction::Dismiss); })
+          close_button([] {
+            shell().request(ShellAction::Dismiss);
+          })
         ),
         message(Sheet::Notifications, "通知服务尚未接入"),
         message(Sheet::Profile, "驾驶员资料尚未接入"),
         message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),
-        climate_panel(), apps(), wifi()
-      )
-    )
-  ).mount(this);
+        climate_panel(),
+        apps(),
+        wifi(),
+        map_settings_panel(),
+        map_logout_panel()
+      ))
+  )
+    .mount(this);
 }
 
 dsl::Create ControlSheets::wifi() {

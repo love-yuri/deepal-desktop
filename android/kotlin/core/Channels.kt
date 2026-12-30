@@ -75,6 +75,8 @@ internal object ConnectivityKey {
 internal object CardKey {
     const val MAP_EMBEDDED = 1
     const val APP_STATE = 2
+    const val MAP_HOME = 3 // 仅在托管高德首页可以打开地图设置
+    const val MAP_PHONE_LOGGED_IN = 4 // 手机高德账号状态，与车机扫码登录相互独立
 }
 
 internal object ShellKey {

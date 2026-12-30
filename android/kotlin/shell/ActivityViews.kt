@@ -5,6 +5,7 @@ import dev.deepal.desktop.Native
 import dev.deepal.desktop.core.CardKey
 import dev.deepal.desktop.core.Worker
 import dev.deepal.desktop.core.Channel
+import dev.deepal.desktop.core.ShellKey
 import dev.deepal.desktop.core.Workers
 import android.app.ActivityManager
 import android.app.ActivityOptions
@@ -29,6 +30,9 @@ import android.view.WindowManager
 
 private const val kLogTag = "ActivityViews" // 日志标签
 
+/** resize 返回后先等生产者送帧，再等 GL 确认该帧不是黑屏。 */
+private enum class ResizeStage { Idle, AwaitFrame, AwaitSample }
+
 /** 每个槽位独占一个虚拟屏。Android 生产帧，原生事件线程在自己的 EGL 上下文消费。 */
 class ActivityViews(private val activity: DesktopActivity) {
     companion object {
@@ -42,6 +46,10 @@ class ActivityViews(private val activity: DesktopActivity) {
     private val main = Handler(Looper.getMainLooper())
     private val displays by lazy { activity.getSystemService(DisplayManager::class.java) }
     private val slots = mutableMapOf(NAVIGATION to Slot(NAVIGATION))
+    /** 包内自带托管界面时导航卡片走同进程窗口托管，不再创建虚拟屏。 */
+    private val hosted by lazy { if (HostedCard.component(activity) != null) HostedCard(activity) else null }
+    /** 托管界面是否已登记（启动中或已出画）。 */
+    val hostedActive: Boolean get() = hosted != null
     @Volatile private var application: ComponentName? = null
     private val memory = CardMemory(activity) { Workers.run(Worker.Io, it) }
     private var active = false
@@ -57,6 +65,21 @@ class ActivityViews(private val activity: DesktopActivity) {
         if (overlay == visible) return
         overlay = visible
         syncFocus()
+    }
+
+    /** 托管界面出画或撤下后重新核对焦点策略。 */
+    fun onHostedLiveChanged() {
+        syncFocus()
+    }
+
+    /** 合并包的高德窗口使用桌面当前的外观。 */
+    fun onDesktopAppearanceChanged() {
+        hosted?.syncAppearance()
+    }
+
+    /** 桌面一侧等待中的运行时权限申请已结束，放行被延迟的托管界面启动。 */
+    fun hostedPermissionsSettled() {
+        hosted?.onPermissionsSettled()
     }
 
     /** 转发触摸时主窗只接收指针，避免每次按下都夺走应用焦点并取消其按压状态。 */
@@ -80,8 +103,42 @@ class ActivityViews(private val activity: DesktopActivity) {
     }
 
     fun place(slot: Int, width: Int, height: Int, interactive: Boolean) {
+        if (slot == NAVIGATION) {
+            // 托管界面由 Activity 自己出画：这里只提供初始尺寸，精确矩形在它出画后由原生经 hostedPlace 同步。
+            hosted?.let {
+                it.start()
+                it.size(width, height)
+                return
+            }
+        }
         slots[slot]?.place(width, height, interactive)
         syncFocus()
+    }
+
+    /** 原生同步托管窗口在桌面内容区内的像素矩形。 */
+    fun hostedPlace(slot: Int, left: Int, top: Int, width: Int, height: Int, interactive: Boolean, layoutId: Long) {
+        if (slot == NAVIGATION) hosted?.place(left, top, width, height, interactive, layoutId)
+    }
+
+    /** 托管界面持有焦点时的返回键：桌面有弹层就交给桌面关闭并返回 true，否则留给托管界面。 */
+    fun onHostedBack(): Boolean {
+        if (!activity.backIntercepting) return CarLinkHook.dismissIfShowing()
+        Native.publishInt(Channel.SHELL, ShellKey.BACK, 0)
+        return true
+    }
+
+    /** 仅托管高德支持在卡片内打开设置。 */
+    fun openMapSetting(id: Int): Boolean = hosted?.openMapSetting(id) ?: false
+
+    /** 在托管的高德里直接起驾车导航；没有托管界面（独立桌面包或未出画）时返回 false。 */
+    fun hostedStartNavi(lon: Double, lat: Double, name: String): Boolean = hosted?.startNavigation(lon, lat, name) ?: false
+
+    /** 结束托管高德里的导航。 */
+    fun hostedStopNavi(): Boolean = hosted?.stopNavigation() ?: false
+
+    /** 托管界面承接焦点时，系统栏策略要套到它的透明主窗口上。 */
+    fun hostedSystemBars() {
+        hosted?.syncSystemBars()
     }
 
     fun sample(token: Long, status: Int) {
@@ -89,6 +146,11 @@ class ActivityViews(private val activity: DesktopActivity) {
     }
 
     fun touch(token: Long, action: Int, down: Long, time: Long, points: FloatArray) {
+        val card = hosted
+        if (card != null && card.owns(token)) {
+            card.touch(token, action, down, time, points)
+            return
+        }
         slots.values.firstOrNull { it.token == token }?.touch(action, down, time, points)
     }
 
@@ -116,6 +178,7 @@ class ActivityViews(private val activity: DesktopActivity) {
         updateMemoryTargets()
         slots.values.forEach { it.arrange() }
         syncFocus()
+        hosted?.onDesktopForeground()
     }
 
     fun pause() {
@@ -123,10 +186,12 @@ class ActivityViews(private val activity: DesktopActivity) {
         updateMemoryTargets()
         slots.values.forEach { it.suspendInput() }
         syncFocus()
+        hosted?.onDesktopBackground()
     }
 
     fun close() {
         active = false
+        hosted?.close()
         slots.values.forEach { it.close() }
         slots.clear()
         application = null
@@ -152,6 +217,7 @@ class ActivityViews(private val activity: DesktopActivity) {
         private var height = 0
         private var displayedWidth = 0
         private var displayedHeight = 0
+        private var resizeStage = ResizeStage.Idle
         private var factoryNavigation = false
         private val outputWidth get() = cardOutputWidth(width, height, factoryNavigation)
         private val outputHeight get() = height
@@ -172,7 +238,9 @@ class ActivityViews(private val activity: DesktopActivity) {
         private var started = false
         private var changed = false
         private val timeout = Runnable {
-            if (!live && enabled && active && started) giveUp("等待应用首帧超时", transient = true)
+            if (enabled && active && started && (!live || resizeStage != ResizeStage.Idle)) {
+                giveUp("等待应用出画超时", transient = true)
+            }
         }
         private val probe = object : Runnable {
             override fun run() {
@@ -210,17 +278,21 @@ class ActivityViews(private val activity: DesktopActivity) {
                 val outH = outputHeight
                 try {
                     texture?.setDefaultBufferSize(outW, outH)
-                    val dpi = activity.resources.displayMetrics.densityDpi
+                    val dpi = android.content.res.Resources.getSystem().displayMetrics.densityDpi
                     target?.resize(outW, outH, dpi)
                     remote?.resize(outW, outH, dpi)
                     displayedWidth = outW
                     displayedHeight = outH
                     displayChanged = true
-                    publishDisplaySize()
+                    if (live) resizeStage = ResizeStage.AwaitFrame else publishDisplaySize()
                     Log.i(kLogTag, "[$slot] 副屏 #$displayId ${outW}x$outH，卡片 ${width}x$height")
                 } catch (error: Exception) {
                     return giveUp("虚拟屏尺寸更新失败", error, transient = true)
                 }
+            }
+            if (resized && !displayChanged && displayId > 0 && resizeStage == ResizeStage.Idle) {
+                // 输出尺寸相同，只改变了可见裁剪，不需要等待新缓冲区。
+                publishDisplaySize()
             }
             arrange()
             if (live && (resized || displayChanged)) refreshSplit(false)
@@ -251,6 +323,8 @@ class ActivityViews(private val activity: DesktopActivity) {
 
         fun arrange(shellReady: Boolean = false) {
             if (!enabled || !active || recovery.failed || awaitingShell) return
+            // 导航已由同进程托管界面承载，这个槽位不再创建虚拟屏。
+            if (slot == NAVIGATION && hosted != null) return
             if (displayId > 0) {
                 if (started) beginProbe()
                 Native.postFrame(slot, token, null, 1)
@@ -283,7 +357,7 @@ class ActivityViews(private val activity: DesktopActivity) {
             try {
                 createSurface()
                 val output = checkNotNull(surface)
-                val dpi = activity.resources.displayMetrics.densityDpi
+                val dpi = android.content.res.Resources.getSystem().displayMetrics.densityDpi
                 if (platform) {
                     target = createCardDisplay(checkNotNull(displays), slot, outputWidth, outputHeight, dpi, output)
                 } else {
@@ -357,7 +431,15 @@ class ActivityViews(private val activity: DesktopActivity) {
             publishDisplaySize()
             Native.postFrame(slot, token, next, 0)
             next.setOnFrameAvailableListener({ source ->
-                if (source === texture && active) {
+                if (source !== texture) return@setOnFrameAvailableListener
+                if (resizeStage == ResizeStage.AwaitFrame) {
+                    resizeStage = ResizeStage.AwaitSample
+                    if (enabled && active && started) {
+                        main.removeCallbacks(probe)
+                        main.post(probe)
+                    }
+                }
+                if (active) {
                     changed = true
                     Native.postFrame(slot, token, null, 1)
                     // 首帧可能是纯黑帧。新纹理到达时复核，合并尚未处理的通知。
@@ -367,6 +449,7 @@ class ActivityViews(private val activity: DesktopActivity) {
         }
 
         private fun releaseSurface() {
+            resizeStage = ResizeStage.Idle
             if (token != 0L) Native.postFrame(slot, token, null, 0)
             token = 0L
             texture?.setOnFrameAvailableListener(null)
@@ -382,7 +465,7 @@ class ActivityViews(private val activity: DesktopActivity) {
             main.removeCallbacks(probe)
             main.removeCallbacks(timeout)
             if (!active || !enabled) return
-            if (!live) main.postDelayed(timeout, kStartTimeout)
+            if (!live || resizeStage != ResizeStage.Idle) main.postDelayed(timeout, kStartTimeout)
             // 启动请求返回前可能已有画面，先检查当前纹理。
             main.post(probe)
         }
@@ -405,6 +488,8 @@ class ActivityViews(private val activity: DesktopActivity) {
             }
             if (status < 0) return giveUp("无法采样外部纹理", transient = true)
             if (!started || !enabled || !active) return
+            // arrange() 也会请求复查旧纹理，不能用它确认尺寸变更。
+            if (resizeStage == ResizeStage.AwaitFrame) return
             if (status == 0) {
                 if (live && recovery.sustainedBlack(SystemClock.uptimeMillis())) {
                     giveUp("虚拟屏持续黑帧", transient = true)
@@ -412,6 +497,11 @@ class ActivityViews(private val activity: DesktopActivity) {
                 return
             }
             recovery.resetSamples()
+            if (resizeStage == ResizeStage.AwaitSample) {
+                resizeStage = ResizeStage.Idle
+                main.removeCallbacks(timeout)
+                publishDisplaySize()
+            }
             if (live) return
             live = true
             main.removeCallbacks(timeout)

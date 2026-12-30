@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.view.View
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -342,7 +343,26 @@ internal object DesktopSettings {
         activity.runOnUiThread {
             if (activity.isDestroyed) return@runOnUiThread
             applySystemStatusBar(activity.window, visible)
+            if (activity is DesktopActivity) {
+                activity.activityViews.hostedSystemBars()
+            }
         }
+    }
+
+    /**
+     * 把桌面的系统栏策略套到另一个承接焦点的窗口上。焦点不在桌面窗口时系统只认焦点窗口的控制器。
+     * @param view 目标窗口的根视图
+     */
+    fun applySystemBarsTo(view: View) {
+        val visible = prefs(view.context).getBoolean(kSystemStatusBar, false)
+        val controller = view.windowInsetsController ?: return
+        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (visible) {
+            controller.show(WindowInsets.Type.statusBars())
+        } else {
+            controller.hide(WindowInsets.Type.statusBars())
+        }
+        controller.hide(WindowInsets.Type.navigationBars())
     }
 
     /** 切换导航引导条：关闭发送隐藏广播，开启发送显示广播。 */

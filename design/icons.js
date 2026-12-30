@@ -26,6 +26,16 @@ const glyphs = {
   window: `<path d='M2 17v-3q0-1.4 1.2-2.6l5.6-5.2Q10 5 12 5h8q2 0 2 2v10ZM2 20h20m-10-8 5-5m-1 6 2-2'/>`,
   mirror: `<path d='M20 14H7q-5 0-5-4.5T7 5h5q7 0 8 9l2 4h-4l-3-4M6 11l2-2m1.5 2 3-3'/>`,
   turn: `<path stroke-width='3.2' d='M5 21V10q0-3 3-3h9'/><path class='solid' d='M14 1.5 22 7l-8 5.5Z'/>`,
+  laneLeft: `<path d='M16 21v-9q0-5-5-5H5m4-4L5 7l4 4'/>`,
+  laneStraight: `<path d='M12 21V3m-5 5 5-5 5 5'/>`,
+  laneRight: `<path stroke-width='3.4' d='M8 21v-9q0-5 5-5h6m-4-4 4 4-4 4'/>`,
+  overview: `<circle cx='5' cy='5' r='2'/><circle cx='19' cy='19' r='2'/><path d='M7 5h10.5a3.5 3.5 0 0 1 0 7h-11a3.5 3.5 0 0 0 0 7H17'/>`,
+  handset: `<rect x='5.5' y='2' width='13' height='20' rx='3'/><path d='M10 18.5h4'/>`,
+  headUnit: `<rect x='2' y='4' width='20' height='14' rx='3'/><path d='M8 21h8M12 18v3M6 14v-2l2-4h8l2 4v2M6 12h12'/>`,
+  plate: `<rect x='1.5' y='5' width='21' height='14' rx='3'/><path d='M5 10v4m3.5-4v4m7-4v4M19 10v4'/><circle class='solid' cx='12' cy='12' r='1'/>`,
+  shirt: `<path d='M8.5 3a3.5 3.5 0 0 0 7 0L22 6l-2 5-3-1v11H7V10l-3 1-2-5Z'/>`,
+  waveform: `<path stroke-width='2.2' d='M2.5 10v4m4.75-8v12M12 2.5v19M16.75 7v10m4.75-7v4'/>`,
+  mapLayers: `<path d='m12 2 10 5-10 5L2 7Zm-10 10 10 5 10-5M2 17l10 5 10-5'/>`,
   compass: `<path class='red' d='M12 1 18 13 12 11 6 13Z'/><path class='solid' d='M12 23 6 13 12 11 18 13Z'/>`,
   plus: `<path d='M4 12h16M12 4v16'/>`,
   minus: `<path d='M4 12h16'/>`,
@@ -62,6 +72,9 @@ const glyphs = {
 };
 
 glyphs.next = glyphs.prev;
+// 齿轮和搜索、定位共用白色描边。深色外沿使按钮在浅色道路上可见。
+const gear = `<path d='M10.4 1.5h3.2l.6 2.5 1.9.8 2.2-1.3 2.2 2.2-1.3 2.2.8 1.9 2.5.6v3.2l-2.5.6-.8 1.9 1.3 2.2-2.2 2.2-2.2-1.3-1.9.8-.6 2.5h-3.2L9.8 20l-1.9-.8-2.2 1.3-2.2-2.2 1.3-2.2-.8-1.9-2.5-.6v-3.2L4 9.8l.8-1.9-1.3-2.2 2.2-2.2 2.2 1.3L9.8 4Z'/><circle cx='12' cy='12' r='3.6'/>`;
+glyphs.mapGear = `<g transform='translate(1.2 1.2) scale(.9)'><g stroke='#000' opacity='.55' stroke-width='4.2'>${gear}</g><g stroke='white' stroke-width='2.05'>${gear}</g></g>`;
 glyphs.right = glyphs.left;
 glyphs.musicApp = `<g transform='translate(2 2) scale(.833)'>${glyphs.music}</g>`;
 

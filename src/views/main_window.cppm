@@ -118,7 +118,12 @@ private:
 
 namespace deepal {
 
+#ifdef __ANDROID__
+// 车机上主窗口半透明：托管卡片由 GL 擦成透明，画面由系统把下层窗口合成上来。
+MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop", yuri::ui::WindowHints { .transparent = true }) {
+#else
 MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop") {
+#endif
   // 首帧之前同步一次系统外观，避免第一帧用默认主题；之后的更新由平台在配置变化时推送。
   appearance().refresh();
   settings().apply();

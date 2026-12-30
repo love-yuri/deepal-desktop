@@ -54,35 +54,41 @@ document.querySelectorAll('[data-temp]').forEach(button => {
 });
 updateClimate();
 
-const compass = find('.compass');
-const zoomLevels = [.85, 1, 1.2, 1.5, 1.9];
-let zoomIndex = 1;
-
-function updateMap() {
-  const angle = compass.ariaPressed === 'true' ? -22 : 0;
-  map.style.transform = `rotate(${angle}deg) scale(${zoomLevels[zoomIndex]})`;
-  find('.position').style.rotate = `${angle - 12}deg`;
-  find('#plus').disabled = zoomIndex === zoomLevels.length - 1;
-  find('#minus').disabled = zoomIndex === 0;
+// 离线预览用整条路线的位置演示路况，Android 使用高德回传的剩余分段。
+const previewRoad = [[.47, 'open'], [.53, 'slow'], [.59, 'jam'], [.63, 'heavy'], [.68, 'slow'], [1, 'open']];
+const routeStrip = find('.route-progress');
+let roadStart = 0;
+for (const [end, state] of previewRoad) {
+  const segment = document.createElement('div');
+  segment.style.cssText = `flex:${end - roadStart};background:var(--${state})`;
+  find('.route-road').append(segment);
+  roadStart = end;
 }
+function showRouteProgress(progress) {
+  const current = previewRoad.find(([end]) => end > progress);
+  routeStrip.style.setProperty('--driven', progress * 100 + '%');
+  routeStrip.setAttribute('aria-valuenow', Math.round(progress * 100));
+  find('.eta').style.setProperty('--current-road', current ? `var(--${current[1]})` : 'inherit');
+}
+showRouteProgress(.24);
 
-function locate() {
-  zoomIndex = 1;
-  compass.ariaPressed = 'false';
-  updateMap();
+const overview = find('#overview');
+function showOverview(active) {
+  find('.navigation').classList.toggle('overview', active);
+  overview.ariaPressed = String(active);
+  overview.ariaLabel = active ? '继续导航' : '全览路线';
+  paintIcon(overview.querySelector('i'), active ? 'locate' : 'overview');
 }
 
 function navigating(active) {
+  find('.navigation').classList.remove('located');
   find('.navigation').classList.toggle('inactive', !active);
   find('#resume').hidden = active;
-  locate();
+  showOverview(false);
   notify(active ? '开始导航至杭州东站' : '导航已结束');
 }
 
-compass.onclick = () => { toggle(compass); updateMap(); };
-find('#plus').onclick = () => { zoomIndex++; updateMap(); };
-find('#minus').onclick = () => { zoomIndex--; updateMap(); };
-find('#locate').onclick = () => { locate(); notify('已回到当前位置'); };
+overview.onclick = () => showOverview(overview.ariaPressed !== 'true');
 find('#end').onclick = () => navigating(false);
 find('#resume').onclick = () => navigating(true);
 
@@ -159,7 +165,7 @@ setInterval(() => {
 const titles = {
   notifications: '通知', profile: '驾驶员资料', vehicle: '车辆控制', navigation: '杭州东站',
   queue: '播放队列', climate: '双区空调', volume: '媒体音量', phone: '蓝牙电话', apps: '全部应用',
-  settings: '设置', wifi: 'Wi-Fi'
+  settings: '设置', wifi: 'Wi-Fi', mapSettings: '高德地图设置', mapLogout: '退出手机高德账号？'
 };
 const body = find('#sheetBody');
 const mainView = find('main');
@@ -461,6 +467,60 @@ function wifiSheet() {
     </div>`;
 }
 
+function mapSettingsSheet() {
+  // 仅用独立的设计稿入口检查已登录布局，离线原型不维护账号数据。
+  const signedIn = location.hash === '#map-settings-signed-in';
+  const groups = [
+    [
+      signedIn ? ['handset', '手机高德账号', '已登录'] : ['handset', '手机高德地图登录', '收藏与历史记录'],
+      ['headUnit', '车机高德登录', '接收手机发送的地点'],
+    ],
+    [
+      ['plate', '车牌设置', '添加或管理车辆'],
+      ['shirt', '皮肤设置', '地图主题与车标'],
+      ['waveform', '语音设置', '导航语音包'],
+      ['mapLayers', '地图设置', '地图模式与显示内容'],
+    ],
+  ];
+  for (const rows of groups) {
+    const group = document.createElement('div');
+    group.className = 'map-options';
+    for (const [symbol, title, detail] of rows) {
+      const button = document.createElement('button');
+      button.innerHTML = `<i data-icon='${symbol}'></i><span>${title}</span><small>${detail}</small><i data-icon='right'></i>`;
+      button.querySelectorAll('i').forEach(icon => paintIcon(icon, icon.dataset.icon));
+      button.onclick = () => {
+        sheet.close();
+        notify(`${title}暂不可用`);
+      };
+      if (symbol === 'handset' && signedIn) {
+        const row = document.createElement('div');
+        row.className = 'mobile-account';
+        const logout = document.createElement('button');
+        logout.textContent = '退出登录';
+        logout.className = 'map-sign-out';
+        logout.setAttribute('aria-label', '退出手机高德登录');
+        logout.onclick = () => openSheet('mapLogout');
+        row.append(button, logout);
+        group.append(row);
+      } else {
+        group.append(button);
+      }
+    }
+    body.append(group);
+  }
+}
+
+function mapLogoutSheet() {
+  body.innerHTML = `<p class="map-logout-message">再次查看部分地点详情时，可能需要重新登录。<br>车机高德账号不受影响。</p>
+    <div class="map-logout-actions"><button>取消</button><button class="map-sign-out">退出登录</button></div>`;
+  find('.map-logout-actions button').onclick = () => openSheet('mapSettings');
+  find('.map-logout-actions .map-sign-out').onclick = () => {
+    sheet.close();
+    notify('退出登录暂不可用');
+  };
+}
+
 function openSheet(name) {
   if (name === 'settings') {
     if (settingsOpen) closeSettings();
@@ -472,6 +532,8 @@ function openSheet(name) {
   body.replaceChildren();
   sheet.dataset.sheet = name;
   switch (name) {
+    case 'mapSettings': mapSettingsSheet(); break;
+    case 'mapLogout': mapLogoutSheet(); break;
     case 'climate':
       slider('主驾', 'driver', 16, 32, .5, '°C');
       slider('副驾', 'passenger', 16, 32, .5, '°C');
@@ -548,6 +610,10 @@ document.querySelectorAll('[data-open]').forEach(button => {
 });
 if (location.hash === '#settings') {
   openSettings();
+} else if (['#map-home', '#map-settings', '#map-settings-signed-in'].includes(location.hash)) {
+  navigating(false);
+  notify('');
+  if (location.hash !== '#map-home') openSheet('mapSettings');
 }
 find('#close').onclick = () => sheet.close();
 sheet.onclick = event => {

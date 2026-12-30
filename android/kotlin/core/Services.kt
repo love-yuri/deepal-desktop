@@ -13,10 +13,14 @@ import dev.deepal.desktop.wifi.WifiService
 
 /** 系统外观位：bit0 深色，bit1 关闭动画，bit8 起为字体缩放百分比。 */
 internal object Appearance {
+    /** 桌面、系统导航栏与托管地图共用同一个日夜判断。 */
+    fun isDark(config: Configuration): Boolean =
+        config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
     /** 读取当前系统外观位；native 启动时同步取一次，之后在配置变化时推送。 */
     fun flags(activity: Activity): Int {
         val config = activity.resources.configuration
-        val dark = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val dark = isDark(config)
         val scale = (config.fontScale * 100).toInt()
         return (scale shl 8) or (if (dark) 1 else 0) or (if (ValueAnimator.areAnimatorsEnabled()) 0 else 2)
     }
