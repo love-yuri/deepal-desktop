@@ -1,6 +1,4 @@
-// 顶部状态栏：个人入口、挡位、续航、大灯、转向灯、智驾，以及记录仪、蜂窝、Wi-Fi、蓝牙、时钟和车外温度。
-// 全部逐项绑定服务属性；只有本地时间需要每秒刷新。
-// 大灯后的车辆状态指示按优先级依次排列：转向灯在前、智驾在后，点亮才显示、不占位，后续指示继续往后追加。
+// 顶部状态栏。大灯之后依次显示转向或双闪、安全带告警、充放电和智驾。
 
 module;
 #ifdef __ANDROID__
@@ -71,7 +69,7 @@ private:
   Scheduler::Handle clock_;                     // Android 上每秒刷新本地时间
 
 #ifdef _WIN32
-  /** 切换到下一组演示：无指示、仅智驾、左转闪烁且智驾激活、仅智驾、双闪。 */
+  /** 切换预览中的智驾、转向、安全带、双闪和充放电。 */
   void preview_next();
 
   int preview_stage_ = 0;           // 当前演示组
@@ -226,6 +224,30 @@ StatusBar::StatusBar(Widget *parent) :
   bind(vehicle().turn_right, [this](const int) {
     update_turn();
   });
+  const auto belt = car.belt_warnings.map([](const int mask) {
+    return mask > 0 ? belt_seats(mask) + "未系安全带" : std::string();
+  });
+  const auto badge =
+    [](
+      const std::string_view symbol,
+      const auto &text,
+      const auto &shown,
+      const yuri::graphics::Color day,
+      const yuri::graphics::Color night
+    ) {
+      const auto fill =
+        tone(yuri::graphics::with_alpha(day, 0x18), yuri::graphics::with_alpha(night, 0x22));
+      return dsl::Border()
+        .height(50)
+        .flex(0)
+        .radius(25)
+        .padding(16, 0)
+        .background(fill)
+        .vcenter()
+        .visible(shown)(dsl::HBox(8).center()(
+          icon(symbol, 32, day, night).vcenter(), label(text, 24, day, night, true).vcenter()
+        ));
+    };
   // 右侧图标保持 88×88 触控区，按下时底色比 42×42 图标向外扩展 7。
   constexpr float kIconFeedbackRadius = 28.f;
   constexpr float kIconFeedbackInset = 16.f;
@@ -316,14 +338,17 @@ StatusBar::StatusBar(Widget *parent) :
           .flex(0)
           .vcenter(),
 #ifdef _WIN32
-        // Windows 预览点按大灯循环演示转向灯与智驾；车机上大灯只是状态图标。
+        // Windows 预览点按大灯循环演示车况，车机上大灯只是状态图标。
         tap(
           [this] {
             preview_next();
           },
-          dsl::Image().source(lamp)
+          dsl::Image().source(lamp).fixed_size(48, 48).center(),
+          30.f,
+          14.f
         )
-          .fixed_size(48, 48)
+          .fixed_size(88, 88)
+          .margin(Insets(-20, 0))
           .vcenter(),
 #else
         dsl::Image().source(lamp).fixed_size(48, 48).vcenter(),
@@ -341,6 +366,21 @@ StatusBar::StatusBar(Widget *parent) :
             .fixed_size(48, 48)
             .center()
             .visible(lit_ && (turn_ == TurnLight::Hazard))
+        ),
+        badge("seatBelt", belt, car.belt_warnings > 0, 0xffa3162cu, 0xffff8596u),
+        badge(
+          "bolt",
+          power_flow_label(PowerFlow::Charging),
+          car.power_flow == PowerFlow::Charging,
+          0xff005939u,
+          0xff56e5acu
+        ),
+        badge(
+          "plug",
+          power_flow_label(PowerFlow::Discharging),
+          car.power_flow == PowerFlow::Discharging,
+          style::kLink,
+          style::kLinkDark
         ),
         dsl::Border()
           .fixed_size(132, 48)
@@ -409,14 +449,17 @@ StatusBar::StatusBar(Widget *parent) :
 
 #ifdef _WIN32
 void StatusBar::preview_next() {
-  preview_stage_ = (preview_stage_ + 1) % 5;
+  preview_stage_ = (preview_stage_ + 1) % 7;
   preview_blink_.cancel();
   preview_lit_ = false;
   vehicle().turn_left = 0;
   vehicle().turn_right = 0;
-  // 第 2 组只闪左转，第 4 组双闪；中间三组让 NCA 保持激活，检查箭头与胶囊并排、箭头熄灭后胶囊前移。
+  // 左转、双闪分别与智驾和安全带提示并排，便于检查闪烁期间的文字位置。
   const bool assist = preview_stage_ >= 1 && preview_stage_ <= 3;
   const bool both = preview_stage_ == 4;
+  vehicle().belt_warnings = both ? 1 : preview_stage_ == 5 ? 18 : 0;
+  vehicle().set_power_light(PowerFlow::Charging, preview_stage_ == 5 ? 1 : 0);
+  vehicle().set_power_light(PowerFlow::Discharging, preview_stage_ == 6 ? 1 : 0);
   drive_assist().smart_mode = assist ? 3 : 0;
   drive_assist().smart_tone = assist ? 1 : 0;
   drive_assist().cruise_kph = assist ? 75 : -1;

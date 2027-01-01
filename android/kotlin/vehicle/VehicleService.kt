@@ -54,6 +54,9 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private var currentGear = -1
     private var turnLeft = -1 // 顶栏转向灯：-1 未知，0 关闭，1 点亮
     private var turnRight = -1
+    private val belts = ClusterBelts()
+    private var charging = -1
+    private var discharging = -1
     private var brakeSwitch: Int? = null
     private var brakeControl: Int? = null
     private var publishedBrake = -1
@@ -62,6 +65,9 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private var ncaLight: Int? = null // 仪表 NCA 指示灯原值
     private var publishedTurnLeft = -1
     private var publishedTurnRight = -1
+    private var publishedBelts = -1
+    private var publishedCharging = -1
+    private var publishedDischarging = -1
     private var publishedSmartMode = -1
     private var publishedSmartTone = 0
     private val clusterSpeeds = ClusterSpeeds()
@@ -170,6 +176,19 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         if (force || turnRight != publishedTurnRight) {
             publishedTurnRight = turnRight
             Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_RIGHT, turnRight)
+        }
+        val warnings = belts.warnings
+        if (force || warnings != publishedBelts) {
+            publishedBelts = warnings
+            Native.publishInt(Channel.VEHICLE, VehicleKey.BELT_WARNINGS, warnings)
+        }
+        if (force || charging != publishedCharging) {
+            publishedCharging = charging
+            Native.publishInt(Channel.VEHICLE, VehicleKey.CHARGING, charging)
+        }
+        if (force || discharging != publishedDischarging) {
+            publishedDischarging = discharging
+            Native.publishInt(Channel.VEHICLE, VehicleKey.DISCHARGING, discharging)
         }
         val state = L06Signals.smartDrive(accLight, iaccLight, ncaLight)
         val mode = state?.first ?: -1
@@ -307,13 +326,16 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         }
     }
 
-    /** 仪表警告图标控制转向灯、智驾提示和数字限速的显示。 */
+    /** 仪表警告图标按区域独立更新，安全带和充放电不依赖挡位或电耗。 */
     private fun onCluster(area: Int, value: Any?) {
         when {
             value == null && area == 0 -> {
                 // 属性整体不可用或服务断开时清除全部图标状态。
                 turnLeft = -1
                 turnRight = -1
+                belts.reset()
+                charging = -1
+                discharging = -1
                 accLight = null
                 iaccLight = null
                 ncaLight = null
@@ -325,6 +347,11 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
             }
             area == VehicleIds.CLUSTER_TURN_LEFT -> turnLeft = L06Signals.turnSignal(value) ?: -1
             area == VehicleIds.CLUSTER_TURN_RIGHT -> turnRight = L06Signals.turnSignal(value) ?: -1
+            area == VehicleIds.CLUSTER_DRIVER_BELT -> belts.driver(value as? Int)
+            area == VehicleIds.CLUSTER_PASSENGER_BELT -> belts.passenger(value as? Int)
+            area == VehicleIds.CLUSTER_REAR_BELT -> belts.rear(value as? Int)
+            area == VehicleIds.CLUSTER_CHARGING -> charging = L06Signals.indicator(value as? Int)
+            area == VehicleIds.CLUSTER_DISCHARGING -> discharging = L06Signals.indicator(value as? Int)
             area == VehicleIds.CLUSTER_ACC_LIGHT -> accLight = (value as? Number)?.toInt()
             area == VehicleIds.CLUSTER_IACC_LIGHT -> iaccLight = (value as? Number)?.toInt()
             area == VehicleIds.CLUSTER_NCA_LIGHT -> ncaLight = (value as? Number)?.toInt()
@@ -473,5 +500,8 @@ internal object VehicleService {
         Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_LEFT, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_RIGHT, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.BRAKE, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.BELT_WARNINGS, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.CHARGING, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.DISCHARGING, -1)
     }
 }

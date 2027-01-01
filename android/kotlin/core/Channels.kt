@@ -35,6 +35,9 @@ internal object VehicleKey {
     const val TURN_LEFT = 10
     const val TURN_RIGHT = 11
     const val BRAKE = 12
+    const val BELT_WARNINGS = 13
+    const val CHARGING = 14
+    const val DISCHARGING = 15
 }
 
 /** 前九项与原厂属性清单一一对应，后续为仪表图标与 IVS 读数。 */

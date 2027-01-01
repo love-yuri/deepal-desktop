@@ -18,8 +18,13 @@ internal object VehicleIds {
     const val DRIVE_COMMON_CTRL = 692073677 // 区域 2 为行车制动
     const val BMS_RESIDUAL_ENERGY = 557856394 // 电池剩余能量，0.1 kWh
     const val BMS_SOC_INFO = 557856446 // 电池管理系统 SOC，千分比
+    const val CLUSTER_REAR_BELT = 8 // 后排三个座位分别上报
+    const val CLUSTER_DRIVER_BELT = 9 // 主驾未系安全带
+    const val CLUSTER_PASSENGER_BELT = 10 // 副驾未系安全带
     const val CLUSTER_TURN_LEFT = 30 // 左转向灯：0 关闭，1 点亮
     const val CLUSTER_TURN_RIGHT = 31 // 右转向灯：0 关闭，1 点亮
+    const val CLUSTER_CHARGING = 42 // 充电状态灯，区域 41 仅表示插枪
+    const val CLUSTER_DISCHARGING = 43 // 外放电状态灯
     const val CLUSTER_ACC_LIGHT = 64 // ACC 指示灯状态码
     const val CLUSTER_IACC_LIGHT = 65 // IACC 指示灯状态码
     const val CLUSTER_NCA_LIGHT = 68 // NCA 指示灯状态码

@@ -2,6 +2,40 @@ package dev.deepal.desktop.vehicle
 
 import dev.deepal.desktop.hvac.L06Hvac
 
+/** 仪表安全带告警，按主驾、副驾、左后、中后、右后分别保存，不从座位占用推测。 */
+internal class ClusterBelts {
+    private val seats = IntArray(5) { -1 }
+
+    /** 有告警时返回座位掩码。只有五个座位均明确关闭才能报无告警。 */
+    val warnings: Int get() {
+        var mask = 0
+        for (index in seats.indices) {
+            if (seats[index] == 1) mask = mask or (1 shl index)
+        }
+        return if (mask == 0 && -1 in seats) -1 else mask
+    }
+
+    fun reset() = seats.fill(-1)
+
+    fun driver(value: Int?) {
+        seats[0] = L06Signals.indicator(value?.minus(16))
+    }
+
+    fun passenger(value: Int?) {
+        seats[1] = L06Signals.indicator(value)
+    }
+
+    /** 高四位 1、2、3 依次对应左、中、右。单座熄灭不影响其它座位。 */
+    fun rear(value: Int?) {
+        if (value == null || value == -1) {
+            seats.fill(-1, 2)
+            return
+        }
+        val position = value shr 4
+        if (position in 1..3) seats[position + 1] = L06Signals.indicator(value and 15)
+    }
+}
+
 /**
  * SystemUI 的 CarClusterManagerImpl.getLimitValue 按大端子类型分发。
  * 车机只在变化时推送，类型 4 的超速提醒与其它子类型不能覆盖已经收到的两项速度。
@@ -77,6 +111,13 @@ internal object L06Signals {
     // T-Box COPS 索引对应原厂 MobileDataIcons 的 E、3G、4G、5G。
     fun network(type: Int, level: Int): Pair<Int, Int>? =
         if (type in 1..4 && level in 0..4) type + 1 to level else null
+
+    /** 安全带、充放电状态灯：常亮和闪烁均表示提醒有效。 */
+    fun indicator(value: Int?): Int = when (value) {
+        0 -> 0
+        1, 2 -> 1
+        else -> -1
+    }
 
     /** 转向灯由车端直接上报亮灭相位，只接受整数 0、1。 */
     fun turnSignal(value: Any?): Int? = when (value) {

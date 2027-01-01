@@ -272,32 +272,54 @@ private:
 namespace deepal {
 
 /**
+ * 只读车况行，左侧项目名、右侧实时读数。
+ * @param name 项目名
+ * @param value 可观察的读数文案
+ * @return 固定行高的横向布局
+ */
+auto vehicle_row(const std::string_view name, const auto &value) {
+  return dsl::HBox().height(88).flex(0)(
+    label(name, 28, style::kSecondary, style::kSecondaryDark).content_align(Alignment::CenterLeft),
+    label(value, 32).content_align(Alignment::CenterRight).flex(0)
+  );
+}
+
+/**
+ * 顶栏只显示有效的提醒，铃铛面板同时说明未激活与数据缺失。
+ * @return 车辆通知内容
+ */
+dsl::Create vehicle_notifications() {
+  const auto &car = vehicle();
+  return dsl::VBox()
+    .visible(shell().sheet == Sheet::Notifications)(
+      vehicle_row("安全带告警", car.belt_warnings.map(belt_seats)),
+      vehicle_row("充放电状态", car.power_flow.map([](const PowerFlow flow) {
+        return std::string(power_flow_label(flow));
+      }))
+    )
+    .take();
+}
+
+/**
  * 顶栏续航打开的只读面板。四个读数独立更新，未知电耗与有效负电耗分开处理。
  * @return 电量与行程明细
  */
 dsl::Create energy_panel() {
   const auto &car = vehicle();
-  const auto row = [](const std::string_view name, const auto &value) {
-    return dsl::HBox().height(88).flex(0)(
-      label(name, 28, style::kSecondary, style::kSecondaryDark)
-        .content_align(Alignment::CenterLeft),
-      label(value, 32).content_align(Alignment::CenterRight).flex(0)
-    );
-  };
   return dsl::VBox()
     .visible(shell().sheet == Sheet::Energy)(
-      row("剩余电量", car.battery.map([](const int value) {
+      vehicle_row("剩余电量", car.battery.map([](const int value) {
         return value < 0 || value > 100 ? std::string("不可用") : std::format("{}%", value);
       })),
-      row("剩余续航", car.range_km.map([](const int value) {
+      vehicle_row("剩余续航", car.range_km.map([](const int value) {
         return value < 0 ? std::string("不可用") : std::format("{} km", value);
       })),
-      row("自充电起里程", car.charge_km.map([](const float value) {
+      vehicle_row("自充电起里程", car.charge_km.map([](const float value) {
         return std::isfinite(value) && value >= 0 ?
                  std::format("{:.1f} km", value) :
                  std::string("不可用");
       })),
-      row("自充电起电耗", car.charge_consumption.map([](const float value) {
+      vehicle_row("自充电起电耗", car.charge_consumption.map([](const float value) {
         return std::isfinite(value) && value >= -20 ?
                  std::format("{:.1f} kWh/100km", value) :
                  std::string("不可用");
@@ -310,7 +332,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = shell().sheet;
   const auto title = sheet.map([](const Sheet current) {
     constexpr std::string_view kNames[] = {
-      "通知",     "驾驶员资料", "双区空调",     "媒体音量",          "蓝牙电话",
+      "车辆通知", "驾驶员资料", "双区空调",     "媒体音量",          "蓝牙电话",
       "全部应用", "Wi-Fi",      "高德地图设置", "退出手机高德账号？", "电量与行程"
     };
     return std::string(kNames[static_cast<int>(current)]);
@@ -351,7 +373,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
             shell().request(ShellAction::Dismiss);
           })
         ),
-        message(Sheet::Notifications, "通知服务尚未接入"),
+        vehicle_notifications(),
         message(Sheet::Profile, "驾驶员资料尚未接入"),
         message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),

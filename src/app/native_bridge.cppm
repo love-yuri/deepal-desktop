@@ -57,6 +57,9 @@ enum class VehicleKey : int {
   TurnLeft = 10,
   TurnRight = 11,
   Brake = 12,
+  BeltWarnings = 13,
+  Charging = 14,
+  Discharging = 15,
 };
 enum class DriveAssistKey : int {
   AccWorkMode = 1,
@@ -231,6 +234,11 @@ void publish_int(const int channel, const int key, const int value) {
           break;
         case VehicleKey::TurnLeft: vehicle().turn_left = value; break;
         case VehicleKey::TurnRight: vehicle().turn_right = value; break;
+        case VehicleKey::BeltWarnings: vehicle().belt_warnings = value; break;
+        case VehicleKey::Charging: vehicle().set_power_light(PowerFlow::Charging, value); break;
+        case VehicleKey::Discharging:
+          vehicle().set_power_light(PowerFlow::Discharging, value);
+          break;
         case VehicleKey::Outside:
           vehicle().outside =
             value == kOutsideUnknown ? std::optional<int> {} : std::optional<int> { value };

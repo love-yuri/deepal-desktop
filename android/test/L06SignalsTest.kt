@@ -1,5 +1,6 @@
 package dev.deepal.desktop
 import dev.deepal.desktop.vehicle.L06Signals
+import dev.deepal.desktop.vehicle.ClusterBelts
 import dev.deepal.desktop.vehicle.ClusterSpeeds
 
 /** 纯 JVM 解码回归。断言区域独立、未知值不当成关闭或录像中。 */
@@ -36,6 +37,40 @@ fun main() {
     check(L06Signals.turnSignal(1) == 1 && L06Signals.turnSignal(0) == 0)
     check(L06Signals.turnSignal(2) == null && L06Signals.turnSignal(null) == null)
     check(L06Signals.turnSignal(1.5f) == null)
+    check(L06Signals.indicator(0) == 0)
+    check(L06Signals.indicator(1) == 1 && L06Signals.indicator(2) == 1)
+    check(L06Signals.indicator(null) == -1 && L06Signals.indicator(3) == -1)
+
+    val belts = ClusterBelts()
+    check(belts.warnings == -1)
+    belts.driver(1)
+    check(belts.warnings == -1)
+    belts.driver(17)
+    belts.passenger(2)
+    check(belts.warnings == 3)
+    belts.rear(17)
+    belts.rear(34)
+    belts.rear(49)
+    check(belts.warnings == 31)
+    belts.driver(16)
+    belts.passenger(0)
+    belts.rear(32)
+    check(belts.warnings == 20)
+    belts.rear(48)
+    belts.rear(16)
+    check(belts.warnings == 0)
+    belts.rear(18)
+    belts.rear(33)
+    belts.rear(19)
+    check(belts.warnings == 8)
+    belts.driver(18)
+    belts.rear(null)
+    check(belts.warnings == 1)
+    belts.driver(null)
+    check(belts.warnings == -1)
+    belts.passenger(1)
+    belts.reset()
+    check(belts.warnings == -1)
     check(L06Signals.smartDrive(null, null, null) == null)
     check(L06Signals.smartDrive(33, null, null) == (1 to 1))
     check(L06Signals.smartDrive(33, 33, null) == (2 to 1))
