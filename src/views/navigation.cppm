@@ -97,12 +97,47 @@ public:
   void layout_children() override;
 
 private:
-  Widget *map_ = nullptr;    // Windows 预览图
-  Widget *path_ = nullptr;   // 与底图独立的路线图层
-  Widget *marker_ = nullptr; // 定位箭头
-  float zoom_ = 1.f;         // 当前倍率
-  float anchor_ = .72f;      // 车标纵向比例
+  // 跟随模式需覆盖 2560 × 1440 满屏，车标高度为 2/3 或 0.72。全览需要更广的范围。
+  static constexpr int kFollowWidth = static_cast<int>(kDesignWidth);
+  static constexpr int kFollowHeight = 1536;
+  static constexpr int kFollowX = kFollowWidth / 2; // 裁切后车标横坐标
+  static constexpr int kFollowY = 1040;             // 上方留 1040，下方留 496
+
+  /**
+   * 跟随时只保留可见区域的原始像素和缩小层。
+   * @param dark 是否使用夜间底图
+   * @param full 视口是否超出跟随范围
+   * @return 对应范围的预览底图
+   */
+  static yuri::graphics::ImagePtr background(bool dark, bool full);
+
+  Property<bool> full_ { false }; // 超出跟随区域才需要完整底图
+  Widget *map_ = nullptr;         // Windows 预览图
+  Widget *path_ = nullptr;        // 与底图独立的路线图层
+  Widget *marker_ = nullptr;      // 定位箭头
+  float zoom_ = 1.f;              // 当前倍率
+  float anchor_ = .72f;           // 车标纵向比例
 };
+
+yuri::graphics::ImagePtr MapPreview::background(const bool dark, const bool full) {
+  const auto original = image(dark ? "map-dark" : "map-light");
+  if (!original || full) {
+    return original;
+  }
+  constexpr int kLeft = 1856 - kFollowX;
+  constexpr int kTop = 1264 - kFollowY;
+  if (original->width() < kLeft + kFollowWidth || original->height() < kTop + kFollowHeight) {
+    return {};
+  }
+  const auto pixels = original->pixels();
+  constexpr int kStride = kFollowWidth * 4;
+  std::vector<std::uint8_t> cropped(kStride * kFollowHeight);
+  for (int row = 0; row < kFollowHeight; ++row) {
+    const auto offset = ((row + kTop) * original->width() + kLeft) * 4;
+    std::copy_n(pixels.data() + offset, kStride, cropped.data() + row * kStride);
+  }
+  return yuri::graphics::Image::from_rgba(kFollowWidth, kFollowHeight, cropped);
+}
 
 MapPreview::MapPreview(
   Property<bool> &route,
@@ -114,9 +149,7 @@ MapPreview::MapPreview(
     anchor_ = value;
     mark_layout_dirty();
   });
-  map_ = dsl::mount_into(*this, dsl::Image().source(appearance().dark.map([](const bool dark) {
-    return image(dark ? "map-dark" : "map-light");
-  })));
+  map_ = dsl::mount_into(*this, dsl::Image().source(combine(appearance().dark, full_, background)));
   path_ = dsl::mount_into(
     *this, dsl::Image().visible(route).source(appearance().dark.map([](const bool dark) {
       return image(dark ? "map-route-dark" : "map-route-light");
@@ -141,8 +174,11 @@ void MapPreview::layout_children() {
   // 预览底图的路线起点位于 (1856, 1264)，按车标锚点向外裁切。
   const float x = width() / 2;
   const float y = height() * anchor_;
+  full_ = zoom_ < 1.f || width() > kFollowWidth || y > kFollowY
+          || height() - y > kFollowHeight - kFollowY;
   map_->apply_layout_geometry(
-    Rect::make_xywh(x - 1856 * zoom_, y - 1264 * zoom_, 3712 * zoom_, 2048 * zoom_)
+    full_.get() ? Rect::make_xywh(x - 1856 * zoom_, y - 1264 * zoom_, 3712 * zoom_, 2048 * zoom_) :
+                  Rect::make_xywh(x - kFollowX, y - kFollowY, kFollowWidth, kFollowHeight)
   );
   path_->apply_layout_geometry(
     Rect::make_xywh(x - 192 * zoom_, y - 1264 * zoom_, 640 * zoom_, 1312 * zoom_)
