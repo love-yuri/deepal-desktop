@@ -378,7 +378,10 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),
         energy_panel(),
-        climate_panel(),
+        // 其他弹层无需构造空调控件或解码座舱插图。
+        dsl::When(sheet == Sheet::Climate).then([](Widget &host) {
+          return climate_panel()(host);
+        }),
         apps(),
         wifi(),
         map_settings_panel(),

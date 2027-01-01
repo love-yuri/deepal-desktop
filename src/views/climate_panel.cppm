@@ -70,10 +70,14 @@ dsl::Create cabin_view() {
     }
     return .48f + .065f * std::min(8, fan);
   });
-  return dsl::Layers().fixed_size(1100, 440)(
-    dsl::Image().source(image("cabin")),
-    dsl::Image().source(image("airflow")).opacity(intensity)
-  ).take();
+  const auto airflow = intensity.map([](const float opacity) {
+    return opacity > 0.f ? image("airflow") : yuri::graphics::ImagePtr {};
+  });
+  return dsl::Layers()
+    .fixed_size(1100, 440)(
+      dsl::Image().source(image("cabin")), dsl::Image().source(airflow).opacity(intensity)
+    )
+    .take();
 }
 
 dsl::Create fan_control() {
@@ -185,21 +189,22 @@ dsl::Create climate_status() {
 }
 
 dsl::Create climate_panel() {
-  return dsl::VBox(24).visible(shell().sheet == Sheet::Climate)(
-    dsl::HBox().height(440)(
-      temperature_zone("driver", "主驾", HvacField::Driver),
-      cabin_view(),
-      temperature_zone("passenger", "副驾", HvacField::Passenger)
-    ),
-    fan_control(),
-    dsl::Grid(5).spacing(20).height(144)(
-      climate_switch("power", "空调电源", "power", HvacField::Power),
-      climate_switch("ac", "A/C", "snowflake", HvacField::Ac),
-      climate_switch("recirc", "空气循环", "recirc", HvacField::Recirc),
-      climate_switch("front", "前挡除霜", "defrost", HvacField::Front),
-      climate_switch("rear", "后窗除霜", "rearDefrost", HvacField::Rear)
-    )
-  ).take();
+  return dsl::VBox(24)(
+           dsl::HBox().height(440)(
+             temperature_zone("driver", "主驾", HvacField::Driver),
+             cabin_view(),
+             temperature_zone("passenger", "副驾", HvacField::Passenger)
+           ),
+           fan_control(),
+           dsl::Grid(5).spacing(20).height(144)(
+             climate_switch("power", "空调电源", "power", HvacField::Power),
+             climate_switch("ac", "A/C", "snowflake", HvacField::Ac),
+             climate_switch("recirc", "空气循环", "recirc", HvacField::Recirc),
+             climate_switch("front", "前挡除霜", "defrost", HvacField::Front),
+             climate_switch("rear", "后窗除霜", "rearDefrost", HvacField::Rear)
+           )
+  )
+    .take();
 }
 
 } // namespace deepal
