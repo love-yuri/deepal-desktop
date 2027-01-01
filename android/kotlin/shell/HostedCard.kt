@@ -170,8 +170,12 @@ internal class HostedCard(
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val input = Handler.createAsync(Looper.getMainLooper())
+    private val touches = HostedTouchQueue({ input.post(it) }, ::touch)
     private val positions = IntArray(2)
     private val origin = IntArray(2)
+    private val pointers = Array(kMaxPointers) { MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_FINGER } }
+    private val coordinates = Array(kMaxPointers) { MotionEvent.PointerCoords() }
     private val ownerId = owners.incrementAndGet() // 本卡片拉起托管界面的归属标记
     private var activity: Activity? = null       // 托管中的 Activity
     private var decor: View? = null              // 被接管的 DecorView
@@ -831,24 +835,21 @@ internal class HostedCard(
     }
 
     /** 把桌面内容区内的触摸直接交给托管界面的视图树。 */
-    fun touch(value: Long, action: Int, down: Long, time: Long, points: FloatArray) {
+    fun enqueueTouch(value: Long, action: Int, down: Long, time: Long, points: FloatArray) {
+        touches.enqueue(value, action, down, time, points)
+    }
+
+    private fun touch(value: Long, action: Int, down: Long, time: Long, points: FloatArray) {
         val target = activity
         if (!live || !interactive || !owns(value) || target == null) {
             return
         }
         val count = points.size / kStride
-        if (count <= 0) {
-            return
-        }
-        val properties = arrayOfNulls<MotionEvent.PointerProperties>(count)
-        val coords = arrayOfNulls<MotionEvent.PointerCoords>(count)
+        if (count !in 1..pointers.size || count * kStride != points.size) return
         for (index in 0 until count) {
             val base = index * kStride
-            properties[index] = MotionEvent.PointerProperties().apply {
-                id = points[base].toInt()
-                toolType = MotionEvent.TOOL_TYPE_FINGER
-            }
-            coords[index] = MotionEvent.PointerCoords().apply {
+            pointers[index].id = points[base].toInt()
+            coordinates[index].apply {
                 x = points[base + 1] * bounds.width()
                 y = points[base + 2] * bounds.height()
                 pressure = if (points[base + 3] > 0f) points[base + 3] else 1f
@@ -856,9 +857,8 @@ internal class HostedCard(
             }
         }
         val masked = action and MotionEvent.ACTION_MASK
-        val pointer = (action and MotionEvent.ACTION_POINTER_INDEX_MASK) shr MotionEvent.ACTION_POINTER_INDEX_SHIFT
-        val event = MotionEvent.obtain(down, time, masked or (pointer shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), count,
-            properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        val event = MotionEvent.obtain(down, time, action, count,
+            pointers, coordinates, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
         try {
             target.dispatchTouchEvent(event)
         } catch (error: Throwable) {
@@ -1060,6 +1060,8 @@ internal class HostedCard(
     private fun detach(byFramework: Boolean) {
         val view = decor
         val target = activity
+        input.removeCallbacksAndMessages(null)
+        touches.clear()
         main.removeCallbacks(scanRoots)
         rootsScanPosted = false
         releaseEditor()

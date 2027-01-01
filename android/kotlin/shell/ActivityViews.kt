@@ -145,10 +145,13 @@ class ActivityViews(private val activity: DesktopActivity) {
     fun touch(token: Long, action: Int, down: Long, time: Long, points: FloatArray) {
         val card = hosted
         if (card != null && card.owns(token)) {
-            card.touch(token, action, down, time, points)
+            // 托管界面与系统输入使用同一主循环。异步消息可越过界面遍历屏障，避免 MOVE 排队追赶。
+            card.enqueueTouch(token, action, down, time, points)
             return
         }
-        slots.values.firstOrNull { it.token == token }?.touch(action, down, time, points)
+        activity.runOnUiThread {
+            if (!activity.isDestroyed) slots.values.firstOrNull { it.token == token }?.touch(action, down, time, points)
+        }
     }
 
     fun launch(slot: Int): Boolean {

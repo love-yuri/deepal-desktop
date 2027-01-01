@@ -235,7 +235,7 @@ class DesktopActivity : NativeActivity() {
     }
 
     fun cardTouch(token: Long, action: Int, down: Long, time: Long, points: FloatArray) {
-        runOnUiThread { if (!isDestroyed) activityViews.touch(token, action, down, time, points) }
+        activityViews.touch(token, action, down, time, points)
     }
 
     /** 原生同步托管窗口在内容区内的像素矩形；位置由桌面布局决定，窗口由系统合成在桌面之下。 */
