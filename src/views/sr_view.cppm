@@ -143,13 +143,14 @@ void SrView::indicators(gfx::Canvas *const canvas, const SrSample &sample) {
   const bool dark = appearance().dark.get();
   const auto shade = dark ? 0xcc172137u : 0xc9dbeaffu;
   const auto ink = dark ? 0xfff4f7ffu : 0xff101c32u;
+  const auto secondary = dark ? 0xffd6e4f8u : 0xff334764u;
   gfx::Paint paint;
   paint.set_color(shade);
   canvas->draw_rect(Rect::make_wh(width(), 244), paint);
   canvas->draw_image_rect(
     components::vertical_gradient(shade, shade & 0x00ffffffu), Rect::make_xywh(0, 244, width(), 162)
   );
-  constexpr float y = 136;
+  constexpr float y = 144;
   const auto cx = width() * .5f;
   const float scale = std::clamp(appearance().text_scale.get(), 1.f, 1.2f);
   const auto text =
@@ -171,33 +172,34 @@ void SrView::indicators(gfx::Canvas *const canvas, const SrSample &sample) {
         );
       }
     };
-  const auto ring = [&](const float x, const int value) {
-    gfx::Paint stroke;
-    stroke.set_style(gfx::PaintStyle::Stroke);
-    stroke.set_stroke_width(4);
-    stroke.set_color(dark ? 0xffb3c9e6u : 0xff415774u);
-    canvas->draw_circle(x, y, 45, stroke);
-    text(std::to_string(value), x, y, value < 100 ? 40 : 36, ink, true);
-  };
   const auto speed = framing_.speed();
-  text(speed >= 0 ? std::to_string(speed) : "--", cx, y, 100, ink);
-  text("km/h", cx, y + 80, 32 * scale, dark ? 0xffd6e4f8u : 0xff334764u);
+  text(speed >= 0 ? std::to_string(speed) : "--", cx, y, 104, ink, true);
+  text("km/h", cx, y + 78, 30 * scale, secondary);
   const auto &assist = drive_assist();
   const int target = assist.cruise_kph.get();
   const int mode = assist.smart_mode.get();
   // 取消接管后属性可能仍保留上一次设定。只在仪表确认激活时使用本车的设定值。
   if (mode >= 1 && mode <= 3 && assist.smart_tone.get() == 1 && target > 0 && target < 255) {
-    ring(cx + 180, target);
+    gfx::Paint stroke;
+    stroke.set_style(gfx::PaintStyle::Stroke);
+    stroke.set_stroke_width(4);
+    stroke.set_color(dark ? 0xffb3c9e6u : 0xff415774u);
+    canvas->draw_circle(cx + 180, y, 46, stroke);
+    text(std::to_string(target), cx + 180, y, target < 100 ? 42 : 36, ink, true);
   }
   // 仪表限速独立于场景刷新。只有仪表没有读数时才回退到已校验的感知值。
-  const auto limit = assist.speed_limit_kph.get();
+  const int cluster = assist.speed_limit_kph.get();
+  const auto limit = cluster < 0 && sample.available && !failed_ ?
+                       sample.frame.limit_kmh.value_or(0) :
+                       static_cast<unsigned>(std::max(0, cluster));
   if (limit > 0 && limit <= 400) {
-    ring(cx - 180, limit);
-  } else if (limit < 0 && sample.available && !failed_) {
-    const auto detected = sample.frame.limit_kmh.value_or(0);
-    if (detected > 0 && detected <= 400) {
-      ring(cx - 180, static_cast<int>(detected));
-    }
+    // 实心标牌阻止车道线透过数字，夜间降低白底亮度。
+    const auto x = cx - 180;
+    paint.set_color(dark ? 0xfffa4147u : 0xffd91e2du);
+    canvas->draw_circle(x, y, 50, paint);
+    paint.set_color(dark ? 0xfff4f7ffu : 0xffffffffu);
+    canvas->draw_circle(x, y, 41, paint);
+    text(std::to_string(limit), x, y, limit < 100 ? 43 : 35, 0xff101722u, true);
   }
   if (!sample.available || failed_) {
     text(failed_ ? "场景不可用" : "感知数据不可用", cx, y + 154, 26 * scale, ink, false, false);

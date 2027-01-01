@@ -312,12 +312,33 @@ std::vector<std::uint8_t> ring_pixels(const yuri::graphics::Image &image, const 
   std::vector<std::uint8_t> result;
   const auto rgba = image.pixels();
   const int cx = image.width() / 2 + offset;
-  for (int y = 86; y < 186; y += 2) {
+  for (int y = 94; y < 194; y += 2) {
     for (int x = cx - 50; x < cx + 50; x += 2) {
       result.push_back(rgba[4 * (y * image.width() + x)]);
     }
   }
   return result;
+}
+
+/**
+ * 沿标牌四周检查红色外环，避免把巡航描边或场景中的尾灯误当作限速。
+ * @param image 当前卡片或桌面截图
+ * @param cx 标牌中心横坐标
+ * @param cy 标牌中心纵坐标
+ * @return 标牌一圈是否均为红色
+ */
+bool has_red_ring(const yuri::graphics::Image &image, const int cx, const int cy) {
+  const auto pixels = image.pixels();
+  for (int i = 0; i < 24; ++i) {
+    const float angle = i * sr::pi / 12;
+    const int x = cx + std::lround(45 * std::cos(angle));
+    const int y = cy + std::lround(45 * std::sin(angle));
+    const auto p = 4 * (y * image.width() + x);
+    if (pixels[p] < 190 || pixels[p + 1] > 110 || pixels[p + 2] > 110) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -425,18 +446,27 @@ int check_sr(const std::filesystem::path &directory) {
       }
       // 模拟仪表 30 覆盖场景的 80，或在感知完全断开时独立显示。取消后不能回填 80。
       drive_assist().speed_limit_kph = 30;
-      const auto limit = ring_pixels(*capture("limit"), -180);
+      const auto sign = capture("limit");
+      const auto limit = ring_pixels(*sign, -180);
       drive_assist().speed_limit_kph = 0;
       const auto hidden = ring_pixels(*capture("no-limit"), -180);
       const auto fallback = ring_pixels(*normal, -180);
       const bool offline = std::getenv("DEEPAL_SR_UNAVAILABLE") != nullptr;
-      if (limit == hidden || limit == fallback || (fallback == hidden) != offline) {
+      if (
+        limit == hidden || limit == fallback || (fallback == hidden) != offline
+        || !has_red_ring(*sign, width / 2 - 180, 144)
+        || has_red_ring(*normal, width / 2 - 180, 144) == offline
+      ) {
         return 11;
       }
       drive_assist().speed_limit_kph = -1;
       drive_assist().smart_mode = 3;
       drive_assist().smart_tone = 1;
-      if (ring_pixels(*normal, 180) == ring_pixels(*capture("assist"), 180)) {
+      const auto assist = capture("assist");
+      if (
+        ring_pixels(*normal, 180) == ring_pixels(*assist, 180)
+        || has_red_ring(*assist, width / 2 + 180, 144)
+      ) {
         return 3;
       }
       drive_assist().cruise_kph = -1;
