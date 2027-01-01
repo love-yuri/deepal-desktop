@@ -47,11 +47,19 @@ constexpr Kind classify(unsigned type) {
   }
 }
 
-void object(Span data, Decoded &out) {
+/**
+ * 解码一个融合目标，将车端前正、左正坐标转换到渲染坐标系。
+ * @param data ADObjfusion 消息
+ * @param out 目标所属的感知帧
+ * @throws std::runtime_error 字段损坏或目标数超限
+ */
+void object(const Span data, Decoded &out) {
   require(out.frame.targets.size() < 16384, "目标解码预算不足");
   auto &v = out.frame.targets.emplace_back();
-  std::optional<float> lon, lat;
-  fields(data, [&](Field f) {
+  // proto3 可以省略为零的标量。正前方同向车可能只编码纵距。
+  float lon = 0, lat = 0;
+  v.yaw = 0;
+  fields(data, [&](const Field f) {
     switch (f.number) {
       case 6: v.id = f.integer(); break;
       case 7:
@@ -71,8 +79,15 @@ void object(Span data, Decoded &out) {
       default: break;
     }
   });
-  if (lon && lat && (*lat != 0 || *lon != 0)) {
-    v.position = Point { -*lat, 0, -*lon };
+  if (lat != 0 || lon != 0) {
+    v.position = Point { -lat, 0, -lon };
+  }
+  // 显式零尺寸与协议默认值等价，沿用网格尺寸。负数和非数仍由 drawable 拒绝。
+  if (v.length == 0) {
+    v.length.reset();
+  }
+  if (v.width == 0) {
+    v.width.reset();
   }
 }
 

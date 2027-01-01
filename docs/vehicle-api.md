@@ -90,6 +90,8 @@
 | `BasicTrafficLightScene` | 主信号灯，1 红、2 黄、3 绿 |
 | `BasicSmartDrivingTips` | 限速候选值和有效状态。C518 尚未标定，仪表明确隐藏限速时禁止用感知值补显 |
 
+目标位置采用 `(-objx_lat_rel, 0, -objx_long_rel)`，单位为米。proto3 省略的单轴坐标和朝向按零读取，ID 为零或两个坐标均为零时不绘制。长宽按有效实测值缩放，未上报或为零时沿用对应模型的建模尺寸。分屏和挡位只改变取景，车辆与标线共用同一套坐标。
+
 ## 顶栏 · 蜂窝网络与记录仪
 
 [L06Status.kt](../android/kotlin/status/L06Status.kt) 每 2 秒采样，6 秒没有新一轮结果时清空本轮车端状态。
