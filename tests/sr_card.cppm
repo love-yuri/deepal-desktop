@@ -85,6 +85,33 @@ bool has_valid_vehicles() {
 }
 
 /**
+ * 从驻车侧视逐像素拖到俯视上限再反向拖回，检查自车在画面中的移动速度。
+ * @param width 卡片宽度
+ * @param reduced 是否禁用动画
+ * @return 每拖动一个像素时自车投影中心的最大位移，单位为像素
+ */
+float max_drag_step(const int width, const bool reduced) {
+  constexpr float kHeight = 1184;
+  SrFraming view;
+  const auto lens = view.lens(width, .1f, false, true);
+  sr::Orbit orbit;
+  orbit.pose(lens, 76.f, lens.pitch, lens.distance);
+  orbit.begin();
+  float center = lens.anchor;
+  float peak = 0;
+  for (const float dy : { 1.f, -1.f }) {
+    for (int i = 0; i < 400; ++i) {
+      orbit.drag(0, dy, width, kHeight);
+      const auto camera =
+        orbit.step({}, lens, width / kHeight, 1.f / 60, { 328 / kHeight }, reduced);
+      peak = std::max(peak, std::abs(camera.center.y - center) * kHeight);
+      center = camera.center.y;
+    }
+  }
+  return peak;
+}
+
+/**
  * 以单调钟验证停车抖动、起步、等灯、回正和异常读数，避免用真实等待模拟车速。
  * @return 自动机位和仪表显示是否符合预期
  */
@@ -369,6 +396,13 @@ int check_sr(const std::filesystem::path &directory) {
 
       host.on_pointer_enter(cx, 480);
       host.on_pointer_button(left, true, cx, 480);
+      if (width == 744 && !dark && !offline) {
+        // 横向转到车身侧面，保持按下状态继续向下拖过 74 度。
+        for (const int dy : { 0, 12, 80, 170 }) {
+          host.on_pointer_motion(cx - 242, 480 + dy);
+          capture(std::format("side-{}", dy));
+        }
+      }
       host.on_pointer_motion(cx + 128, 318);
       host.on_pointer_button(left, false, cx + 128, 318);
       const auto drag = scene_pixels(*capture("drag"));
@@ -387,6 +421,11 @@ int check_sr(const std::filesystem::path &directory) {
         return 7;
       }
       host.on_pointer_leave();
+    }
+    const auto peak = std::max(max_drag_step(width, false), max_drag_step(width, true));
+    std::cout << width << " px, max drag step " << peak << " px\n";
+    if (!(peak > 0 && peak <= 2.f)) {
+      return 14;
     }
     std::cout << width << " px PASS\n";
   }

@@ -104,7 +104,9 @@ public:
       vx_ *= decay;
       vy_ *= decay;
     }
-    target_pitch_ = std::clamp(target_pitch_, 5.5f - lens.pitch, 88.3f - lens.pitch);
+    constexpr float kMinPitch = 5.5f;  // 最低观察俯角
+    constexpr float kMaxPitch = 88.3f; // 俯视上限，避免视线与相机上方向平行
+    target_pitch_ = std::clamp(target_pitch_, kMinPitch - lens.pitch, kMaxPitch - lens.pitch);
     const auto smooth = [dt, reduced_motion](float a, float b, float speed) {
       return reduced_motion || std::abs(b - a) < .00008f ?
                b :
@@ -127,7 +129,8 @@ public:
     }
 
     const float az = yaw + follow_;
-    const float el = radians(std::clamp(lens.pitch + pitch - 3.8f * speed_, 5.5f, 88.3f));
+    const float elevation = std::clamp(lens.pitch + pitch - 3.8f * speed_, kMinPitch, kMaxPitch);
+    const float el = radians(elevation);
     const float fov = radians(lens.fov + speed_ * 1.8f);
     const float tan_half = std::tan(fov * .5f);
     const Point target { 0, .68f, 0 };
@@ -185,8 +188,10 @@ public:
     const float clear = std::clamp((area.free_half_width - left_right) * 24.f, 0.f, 1.f);
     const float lower = std::lerp(area.controls, area.bottom, clear);
     const float pull = std::clamp((lens.distance - d) / (lens.distance * .51f), 0.f, 1.f);
-    const float start = radians(std::clamp(lens.pitch, 32.f, 73.f));
-    const float overhead = std::clamp((el - start) / (radians(74) - start), 0.f, 1.f);
+    // 窄屏驻车起点已达 73°。用剩余俯仰行程逐渐居中，两端斜率为零，反向拖动沿原路返回。
+    const float start = std::clamp(lens.pitch, 32.f, 73.f);
+    const float progress = std::clamp((elevation - start) / (kMaxPitch - start), 0.f, 1.f);
+    const float overhead = progress * progress * (3.f - 2.f * progress);
     const float preferred = std::lerp(lens.anchor, .505f, std::max(pull, .85f * overhead));
     const float center =
       std::clamp(preferred, area.top + top, std::max(area.top + top, lower - bottom));
