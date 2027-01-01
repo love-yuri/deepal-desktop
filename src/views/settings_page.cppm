@@ -6,6 +6,7 @@ import std;
 import yuri.ui;
 import yuri.graphics;
 import deepal.controls;
+import deepal.app.scheduler;
 import deepal.app.shell_state;
 import deepal.services.appearance;
 import deepal.services.settings;
@@ -28,7 +29,7 @@ export namespace deepal {
 class SettingsPage final : public Widget {
 public:
   /**
-   * 挂载设置页内容和分类菜单。
+   * 订阅设置页开关，打开时再创建页面内容。
    * @param parent 主窗内容层
    */
   explicit SettingsPage(Widget *parent);
@@ -63,6 +64,9 @@ private:
    */
   dsl::Create sidebar();
 
+  /** 在首次打开或内容已回收时挂载设置选项。 */
+  void ensure_content();
+
   /**
    * 启动向目标进度的过渡，中途切换从当前进度折返。
    * @param target 0 收起，1 展开
@@ -78,6 +82,7 @@ private:
   float transition_ = 0.f;                            // 打开进度，0 收起，1 完全展开
   bool shown_ = false;                                // 忽略首次绑定时回放的相同状态
   Property<Category> category_ { Category::Desktop }; // 当前分类
+  Scheduler::Handle release_;                         // 短时间重开时复用选项和滚动位置
 };
 
 } // namespace deepal
@@ -541,6 +546,34 @@ dsl::Create SettingsPage::sidebar() {
 }
 
 SettingsPage::SettingsPage(Widget *parent) : Widget(parent) {
+  shown_ = shell().settings.get();
+  transition_ = shown_ ? 1.f : 0.f;
+  phase = shown_ ? Phase::Open : Phase::Closed;
+  set_visible(shown_);
+  if (shown_) {
+    ensure_content();
+  }
+  bind(shell().settings, [this](const bool shown) {
+    if (shown == shown_) {
+      return;
+    }
+    shown_ = shown;
+    if (shown) {
+      ensure_content();
+      set_visible(true);
+    }
+    // 开合动画只变换画面，不让尚未到位的按钮按最终位置接收点击。
+    set_hit_test_mode(HitTestMode::SelfOnly);
+    phase = Phase::Transition;
+    animate_to(shown ? 1.f : 0.f);
+  });
+}
+
+void SettingsPage::ensure_content() {
+  release_.cancel();
+  if (!children().empty()) {
+    return;
+  }
   const auto desktop = category_ == Category::Desktop;
   const auto heading = desktop.map([](const bool active) {
     return std::string(active ? "默认桌面" : "通知显示");
@@ -574,24 +607,6 @@ SettingsPage::SettingsPage(Widget *parent) : Widget(parent) {
           .margin(Insets(0, 44, 44, 0))
       ));
   dsl::HBox(kPanelGap).padding(Insets(kOuterMargin, 0))(sidebar(), std::move(detail)).mount(this);
-
-  shown_ = shell().settings.get();
-  transition_ = shown_ ? 1.f : 0.f;
-  phase = shown_ ? Phase::Open : Phase::Closed;
-  set_visible(shown_);
-  bind(shell().settings, [this](const bool shown) {
-    if (shown == shown_) {
-      return;
-    }
-    shown_ = shown;
-    if (shown) {
-      set_visible(true);
-    }
-    // 开合动画只变换画面，不让尚未到位的按钮按最终位置接收点击。
-    set_hit_test_mode(HitTestMode::SelfOnly);
-    phase = Phase::Transition;
-    animate_to(shown ? 1.f : 0.f);
-  });
 }
 
 void SettingsPage::animate_to(const float target) {
@@ -613,6 +628,12 @@ void SettingsPage::advance(const float progress) {
   } else if (transition_ <= 0.f && !shown_) {
     set_visible(false);
     phase = Phase::Closed;
+    // 等退出动画结束再释放，反向展开或快速重开时保留滚动位置。
+    release_ = scheduler().after(std::chrono::seconds(3), [this] {
+      while (!children().empty()) {
+        remove_widget(children().back());
+      }
+    });
   }
   request_repaint();
 }
