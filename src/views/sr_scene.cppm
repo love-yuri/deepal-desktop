@@ -222,13 +222,22 @@ public:
     tracks_.clear();
   }
 
+  /**
+   * 按当前仪表和感知数据生成一帧三维场景。
+   * @param data 车辆与环境状态
+   * @param camera 当前机位
+   * @param width 视口宽度（像素）
+   * @param height 视口高度（像素）
+   * @param dt 距上一帧的时间（秒）
+   * @return 供图形后端绘制的场景
+   * @throws std::runtime_error 模型加载失败
+   */
   yuri::graphics::scene::FramePtr make(
     const SceneFrame &data,
     const yuri::graphics::scene::Camera &camera,
-    float width,
-    float height,
-    float dt,
-    Time time
+    const float width,
+    const float height,
+    const float dt
   ) {
     namespace sc = yuri::graphics::scene;
     using scene_detail::Body;
@@ -257,14 +266,15 @@ public:
     Body ego({}, 0, std::isfinite(e.pitch) ? e.pitch : 0, 1.946f, 1.49f, 4.88f);
     contact(ego, 1);
     auto vehicle = ego.instance({ 1, 1, 1 });
-    const bool blink = time / 320000 % 2 == 0;
-    vehicle.channels = { e.brake.value_or(false) ? 2.f : 0.f,
-                         e.left.value_or(false) && blink ? 1.f : 0,
-                         e.right.value_or(false) && blink ? 1.f : 0,
-                         0 };
+    // 仪表逐次上报亮灭，再用本地时钟闪烁会截断或跳过刚拨动时的亮灯。
+    const bool left = e.left.value_or(false);
+    const bool right = e.right.value_or(false);
+    vehicle.channels = {
+      e.brake.value_or(false) ? 2.f : 0.f, left ? 1.f : 0.f, right ? 1.f : 0.f, 0.f
+    };
     frame->add(mesh(Kind::ego, 0, false), vehicle);
-    indicators_.left.add(*frame, vehicle, vehicle.channels.y > 0);
-    indicators_.right.add(*frame, vehicle, vehicle.channels.z > 0);
+    indicators_.left.add(*frame, vehicle, left);
+    indicators_.right.add(*frame, vehicle, right);
     ++step_;
     visibility = {};
     for (const auto &t : data.targets) {

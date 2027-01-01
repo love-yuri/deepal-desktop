@@ -270,7 +270,35 @@ int check_sr(const std::filesystem::path &directory) {
       }
       vehicle().brake = 0;
       vehicle().gear = Gear::Park;
-      capture("park");
+      const auto parked = capture("park");
+      if (width == 744) {
+        // 只切换仪表信号，逐帧比对车身两侧，首拍和下一拍都必须立即响应。
+        const auto check_turn = [&](const int lhs, const int rhs, const std::string_view name) {
+          vehicle().turn_left = lhs;
+          vehicle().turn_right = rhs;
+          const auto image = capture(name);
+          std::array<bool, 2> changed {};
+          for (int y = 540; y < 1080; ++y) {
+            for (int side = 0; side < 2; ++side) {
+              const int x = width / 2 + (side - 1) * 120;
+              const auto offset = 4 * (y * width + x);
+              changed[side] |= !std::ranges::equal(
+                parked->pixels().subspan(offset, 4 * 120), image->pixels().subspan(offset, 4 * 120)
+              );
+            }
+          }
+          return changed[0] == (lhs == 1) && changed[1] == (rhs == 1);
+        };
+        if (
+          !check_turn(1, 0, "turn-left") || !check_turn(0, 0, "turn-off")
+          || !check_turn(1, 0, "turn-repeat") || !check_turn(1, 1, "turn-both")
+          || !check_turn(0, 1, "turn-right") || !check_turn(-1, -1, "turn-unknown")
+        ) {
+          return 15;
+        }
+        vehicle().turn_left = 0;
+        vehicle().turn_right = 0;
+      }
 
       host.on_pointer_enter(cx, 480);
       host.on_pointer_button(left, true, cx, 480);

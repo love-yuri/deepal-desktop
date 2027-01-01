@@ -59,12 +59,16 @@ public:
   explicit StatusBar(Widget *parent);
 
 private:
-  Property<bool> turn_left_ { false };     // 左转向箭头是否显示：仪表点亮中或延迟隐藏期内
-  Property<bool> turn_right_ { false };    // 右转向箭头是否显示：仪表点亮中或延迟隐藏期内
-  Property<std::string> time_ { "09:41" }; // 24 小时制
-  Scheduler::Handle turn_left_hold_;       // 左箭头的延迟隐藏
-  Scheduler::Handle turn_right_hold_;      // 右箭头的延迟隐藏
-  Scheduler::Handle clock_;                // Android 上每秒刷新本地时间
+  enum class TurnLight { Off, Left, Right, Hazard };
+
+  /** 合并左右两路仪表回调，分别控制灯位和亮灭。 */
+  void update_turn();
+
+  Property<TurnLight> turn_ { TurnLight::Off }; // 熄灭半周仍保留的灯位
+  Property<bool> lit_ { false };                // 当前亮灭相位
+  Property<std::string> time_ { "09:41" };      // 24 小时制
+  Scheduler::Handle turn_task_;                 // 配对、闪烁、释放灯位三者互斥
+  Scheduler::Handle clock_;                     // Android 上每秒刷新本地时间
 
 #ifdef _WIN32
   /** 切换到下一组演示：无指示、仅智驾、左转闪烁且智驾激活、仅智驾、双闪。 */
@@ -79,6 +83,35 @@ private:
 } // namespace deepal
 
 namespace deepal {
+
+void StatusBar::update_turn() {
+  const int left = vehicle().turn_left.get();
+  const int right = vehicle().turn_right.get();
+  turn_task_.cancel();
+  if (left == 1 && right == 1) {
+    turn_ = TurnLight::Hazard;
+    lit_ = true;
+    // 若车端持续报亮，仍要闪烁。收到任一侧熄灭时立即恢复跟随车端相位。
+    turn_task_ = scheduler().every(kHazardPhase, [this] {
+      lit_ = !lit_.get();
+    });
+    return;
+  }
+  lit_ = false;
+  if (left == 1 || right == 1) {
+    // 双闪的两侧不是同一条回调，稍等另一侧，避免每个边沿都闪过一帧绿色箭头。
+    turn_task_ = scheduler().after(kTurnPairDelay, [this, left] {
+      turn_ = left == 1 ? TurnLight::Left : TurnLight::Right;
+      lit_ = true;
+    });
+  } else if (left < 0 || right < 0) {
+    turn_ = TurnLight::Off;
+  } else if (turn_.get() != TurnLight::Off) {
+    turn_task_ = scheduler().after(kTurnLinger, [this] {
+      turn_ = TurnLight::Off;
+    });
+  }
+}
 
 StatusBar::StatusBar(Widget *parent) :
   Widget(parent)
@@ -187,25 +220,12 @@ StatusBar::StatusBar(Widget *parent) :
   const auto symbol = [](const std::string_view name) {
     return icon(name, 42, style::kInk, style::kInkDark).vcenter();
   };
-  // 仪表转向灯状态码随闪烁在 0/1 间跳变。沿用原厂仪表 380 ms 的延迟移除：状态码回到 0 先保留箭头，
-  // 下一次点亮只取消隐藏，箭头不随闪烁抽动，排在后面的智驾胶囊也不会跟着左右跳动。
-  const auto watch_turn = [](Property<bool> &shown, Scheduler::Handle &hold) {
-    return [&shown, &hold](const int value) {
-      if (value == 1) {
-        hold.cancel();
-        shown = true;
-      } else if (value == 0 && shown.get()) {
-        hold = scheduler().after(kTurnLinger, [set = shown.setter()] {
-          set(false);
-        });
-      } else {
-        hold.cancel();
-        shown = false;
-      }
-    };
-  };
-  events().append(vehicle().turn_left.bind(watch_turn(turn_left_, turn_left_hold_)));
-  events().append(vehicle().turn_right.bind(watch_turn(turn_right_, turn_right_hold_)));
+  bind(vehicle().turn_left, [this](const int) {
+    update_turn();
+  });
+  bind(vehicle().turn_right, [this](const int) {
+    update_turn();
+  });
   // 右侧图标保持 88×88 触控区，按下时底色比 42×42 图标向外扩展 7。
   constexpr float kIconFeedbackRadius = 28.f;
   constexpr float kIconFeedbackInset = 16.f;
@@ -308,10 +328,19 @@ StatusBar::StatusBar(Widget *parent) :
 #else
         dsl::Image().source(lamp).fixed_size(48, 48).vcenter(),
 #endif
-        // 车辆状态指示按优先级依次排列：点亮才显示、不占位；后续新增的指示继续往后追加。
-        dsl::HBox(6).flex(0).vcenter().visible(turn_left_ || turn_right_)(
-          icon("turnLeft", 36, 0xff008463u, 0xff56e5acu).visible(turn_left_),
-          icon("turnRight", 36, 0xff008463u, 0xff56e5acu).visible(turn_right_)
+        // 灯灭只隐藏图形，保持后续文字位置不变。
+        dsl::Layers().fixed_size(48, 48).flex(0).vcenter().visible(turn_ != TurnLight::Off)(
+          icon("turnLeft", 36, 0xff008463u, 0xff56e5acu)
+            .center()
+            .visible(lit_ && (turn_ == TurnLight::Left)),
+          icon("turnRight", 36, 0xff008463u, 0xff56e5acu)
+            .center()
+            .visible(lit_ && (turn_ == TurnLight::Right)),
+          dsl::Image()
+            .image(image("icons/hazard"))
+            .fixed_size(48, 48)
+            .center()
+            .visible(lit_ && (turn_ == TurnLight::Hazard))
         ),
         dsl::Border()
           .fixed_size(132, 48)
@@ -395,16 +424,19 @@ void StatusBar::preview_next() {
   vehicle().gear = assist ? Gear::Drive : Gear::Park;
   vehicle().brake = preview_stage_ == 3 ? 1 : 0;
   vehicle().speed_kph = preview_stage_ == 1 || preview_stage_ == 2 ? 48 : 0;
-  if (preview_stage_ != 2 && !both) {
+  if (both) {
+    vehicle().turn_left = 1;
+    vehicle().turn_right = 1;
     return;
   }
-  // 模拟仪表状态码：点亮与熄灭各 360 ms，熄灭半周比箭头的保留时间略短。
+  if (preview_stage_ != 2) {
+    return;
+  }
+  // 模拟单侧仪表的原始亮灭回调。
   constexpr std::chrono::milliseconds kPreviewBlink { 360 };
-  preview_blink_ = scheduler().every(kPreviewBlink, [this, both] {
+  preview_blink_ = scheduler().every(kPreviewBlink, [this] {
     preview_lit_ = !preview_lit_;
-    const int lit = preview_lit_ ? 1 : 0;
-    vehicle().turn_left = lit;
-    vehicle().turn_right = both ? lit : 0;
+    vehicle().turn_left = preview_lit_ ? 1 : 0;
   });
 }
 #endif

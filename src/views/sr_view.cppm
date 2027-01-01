@@ -116,12 +116,14 @@ SrView::SrView(Widget *parent) : MouseWidget(parent) {
   const auto refresh = [this](const int) {
     request_repaint();
   };
-  // 和原左卡共用仪表事件，车速更新不等待 DDS 新帧。
+  // 仪表数据变化直接重绘，感知中断或静止时也能及时响应每次亮灭。
   bind(vehicle().speed_kph, refresh);
   bind(vehicle().gear, [this](const Gear) {
     request_repaint();
   });
   bind(vehicle().brake, refresh);
+  bind(vehicle().turn_left, refresh);
+  bind(vehicle().turn_right, refresh);
   bind(drive_assist().smart_mode, refresh);
   bind(drive_assist().smart_tone, refresh);
   bind(drive_assist().speed_limit_kph, refresh);
@@ -239,7 +241,7 @@ void SrView::paint(gfx::Canvas *const canvas) {
   );
   if (!failed_) {
     try {
-      canvas->draw_scene(renderer_.make(frame, camera, width(), height(), dt, now), local_bounds());
+      canvas->draw_scene(renderer_.make(frame, camera, width(), height(), dt), local_bounds());
     } catch (const std::exception &) {
       failed_ = true;
     }

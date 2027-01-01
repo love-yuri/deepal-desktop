@@ -9,7 +9,9 @@ export namespace deepal {
 // 界面低频刷新与提示
 inline constexpr std::chrono::milliseconds kClockTick { 1000 };     // 时钟、播放进度等每秒界面刷新
 inline constexpr std::chrono::milliseconds kToastDuration { 1800 }; // 轻提示停留时间
-inline constexpr std::chrono::milliseconds kTurnLinger { 380 };    // 状态码回 0 后箭头的保留时间
+inline constexpr std::chrono::milliseconds kTurnPairDelay { 40 };   // 等待左右两路回调配对
+inline constexpr std::chrono::milliseconds kTurnLinger { 550 };     // 熄灭后只保留灯位
+inline constexpr std::chrono::milliseconds kHazardPhase { 400 };    // 双路持续点亮时的闪烁半周期
 inline constexpr std::chrono::milliseconds kClimateConfirmTimeout { 2000 }; // 空调调节等待车辆读回
 inline constexpr std::chrono::seconds kWifiConnectTimeout { 35 }; // 发出连接请求后等待平台结果
 

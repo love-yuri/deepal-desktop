@@ -78,8 +78,8 @@ internal object L06Signals {
     fun network(type: Int, level: Int): Pair<Int, Int>? =
         if (type in 1..4 && level in 0..4) type + 1 to level else null
 
-    /** 转向灯图标：0 关闭、1 点亮，其他值或空值未知。 */
-    fun turnSignal(value: Any?): Int? = when ((value as? Number)?.toInt()) {
+    /** 转向灯由车端直接上报亮灭相位，只接受整数 0、1。 */
+    fun turnSignal(value: Any?): Int? = when (value) {
         0 -> 0
         1 -> 1
         else -> null

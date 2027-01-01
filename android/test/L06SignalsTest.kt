@@ -35,6 +35,7 @@ fun main() {
 
     check(L06Signals.turnSignal(1) == 1 && L06Signals.turnSignal(0) == 0)
     check(L06Signals.turnSignal(2) == null && L06Signals.turnSignal(null) == null)
+    check(L06Signals.turnSignal(1.5f) == null)
     check(L06Signals.smartDrive(null, null, null) == null)
     check(L06Signals.smartDrive(33, null, null) == (1 to 1))
     check(L06Signals.smartDrive(33, 33, null) == (2 to 1))
