@@ -194,6 +194,7 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
     private var consentTaps = 0 // 已注入的同意点击次数，避免误点别的提示页
     private var lastTouchAt = 0L // 最近一次触摸时刻，拖动地图期间不自动回正
     private var detachedSince = 0L // 进入自由浏览/全览视角的时刻，0 表示处于跟随视角
+    private val viewIds = HashMap<String, Int>() // 资源表不随导航页面切换，成功的名称查找只做一次
     private val views = HashMap<String, View>() // 高德导航页控件缓存
     private val missingUntil = HashMap<String, Long>() // 控件尚未创建时的重找时刻
     private val poll = object : Runnable {
@@ -219,6 +220,8 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
         main.removeCallbacksAndMessages(null)
         pending = null
         navigating = false
+        views.clear()
+        missingUntil.clear()
     }
 
     /** 托管界面收到触摸：记录时刻，拖动/缩放地图期间不强制回到跟随视角。 */
@@ -266,6 +269,9 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
         val inNavi = top.contains(kCarNaviPage)
         if (inNavi != navigating) {
             navigating = inNavi
+            // 导航控件会间接持有整个页面和车道级图层；退出就释放，下一次从新页面查找。
+            views.clear()
+            missingUntil.clear()
             detachedSince = 0L
             Log.i(kNaviTag, if (inNavi) "进入高德导航页" else "离开高德导航页")
         }
@@ -297,10 +303,8 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
      * 一段时间没有触摸后点回“继续导航/退出全览”，恢复车随图动的跟随视角。
      */
     private fun syncFollow() {
-        val continueView = pageView("car_projection_continue_navi")
-        val previewView = pageView("car_projection_exit_preview")
-        val detached = listOfNotNull(continueView, previewView)
-            .firstOrNull { it.isAttachedToWindow && it.visibility == View.VISIBLE }
+        val continueView = pageView("car_projection_continue_navi")?.takeIf { it.isShown }
+        val detached = continueView ?: pageView("car_projection_exit_preview")?.takeIf { it.isShown }
         val now = SystemClock.uptimeMillis()
         if (detached == null) {
             detachedSince = 0L
@@ -311,17 +315,21 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
             return
         }
         if (now - maxOf(lastTouchAt, detachedSince) < kAutoReturnMillis) return
-        if (detached === previewView) tapPage(detached) else detached.performClick()
+        if (continueView == null) tapPage(detached) else detached.performClick()
         detachedSince = 0L
         Log.i(kNaviTag, "已自动回到跟随视角")
     }
 
     /** 按资源名取高德导航页控件并缓存；控件脱离窗口后重找。 */
     private fun pageView(name: String): View? {
-        views[name]?.let { if (it.isAttachedToWindow) return it }
+        views[name]?.let {
+            if (it.isAttachedToWindow) return it
+            views.remove(name)
+        }
         val now = SystemClock.uptimeMillis()
         if (now < (missingUntil[name] ?: 0L)) return null
-        val id = activity.resources.getIdentifier(name, "id", activity.packageName)
+        val id = viewIds[name] ?: activity.resources.getIdentifier(name, "id", activity.packageName)
+            .also { if (it != 0) viewIds[name] = it }
         if (id == 0) {
             missingUntil[name] = now + 5000L
             return null
@@ -330,6 +338,7 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
         if (view == null) {
             missingUntil[name] = now + 1000L
         } else {
+            missingUntil.remove(name)
             views[name] = view
         }
         return view

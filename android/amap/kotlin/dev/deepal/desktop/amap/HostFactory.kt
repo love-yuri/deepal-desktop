@@ -1,9 +1,15 @@
 package dev.deepal.desktop.amap
 
+import android.app.Activity
 import android.app.Application
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ContentProvider
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.util.Log
 import com.amap.bundle.pluginframework.components.AMapComponentFactory
+import dev.deepal.desktop.DesktopFactory
 import dev.deepal.desktop.core.HiddenApi
 import java.io.File
 
@@ -12,13 +18,16 @@ private const val kCarLinkProcess = "yuri.deepal.desktop:carlink" // 手机推�
 private const val kAmapPackage = "com.autonavi.minimap" // 高德代码写死的原包名，也是原进程名前缀
 
 /**
- * 合并包的组件工厂：继承高德自己的 AMapComponentFactory，组件实例化逻辑不变。
+ * 高德工厂的组件创建方法是 final。用委托保留它的插件分发，只在主进程调整地图启动时机。
  * 系统在创建 Application 之前就会实例化组件工厂，是进程里最早的 Java 代码，
  * 因此在这里放行隐藏接口、安装签名改写并改写高德的硬编码进程名，覆盖高德的全部进程，也早于高德自己的任何检查。
  */
-class HostFactory : AMapComponentFactory() {
+class HostFactory : DesktopFactory() {
+    private val factory = AMapComponentFactory()
+    private val processName = currentProcessName()
+    private var desktopApp: DesktopMapApplication? = null
+
     init {
-        val processName = currentProcessName()
         Log.i(kLogTag, "组件工厂初始化 进程=$processName 引擎进程=${processName == kCarLinkProcess}")
         if (HiddenApi.exempt()) {
             SignatureSpoof.install()
@@ -30,27 +39,45 @@ class HostFactory : AMapComponentFactory() {
         }
     }
 
-    /**
-     * 手机推送路线的引擎进程里不创建高德的 Application：那里只需要引擎，高德不做任何初始化。
-     * androidx 把 instantiateApplication 标成了 final，只能在类加载器这一层把高德的 Application 类换掉。
-     */
     override fun instantiateClassLoader(cl: ClassLoader, aInfo: ApplicationInfo): ClassLoader =
-        if (isCarLinkProcess()) ReplacingClassLoader(cl, aInfo.className) else super.instantiateClassLoader(cl, aInfo)
-}
+        factory.instantiateClassLoader(cl, aInfo)
 
-/** 把指定的一个类名替换成 android.app.Application，其余照常交给父加载器。 */
-private class ReplacingClassLoader(parent: ClassLoader, private val replaced: String) : ClassLoader(parent) {
-    override fun loadClass(name: String, resolve: Boolean): Class<*> =
-        if (name == replaced) Application::class.java else super.loadClass(name, resolve)
+    override fun instantiateApplication(cl: ClassLoader, className: String): Application = when {
+        processName == kCarLinkProcess -> Application()
+        processName == "yuri.deepal.desktop" && className == "com.autonavi.minimap.lite.NewMapApplication" ->
+            DesktopMapApplication().also { desktopApp = it }
+        else -> factory.instantiateApplication(cl, className)
+    }
+
+    /** 深链、推送和后台服务可能先于桌面进入高德，这些入口仍在创建组件前完成初始化。 */
+    private fun prepare(className: String) {
+        if (!className.startsWith("dev.deepal.desktop.")) desktopApp?.startMap()
+    }
+
+    override fun instantiateActivity(cl: ClassLoader, className: String, intent: Intent?): Activity {
+        val target = activityClass(className)
+        prepare(target)
+        return factory.instantiateActivity(cl, target, intent)
+    }
+
+    override fun instantiateService(cl: ClassLoader, className: String, intent: Intent?): Service {
+        prepare(className)
+        return factory.instantiateService(cl, className, intent)
+    }
+
+    override fun instantiateReceiver(cl: ClassLoader, className: String, intent: Intent?): BroadcastReceiver {
+        prepare(className)
+        return factory.instantiateReceiver(cl, className, intent)
+    }
+
+    override fun instantiateProvider(cl: ClassLoader, className: String): ContentProvider =
+        factory.instantiateProvider(cl, className)
 }
 
 /** 进程名取自 /proc/self/cmdline，首个参数就是 ActivityManager 记录的进程名。 */
 private fun currentProcessName(): String = runCatching {
     File("/proc/self/cmdline").readText().substringBefore('\u0000')
 }.getOrDefault("").trim('\u0000', ' ')
-
-/** 当前进程是否是手机推送路线的引擎进程。 */
-private fun isCarLinkProcess(): Boolean = currentProcessName() == kCarLinkProcess
 
 /**
  * 高德用写死的原包名判断进程类型（如 Process.MAIN.name == "com.autonavi.minimap"）。

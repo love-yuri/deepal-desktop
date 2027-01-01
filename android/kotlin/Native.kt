@@ -47,7 +47,7 @@ internal object Native {
      * 托管卡片的会话状态。界面窗口由 Kotlin 直接挂在桌面窗口之下，原生侧只负责镂空和触摸路由。
      * @param slot 导航为 0
      * @param token 会话编号，隔离旧窗口的回调
-     * @param state 0 结束或失败，1 已出画
+     * @param state 0 结束或失败，1 窗口已出画，2 等待重建
      */
     external fun cardHosted(slot: Int, token: Long, state: Int)
 

@@ -47,9 +47,14 @@ class ActivityViews(private val activity: DesktopActivity) {
     private val displays by lazy { activity.getSystemService(DisplayManager::class.java) }
     private val slots = mutableMapOf(NAVIGATION to Slot(NAVIGATION))
     /** 包内自带托管界面时导航卡片走同进程窗口托管，不再创建虚拟屏。 */
-    private val hosted by lazy { if (HostedCard.component(activity) != null) HostedCard(activity) else null }
-    /** 托管界面是否已登记（启动中或已出画）。 */
-    val hostedActive: Boolean get() = hosted != null
+    private val hostedComponent by lazy { HostedCard.component(activity) }
+    private val hosted by lazy { hostedComponent?.let { HostedCard(activity, it) } }
+    val hostedActive: Boolean get() = hostedComponent != null
+
+    /** 先呈现桌面再允许创建地图窗口，卡片的目标矩形可能已经由布局送到。 */
+    fun onDesktopPresented() {
+        hosted?.start()
+    }
     @Volatile private var application: ComponentName? = null
     private val memory = CardMemory(activity) { Workers.run(Worker.Io, it) }
     private var active = false
@@ -103,14 +108,6 @@ class ActivityViews(private val activity: DesktopActivity) {
     }
 
     fun place(slot: Int, width: Int, height: Int, interactive: Boolean) {
-        if (slot == NAVIGATION) {
-            // 托管界面由 Activity 自己出画：这里只提供初始尺寸，精确矩形在它出画后由原生经 hostedPlace 同步。
-            hosted?.let {
-                it.start()
-                it.size(width, height)
-                return
-            }
-        }
         slots[slot]?.place(width, height, interactive)
         syncFocus()
     }

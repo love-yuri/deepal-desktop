@@ -5,11 +5,12 @@ import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import dev.deepal.desktop.core.Worker
+import dev.deepal.desktop.core.Workers
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import kotlin.concurrent.thread
 
 /**
  * 高德的 3D 车头朝上模式仍会提前向弯心转动相机。车道级独立读取 LaneVisionConfig，
@@ -26,8 +27,14 @@ internal class HostedLaneCamera(context: Context) {
     private val cache = File(context.cacheDir, "deepal-lane")
     private val main = Handler(Looper.getMainLooper())
     private var observer: FileObserver? = null
+    @Volatile private var revision = 0L // 主线程递增，取消已过期或界面销毁前排队的配置任务
     private val refresh = Runnable {
-        thread(name = "LaneCamera") { synchronized(writeLock) { prepare() } }
+        val current = ++revision
+        Workers.run(Worker.Io) {
+            synchronized(writeLock) {
+                if (current == revision) prepare()
+            }
+        }
     }
 
     // 初次导航时资源可能尚未下载，更新时高德也可能整体替换目录。
@@ -57,6 +64,7 @@ internal class HostedLaneCamera(context: Context) {
     }
 
     fun detach() {
+        revision++
         observer?.stopWatching()
         observer = null
         main.removeCallbacksAndMessages(null)

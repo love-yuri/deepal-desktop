@@ -207,6 +207,20 @@ class DesktopActivity : NativeActivity() {
         }
     }
 
+    /** 供原生区分合并包与独立包，首帧就能绘制正确的卡片。 */
+    fun hasHostedMap(): Boolean = activityViews.hostedActive
+
+    /** 桌面 GL 首帧提交后的刷新回调。地图和桌面共用 Android 主线程。 */
+    fun onDesktopPresented(): Boolean {
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing) {
+                Log.i(kLogTag, "桌面首帧已提交")
+                activityViews.onDesktopPresented()
+            }
+        }
+        return true
+    }
+
     /** 原生布局只在尺寸或交互状态变化时跨 JNI。 */
     fun placeCard(slot: Int, width: Int, height: Int, interactive: Boolean): Boolean {
         runOnUiThread {

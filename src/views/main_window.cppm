@@ -86,6 +86,11 @@ public:
 
   ~MainWindow() override = default;
 
+#ifdef __ANDROID__
+  /** 桌面首帧提交后再放行同进程的地图初始化。 */
+  void on_frame_presented() override;
+#endif
+
 #ifdef _WIN32
   /**
    * Windows 预览用 Esc 返回，设置页上方的弹层优先处理。
@@ -112,6 +117,9 @@ private:
   ControlSheets *sheets_ = nullptr;       // 控制面板内容
   SettingsPage *settings_page_ = nullptr; // 设置页
   StatusBar *status_ = nullptr;           // 顶部状态栏
+#ifdef __ANDROID__
+  bool first_frame_ = true; // 每个原生窗口只通知一次
+#endif
 };
 
 } // namespace deepal
@@ -119,6 +127,13 @@ private:
 namespace deepal {
 
 #ifdef __ANDROID__
+void MainWindow::on_frame_presented() {
+  Window::on_frame_presented();
+  if (std::exchange(first_frame_, false)) {
+    invoke_host("onDesktopPresented", "()Z", nullptr);
+  }
+}
+
 // 车机上主窗口半透明：托管卡片由 GL 擦成透明，画面由系统把下层窗口合成上来。
 MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop", yuri::ui::WindowHints { .transparent = true }) {
 #else

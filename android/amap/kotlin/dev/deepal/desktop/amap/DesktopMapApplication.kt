@@ -1,0 +1,32 @@
+package dev.deepal.desktop.amap
+
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.autonavi.minimap.lite.NewMapApplication
+import dev.deepal.desktop.DesktopActivity
+import dev.deepal.desktop.shell.HostedMapStartup
+
+/**
+ * 仅用于合并包主进程。保留原有的 attachBaseContext 和 Provider 初始化顺序，
+ * 把加载地图模块和引擎的 onCreate 留给桌面首帧。高德依赖主线程，不能丢到工作线程执行。
+ */
+internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
+    private var pending = false
+
+    override fun onCreate() {
+        pending = true
+        // 进程也可能只为 Provider 启动。若没有桌面接手，在主队列处理完启动消息后正常初始化。
+        Handler(mainLooper).post {
+            if (!DesktopActivity.running) startMap()
+        }
+    }
+
+    override fun startMap() {
+        if (!pending) return
+        check(Looper.myLooper() == mainLooper)
+        pending = false
+        Log.i("DesktopMapApp", "开始初始化高德")
+        super.onCreate()
+    }
+}

@@ -55,6 +55,7 @@
 
     <application
         android:allowBackup="false"
+        android:appComponentFactory="dev.deepal.desktop.DesktopFactory"
         android:enableOnBackInvokedCallback="true"
         android:extractNativeLibs="true"
         android:hasCode="true"
@@ -87,16 +88,27 @@
             </intent-filter>
         </receiver>
 
+        <!-- C518 的 ProcessMonitor 按任务顶部的类名识别桌面。实际组件仍在本包内，
+             由 DesktopFactory 实例化；对外保留原来的 HOME 和应用列表入口。 -->
         <activity
-            android:name="dev.deepal.desktop.DesktopActivity"
+            android:name="com.tinnove.launcher.wallpaper.MainHomeActivity"
             android:clearTaskOnLaunch="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|smallestScreenSize|density|layoutDirection|fontScale"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask"
             android:resizeableActivity="false"
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize">
 
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="deepal_desktop" />
+        </activity>
+
+        <activity-alias
+            android:name="dev.deepal.desktop.DesktopActivity"
+            android:targetActivity="com.tinnove.launcher.wallpaper.MainHomeActivity"
+            android:exported="true">
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="deepal_desktop" />
@@ -110,7 +122,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
     </application>
 </manifest>

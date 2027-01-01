@@ -1,14 +1,17 @@
 package dev.deepal.desktop.shell
 
+import android.Manifest
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.PointF
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -39,6 +42,7 @@ private const val kPanelState = "com.autonavi.bundle.uitemplate.container.intern
 private const val kPanelCollapsed = "COLLAPSED" // 服务面板收起：显示地图
 private const val kPanelRetryMillis = 120L // 收起面板失败后的重试间隔
 private const val kFollowTickMillis = 250L // 首页定位跟随的刷新间隔
+private const val kFirstFixTimeout = 4_000L // 无定位信号时仍要允许浏览已出画的地图
 private const val kFollowResumeMillis = 10_000L // 触摸地图后恢复跟随的等待
 private const val kGpsNormal = 2 // 高德 17.06 自由浏览模式，更新车标但不自动移动地图
 private const val kHomeZoom = 15f // 高德 17.06 首页首次定位的缩放级别
@@ -63,7 +67,13 @@ internal enum class MapSetting(val id: Int, val title: String) {
 }
 
 /** 托管高德首页只保留搜索和定位，右上角设置由桌面绘制，二级页面由高德接管。 */
-internal class HostedAmapChrome(private val activity: Activity, private var dark: Boolean) {
+internal class HostedAmapChrome(
+    private val activity: Activity,
+    private var dark: Boolean,
+    private val onPageChanged: () -> Unit,
+) {
+    private enum class LocateTransition { ANIMATED, IMMEDIATE }
+
     private var decor: View? = null               // 托管 Activity 的根视图
     private var home: View? = null                // 高德首页内容视图，用于判断首页是否在前台
     private var panel: View? = null               // 首页底部服务面板，负责提供搜索入口
@@ -81,12 +91,18 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
     private var panelTriedAt = 0L                 // 上次尝试收起服务面板的时刻
     private var panelCollapsed = false            // 服务面板已切到收起状态
     private var readyLogged = false               // 已记录过首页精简完成
-    private var anchorY = 0.5f                    // 车标锚点的纵向比例：默认居中，定位按钮改到 2/3
+    private var pendingLocation: LocateTransition? = null // 地图接受视角变更后才消费请求
+    private var verifyViewUntil = 0L              // 高德可能在首次定位后再次写入缓存视角
     private var mapTouching = false               // 手指正按在地图上
     private var lastMapTouchAt = 0L               // 最近一次触摸地图的时刻
     private var followLoggedAt = 0L               // 上次记录跟随的时刻
     private var followRevision = 0L               // 视角修正也需等待底图重新出帧
-    private var homeWasShown = false              // 上一帧首页是否在前台，用于回到首页时重新居中
+    private var foreground = true
+    private var accountPending = true            // 首次首页与从独立账号窗口返回时才主动查询
+    private var nextLookup = 0L // 页面转场时可能有许多次绘制，缺失控件不应每次全树查找
+    private val buttonPosition = IntArray(2)
+    private val quickServiceId by lazy { id("quickservice") }
+    private val searchId by lazy { id("maphome_searchbar_bg") }
     private var navi: HostedNavi? = null          // 导航页跟随控制
     private val main = Handler(Looper.getMainLooper())
     private val phoneAccount = HostedPhoneAccount(main)
@@ -101,7 +117,7 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
         val page = HostedNavi.visibleTopPage()
         carLinkVisible = CarLinkHook.isShowing()
         if (page != null && page !== lastPage.get()) {
-            runCatching { insetPage(page) }.onFailure { Log.w(kLogTag, "无法调整地图顶栏", it) }
+            runCatching { insetPage(page) }.onFailure { Log.w(kLogTag, "无法调整地图页面安全区", it) }
         }
     }
 
@@ -131,34 +147,37 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
         val root = content.parent as? FrameLayout ?: return
         if (root.javaClass.name != "com.autonavi.map.fragmentcontainer.page.RootLayout") return
         lastPage = WeakReference(page)
+        nextLookup = 0L
+        onPageChanged()
         val identifier = page.javaClass.getMethod("getPageIdentifier").invoke(page) as? String ?: return
         // getVisibleTopPage 返回的可能是页面上下文代理，不能用代理类名判断首页。
-        homeOnTop = identifier == kHomePage
+        val enteringHome = identifier == kHomePage
+        if (enteringHome != homeOnTop) {
+            homeOnTop = enteringHome
+            // 首页按钮尚未显示时请求先挂起，关闭互联面板不触发页面切换。
+            if (enteringHome) returnToCurrentLocation(animate = readyLogged) else cancelLocation()
+        }
         val params = root.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-        val margin = when (identifier.substringBefore('?')) {
+        val margin = when (val name = identifier.substringBefore('?')) {
             "com.autonavi.bundle.amaphome.page.SearchContainerPage" -> {
                 // 搜索输入面板已为系统状态栏预留透明区域，其高度随设备变化。
                 val existing = content.javaClass.getMethod("getTransparentHeight").invoke(content) as Int
                 kHandleHeight - existing
             }
             "com.autonavi.map.search.fragment.SearchCQDetailPage" -> kHandleHeight
-            "path://amap_bundle_account/src/pages/DefaultLogin.page.js",
-            "path://amap_bundle_carowner/src/car_owner/CarAddViewController.page.js",
-            "path://amap_bundle_carowner/src/car_owner/CarEditViewController.page.js",
-            "path://amap_bundle_carowner/src/car_owner/select_page/CarSelectViewController.page.js",
-            "path://amap_bundle_ipSquare/src/pages/ThemeSquaresNew/ThemeSquaresPageNew.page.js",
-            "path://amap_bundle_setting_portal/src/pages/MapSetting.page.js",
-            "path://amap_bundle_search/src/loading/SearchLoadingPage.page.js",
-            "path://amap_bundle_search/src/next2/pages/SearchResultPageNext2.page.js",
-            "path://amap_bundle_poi/src/poi.jsx.js",
-            "path://amap_bundle_imobility/src/plan_page/PlanPage.page.js" -> {
+            else -> {
+                val handle = ajxHandleInset(name) ?: return
                 if (root !in pageMargins) {
-                    val ajx = findView(content, "com.autonavi.minimap.ajx3.views.AmapAjxView") ?: return
+                    // 只缩小外层会裁掉仍按整窗高度排版的行程条。让正文跟随内层实测高度。
+                    val ajx = findView(content, "com.autonavi.minimap.ajx3.views.AmapAjxView")
+                    if (ajx == null) {
+                        lastPage.clear() // 页面可能先于 AJX 视图挂载，下一次布局再绑定。
+                        return
+                    }
                     constrainPageHeight(page, ajx)
                 }
-                kHandleHeight
+                handle
             }
-            else -> if (!homeOnTop && HostedNavi.topPageClass().contains("AjxRouteCarNaviPage")) 0 else return
         }
         // 搜索和选点在进场时会重设 content 的布局参数。只调整本页外层，保留共享地图的完整尺寸。
         val original = pageMargins.getOrPut(root) { params.topMargin to params.bottomMargin }
@@ -170,13 +189,29 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
         root.layoutParams = params
     }
 
+    /** 驾车页已在转向卡上方留出拖柄高度，其他托管 AJX 页由外层预留。 */
+    private fun ajxHandleInset(name: String): Int? =
+        when (name) {
+            "path://amap_bundle_account/src/pages/DefaultLogin.page.js",
+            "path://amap_bundle_carowner/src/car_owner/CarAddViewController.page.js",
+            "path://amap_bundle_carowner/src/car_owner/CarEditViewController.page.js",
+            "path://amap_bundle_carowner/src/car_owner/select_page/CarSelectViewController.page.js",
+            "path://amap_bundle_ipSquare/src/pages/ThemeSquaresNew/ThemeSquaresPageNew.page.js",
+            "path://amap_bundle_setting_portal/src/pages/MapSetting.page.js",
+            "path://amap_bundle_search/src/loading/SearchLoadingPage.page.js",
+            "path://amap_bundle_search/src/next2/pages/SearchResultPageNext2.page.js",
+            "path://amap_bundle_poi/src/poi.jsx.js",
+            "path://amap_bundle_imobility/src/plan_page/PlanPage.page.js" -> kHandleHeight
+            else -> if (!homeOnTop && HostedNavi.topPageClass().contains("AjxRouteCarNaviPage")) 0 else null
+        }
+
     /** 高德按整个窗口计算正文高度。保留它的分栏宽度和地图区域，只把正文限制到本页实测高度。 */
     private fun constrainPageHeight(page: Any, ajx: View) {
         val delegate = Class.forName("com.autonavi.minimap.ajx3.widget.AjxView\$DisplayInfoDelegate")
         require(delegate.isInstance(page))
         val info = Class.forName("com.autonavi.minimap.ajx3.core.DisplayInfo")
         val viewHeight = info.getField("b") // 高德 17.06 的 ajxViewHeight，与 bodyHeight 单位相同
-        val bodyHeight = info.getField("g") // bodyHeight 未扣除桌面拖柄，会把“开始导航”推到卡片外
+        val bodyHeight = info.getField("g") // bodyHeight 可能未扣除桌面常驻栏和拖柄
         val adapter = Proxy.newProxyInstance(delegate.classLoader, arrayOf(delegate)) { _, method, args ->
             val result = method.invoke(page, *(args ?: emptyArray()))
             if (method.name == "getDisplayInfo" && result != null) {
@@ -191,16 +226,27 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
     /** 每 250 ms 核对首页车标。手指按住地图及松手后的 10 秒内保留用户选择的视野。 */
     private val followTick = object : Runnable {
         override fun run() {
-            if (decor == null) return
-            val content = home
-            if (content != null && content.isShown && readyLogged) {
-                val now = SystemClock.uptimeMillis()
-                if (!mapTouching && now - lastMapTouchAt >= kFollowResumeMillis) {
-                    followLatest()
-                }
+            if (!foreground || !toolsVisible || decor == null) return
+            val now = SystemClock.uptimeMillis()
+            if (readyLogged && !mapTouching && now - lastMapTouchAt >= kFollowResumeMillis) {
+                if (startupViewChanged(now)) returnToCurrentLocation() else followLatest()
             }
             main.postDelayed(this, kFollowTickMillis)
         }
+    }
+
+    private val onHomeReady = Runnable {
+        if (foreground && toolsVisible) {
+            if (accountPending) accountPending = phoneAccount.refresh() == null
+            if (readyLogged && pendingLocation != null && !mapTouching) followLatest()
+        }
+    }
+
+    /** 子页面和后台都由高德自己控制相机，不再唤醒首页跟随或干预车道级视角。 */
+    fun setForeground(value: Boolean) {
+        if (foreground == value) return
+        foreground = value
+        updateHomeTasks()
     }
 
     /** 开始接管：挂上按帧同步的监听，并加入搜索与定位按钮。 */
@@ -218,7 +264,7 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
             topMargin = margin
         })
         added.add(search)
-        val locateView = iconButton(MapGlyph.LOCATE, "回到当前位置") { locate() }
+        val locateView = iconButton(MapGlyph.LOCATE, "回到当前位置") { returnToCurrentLocation() }
         root.addView(locateView, FrameLayout.LayoutParams(size, size).apply {
             gravity = Gravity.BOTTOM or Gravity.RIGHT
             rightMargin = margin
@@ -232,8 +278,6 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
         navi = HostedNavi(activity, root).also { it.attach() }
         root.viewTreeObserver.addOnGlobalLayoutListener(pageLayout)
         root.viewTreeObserver.addOnPreDrawListener(preDraw)
-        main.removeCallbacks(followTick)
-        main.postDelayed(followTick, kFollowTickMillis)
         sync()
     }
 
@@ -259,11 +303,10 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
         widgets = null
         panelCollapsed = false
         readyLogged = false
-        anchorY = 0.5f
+        cancelLocation()
         mapTouching = false
         lastMapTouchAt = 0L
-        homeWasShown = false
-        main.removeCallbacks(followTick)
+        main.removeCallbacksAndMessages(null)
         navi?.detach()
         navi = null
     }
@@ -272,7 +315,7 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
     fun notifyTouch(action: Int, points: FloatArray) {
         val masked = action and android.view.MotionEvent.ACTION_MASK
         val count = points.size / 5
-        if (count > 0 && home?.isShown == true) {
+        if (count > 0 && toolsVisible) {
             val now = SystemClock.uptimeMillis()
             when (masked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
@@ -282,11 +325,13 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
                     val y = points[2] * height
                     mapTouching = !hitsButton(x, y)
                     if (mapTouching) {
+                        cancelLocation()
                         lastMapTouchAt = now
                     }
                 }
                 android.view.MotionEvent.ACTION_POINTER_DOWN -> {
                     mapTouching = true
+                    cancelLocation()
                     lastMapTouchAt = now
                 }
                 android.view.MotionEvent.ACTION_MOVE -> if (mapTouching) {
@@ -305,7 +350,7 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
 
     /** 触摸点是否落在高德页面上叠加的桌面按钮内（点按钮不打断地图跟随）。 */
     private fun hitsButton(x: Float, y: Float): Boolean {
-        val location = IntArray(2)
+        val location = buttonPosition
         for (view in buttons) {
             if (view.visibility != View.VISIBLE) continue
             view.getLocationInWindow(location)
@@ -327,44 +372,95 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
     fun onAppearanceChanged(value: Boolean) {
         if (dark == value) return
         dark = value
-        if (readyLogged && home?.isShown == true) {
+        if (readyLogged && toolsVisible) {
             runCatching { mapTool.getMethod("getMapView").invoke(null) }.getOrNull()?.let(::syncMapTime)
         }
     }
 
     private val mapTool by lazy { Class.forName("com.autonavi.map.fragmentcontainer.page.DoNotUseTool") }
 
+    // 高德会先按缓存位置出图，收到首次定位后再为原生底部面板上移地图。
+    // 只等首页这一次自动调整。切换布局不重置期限，定位不可用时直接显示底图。
+    private val firstFixDeadline by lazy {
+        val permitted = activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (permitted && activity.getSystemService(LocationManager::class.java)?.isLocationEnabled == true) {
+            SystemClock.uptimeMillis() + kFirstFixTimeout
+        } else 0L
+    }
+
+    private var nextFixCheck = 0L
+
+    private fun awaitingFirstFix(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now >= firstFixDeadline) return false
+        if (now < nextFixCheck) return true
+        val pending = runCatching {
+            val manager = mapTool.getMethod("getSuspendManager").invoke(null)
+            val gps = manager.javaClass.getMethod("getGpsManager").invoke(manager)
+            gps.javaClass.getMethod("getAnimateToGpsLocation").invoke(gps) == true
+        }.getOrDefault(false)
+        if (pending) nextFixCheck = now + 80L
+        return pending
+    }
+
     /** 布局切换和窗口缩放分别跟踪底图。SurfaceView 的 GL 帧与上层按钮的窗口帧独立提交。 */
-    inner class ResizeProbe(private val resized: Boolean, private var locatePending: Boolean) {
+    inner class ResizeProbe(
+        private val resized: Boolean,
+        private var locatePending: Boolean,
+        private val startup: Boolean,
+    ) {
         private var firstFrame = -1L
         private var requestedFrame = -1L
         private var revision = followRevision
+        private var checkStartupView = false
 
         /** 新尺寸生效后，等地图解除动画并跨过在途的旧缓冲，再显示底图。 */
         fun ready(width: Int, height: Int): Boolean = runCatching {
-            val map = mapTool.getMethod("getMapView").invoke(null) ?: return true
-            val surface = map.javaClass.getMethod("getMapSurface").invoke(map) as? SurfaceView ?: return true
-            // 设置等不展示底图的页面只需等窗口本身提交。
-            if (!surface.isShown || surface.rootView !== decor) return true
+            // 启动时窗口先于底图创建，不能把缺失的 Surface 当成已出画。
+            // 登录、授权等独立页面没有底图，也必须可操作。
+            val pageOnly = !startup || carLinkVisible || (!homeOnTop && lastPage.get() != null)
+            val map = mapTool.getMethod("getMapView").invoke(null) ?: return pageOnly
+            val surface = map.javaClass.getMethod("getMapSurface").invoke(map) as? SurfaceView ?: return pageOnly
+            if (!surface.isShown || surface.rootView !== decor) return pageOnly
             val frame = surface.holder.surfaceFrame
             if (!surface.holder.surface.isValid || frame.width() != width || frame.height() != height) return false
             // 等宽换位没有新投影。窗口到位后直接定位，不等待一次不会发生的地图缩放。
-            if (!resized && !toolsVisible) return true
-            val count = map.javaClass.getMethod("getTotalRenderFrames").invoke(map) as Long
-            if (!locatePending && toolsVisible && map.javaClass.getMethod("isInMapAnimation").invoke(map) == true) {
+            if (!startup && !resized && !toolsVisible) return true
+            if (startup && !pageOnly && (!toolsVisible || awaitingFirstFix())) {
                 firstFrame = -1L
                 return false
             }
+            if ((startup || !locatePending) && toolsVisible && map.javaClass.getMethod("isInMapAnimation").invoke(map) == true) {
+                firstFrame = -1L
+                return false
+            }
+            val count = map.javaClass.getMethod("getTotalRenderFrames").invoke(map) as Long
             // 窗口先于地图投影更新。等新尺寸的帧跨过旧缓冲后再核对车标，
             // 否则下一轮定时跟随可能在遮罩淡出后才把底图拉回中心。
             val drawn = firstFrame >= 0L && count - firstFrame >= 2L && revision == followRevision
             if (locatePending && (!resized || drawn)) {
                 locatePending = false
-                if (toolsVisible) resetFollow(FollowMode.LAYOUT)
+                // 启动与布局变化均在遮罩下直接应用定位按钮的最终视角。
+                if (toolsVisible) {
+                    returnToCurrentLocation(animate = false)
+                    checkStartupView = startup
+                }
             } else if (drawn && toolsVisible && !mapTouching && SystemClock.uptimeMillis() - lastMapTouchAt >= kFollowResumeMillis) {
-                followLatest()
+                // 首次定位后核对实际出图的视角。遮罩下最多补一次，不因读数异常延长启动。
+                if (checkStartupView && pendingLocation == null && lastMapTouchAt == 0L && viewChanged(map)) {
+                    returnToCurrentLocation(animate = false)
+                } else {
+                    followLatest()
+                }
+                checkStartupView = false
             }
-            if (drawn && revision == followRevision) return true
+            if (drawn && revision == followRevision) {
+                if (startup && toolsVisible && !mapTouching && lastMapTouchAt == 0L) {
+                    verifyViewUntil = SystemClock.uptimeMillis() + kFirstFixTimeout
+                }
+                return true
+            }
             if (firstFrame < 0L || count < firstFrame || revision != followRevision) {
                 revision = followRevision
                 firstFrame = count
@@ -398,47 +494,83 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
     private fun setToolsVisible(visible: Boolean) {
         if (toolsVisible == visible) return
         toolsVisible = visible
-        refreshPhoneAccount()
+        updateHomeTasks()
         for (view in buttons) view.visibility = if (visible) View.VISIBLE else View.GONE
         Native.publishInt(Channel.CARD, CardKey.MAP_HOME, if (visible) 1 else 0)
     }
 
-    /** 只在高德首页可操作时读取手机账号状态。 */
-    fun refreshPhoneAccount() {
-        if (toolsVisible) phoneAccount.refresh()
+    private fun updateHomeTasks() {
+        main.removeCallbacks(followTick)
+        main.removeCallbacks(onHomeReady)
+        if (toolsVisible && foreground) {
+            // 从搜索返回时先提交首页第一帧，再校正地图。普通弹层关闭无需重新定位。
+            if (accountPending || pendingLocation != null) main.post(onHomeReady)
+            main.postDelayed(followTick, kFollowTickMillis)
+        } else {
+            mapTouching = false
+        }
     }
 
-    /** 按帧核对首页视图：首页未构建时重找，首页可见时保持精简并显示悬浮按钮。 */
-    private fun sync() {
-        val root = decor ?: return
-        if (buttons.isEmpty()) {
-            return
-        }
-        if (home == null || !home!!.isAttachedToWindow) {
-            val content = findView(root, kHomeContent)
-            if (content == null) {
-                setToolsVisible(false)
-                return
-            }
-            home = content
-            panel = content.findViewById(id("quickservice")) ?: findView(content, kQuickService)
+    /** 独立账号窗口可能在二级页发起，回到首页再核对。其余变化由账号监听器通知。 */
+    fun refreshPhoneAccount() {
+        accountPending = true
+        if (foreground && toolsVisible && !main.hasCallbacks(onHomeReady)) main.post(onHomeReady)
+    }
+
+    private val retryLookup = Runnable {
+        nextLookup = 0L
+        sync()
+    }
+
+    /** 仅在首页查控件。已找到的控件直接复用，未挂载时限频重试，进入搜索或导航时不遍历页面。 */
+    private fun findHomeViews(root: View, now: Long) {
+        nextLookup = now + kPanelRetryMillis
+        if (home?.isAttachedToWindow != true) {
+            home = findView(root, kHomeContent)
+            panel = null
+            searchBar = null
+            searchBg = null
             panelCollapsed = false
-            searchBar = findView(content, kSearchBar)
-            searchBg = content.findViewById(id("maphome_searchbar_bg"))
         }
         val content = home ?: return
-        // 高德在首页数据就绪后才补上搜索栏，搜索入口可能在首屏之后才出现。
-        if (panel == null || !panel!!.isAttachedToWindow) {
-            panel = content.findViewById(id("quickservice")) ?: findView(content, kQuickService)
+        if (panel?.isAttachedToWindow != true) {
+            panel = content.findViewById(quickServiceId) ?: findView(content, kQuickService)
             panelCollapsed = false
         }
-        if (searchBg == null || !searchBg!!.isAttachedToWindow) {
-            searchBg = content.findViewById(id("maphome_searchbar_bg"))
+        if (searchBg?.isAttachedToWindow != true) searchBg = content.findViewById(searchId)
+        if (searchBg == null && searchBar?.isAttachedToWindow != true) searchBar = findView(content, kSearchBar)
+        if (tabBar?.isAttachedToWindow != true) tabBar = findView(root, kTabBar)
+        if (widgets?.isAttachedToWindow != true) widgets = findView(root, kWidgetContainer)
+    }
+
+    private fun sync() {
+        val root = decor ?: return
+        if (buttons.isEmpty()) return
+        if (!homeOnTop && (lastPage.get() != null || navi?.isNavigating == true)) {
+            setToolsVisible(false)
+            if (home?.isAttachedToWindow == false) {
+                home = null
+                panel = null
+                searchBg = null
+                searchBar = null
+                tabBar = null
+                widgets = null
+            }
+            return
         }
-        if (searchBar == null || !searchBar!!.isAttachedToWindow) {
-            searchBar = findView(content, kSearchBar)
+        val now = SystemClock.uptimeMillis()
+        if (now >= nextLookup) {
+            findHomeViews(root, now)
+        } else if (homeOnTop && (home?.isAttachedToWindow != true || !readyLogged) && !main.hasCallbacks(retryLookup)) {
+            // 进场布局可能只触发一次绘制。若本次限频跳过，补查一次，避免静止时找不到搜索入口。
+            main.postAtTime(retryLookup, nextLookup)
         }
-        // 首页服务面板和底部导航栏反复被高德自己的页面逻辑显示回来，这里每次绘制前都压下去。
+        val content = home
+        if (content == null || !content.isAttachedToWindow) {
+            setToolsVisible(false)
+            return
+        }
+        // 仅检查引用，避免高德主动把首页面板重新显示。
         panel?.let {
             if (it.visibility != View.GONE) {
                 it.visibility = View.GONE
@@ -446,49 +578,44 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
             }
         }
         tabBar?.let { if (it.visibility != View.GONE) it.visibility = View.GONE }
-        // 底部导航栏随首页一起重建时重新定位。
-        if (tabBar == null || !tabBar!!.isAttachedToWindow) {
-            tabBar = findView(root, kTabBar)
-            tabBar?.let { if (it.visibility != View.GONE) it.visibility = View.GONE }
-        }
-        if (widgets == null || !widgets!!.isAttachedToWindow) {
-            widgets = findView(root, kWidgetContainer)
-        }
-        // 地图上的活动浮窗（扫街榜、语言切换、天气等）一并收起，只留纯地图。
         widgets?.let { if (it.visibility != View.GONE) it.visibility = View.GONE }
         collapsePanel()
-        val shown = content.isShown
-        // 从路线、搜索等页面回到首页时高德会停在离开前的视野，重新把当前位置放回屏幕正中
-        if (shown && !homeWasShown && readyLogged) {
-            resetFollow()
-        }
-        homeWasShown = shown
-        setToolsVisible(shown && homeOnTop && !carLinkVisible)
+        setToolsVisible(homeOnTop && !carLinkVisible && content.isShown)
         if (!readyLogged && tabBar != null && widgets != null && panelCollapsed) {
             readyLogged = true
+            if (toolsVisible && !main.hasCallbacks(onHomeReady)) main.post(onHomeReady)
             Log.i(kLogTag, "首页已精简：地图全屏，保留搜索、设置与定位按钮")
-            if (shown) resetFollow()
         }
     }
 
-    private enum class FollowMode { TRACK, BUTTON, LAYOUT }
-
-    /** 进入首页时居中。定位按钮和切换布局都把车标放到可用高度的 2/3 处。 */
-    private fun resetFollow(mode: FollowMode = FollowMode.TRACK) {
-        anchorY = if (mode == FollowMode.TRACK) 0.5f else 2f / 3f
-        mapTouching = false
+    /**
+     * 地图首页回到当前位置的统一入口。新功能直接调用此方法，视角与右下角定位按钮一致。
+     * @param animate 启动和布局遮罩下传 false，直接应用相同的最终视角。
+     */
+    fun returnToCurrentLocation(animate: Boolean = true) {
+        if (!homeOnTop || mapTouching) return
+        verifyViewUntil = 0L
+        pendingLocation = if (animate) LocateTransition.ANIMATED else LocateTransition.IMMEDIATE
         lastMapTouchAt = 0L
-        followLatest(mode)
+        if (toolsVisible) followLatest()
     }
 
-    private fun followLatest(mode: FollowMode = FollowMode.TRACK) {
+    private fun cancelLocation() {
+        pendingLocation = null
+        verifyViewUntil = 0L
+    }
+
+    /** 导航状态可能晚于首页切换，定位点也可能尚不可用。保留请求交给下次首页跟随，拖图时取消。 */
+    private fun followLatest() {
         val root = decor ?: return
-        if (root.width <= 0 || root.height <= 0 || home?.isShown != true) return
+        if (!foreground || !toolsVisible || !homeOnTop || root.width <= 0 || root.height <= 0 ||
+            home?.isShown != true || navi?.isNavigating == true) return
+        val transition = pendingLocation
         runCatching {
             val map = mapTool.getMethod("getMapView").invoke(null) ?: return
             // 冷启动和退回首页时高德会异步恢复旧样式。复用首页跟随检查，在定位不可用时也能校正。
             syncMapTime(map)
-            if (mode == FollowMode.TRACK && map.javaClass.getMethod("isInMapAnimation").invoke(map) == true) return
+            if (transition == null && map.javaClass.getMethod("isInMapAnimation").invoke(map) == true) return
             val point = latestPoint() ?: return
             val x = point.javaClass.getField("x").getInt(point)
             val y = point.javaClass.getField("y").getInt(point)
@@ -506,41 +633,76 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
 
             // 高德的投影已经包含留白、缩放和旋转，读写都用卡片内的屏幕坐标。
             val targetX = root.width / 2
-            val targetY = topInset + ((root.height - topInset - bottomInset) * anchorY).toInt()
-            if (mode != FollowMode.TRACK) {
-                map.javaClass.getMethod("clearAllAnimation").invoke(map)
-                if (mode == FollowMode.BUTTON && ValueAnimator.areAnimatorsEnabled()) {
-                    runCatching {
-                        animateLocate(map, x, y, targetX, targetY)
-                        return // setMapCenterScreen 会取消正在播放的动画
-                    }.onFailure { Log.w(kLogTag, "定位动画不可用，直接恢复默认视角", it) }
-                }
-                runCatching {
-                    val float = Float::class.javaPrimitiveType
-                    map.javaClass.getMethod("setMapStatus", integer, integer, float, float, float)
-                        .invoke(map, x, y, kHomeZoom, 0f, 0f)
-                }.onFailure { Log.w(kLogTag, "无法恢复首页默认视角", it) }
-            } else {
+            val targetY = topInset + (root.height - topInset - bottomInset) * 2 / 3
+            if (transition == null) {
                 val screen = map.javaClass.getMethod("getP20ToScreenPoint", integer, integer)
                     .invoke(map, x, y) as? PointF ?: return
                 if (!screen.x.isFinite() || !screen.y.isFinite()) return
                 if (kotlin.math.abs(screen.x - targetX) <= kFollowPixels &&
                     kotlin.math.abs(screen.y - targetY) <= kFollowPixels) return
+                map.javaClass.getMethod("setMapCenterScreen", integer, integer, integer, integer)
+                    .invoke(map, x, y, targetX, targetY)
+            } else {
+                map.javaClass.getMethod("clearAllAnimation").invoke(map)
+                val animate = transition == LocateTransition.ANIMATED && ValueAnimator.areAnimatorsEnabled()
+                restoreView(map, x, y, targetX, targetY, animate)
+                pendingLocation = null
             }
-
-            map.javaClass.getMethod("setMapCenterScreen", integer, integer, integer, integer)
-                .invoke(map, x, y, targetX, targetY)
             followRevision++
             val now = SystemClock.uptimeMillis()
-            if (mode != FollowMode.TRACK || now - followLoggedAt >= 2000L) {
+            if (transition != null || now - followLoggedAt >= 2000L) {
                 followLoggedAt = now
-                Log.i(kLogTag, "首页跟随定位 目标 $targetX,$targetY")
+                Log.i(kLogTag, "首页跟随定位 目标 $targetX,$targetY ${transition ?: "TRACK"}")
             }
         }.onFailure { Log.w(kLogTag, "无法跟随首页定位", it) }
     }
 
-    /** 在独立地图状态中按最终视角反算中心，让平移、缩放和回正同时落在车标锚点。 */
-    private fun animateLocate(map: Any, x: Int, y: Int, targetX: Int, targetY: Int) {
+    /** 首次定位也可能晚于遮罩。车标已经在锚点时，仍要恢复被覆盖的缩放和角度。 */
+    private fun startupViewChanged(now: Long): Boolean {
+        if (now >= verifyViewUntil || pendingLocation != null || !homeOnTop || navi?.isNavigating == true) return false
+        return runCatching {
+            val map = mapTool.getMethod("getMapView").invoke(null) ?: return false
+            map.javaClass.getMethod("isInMapAnimation").invoke(map) != true && viewChanged(map)
+        }.getOrDefault(false)
+    }
+
+    private fun viewChanged(map: Any): Boolean = runCatching {
+        fun read(name: String) = map.javaClass.getMethod(name).invoke(map) as Float
+        val zoom = read("getPreciseLevel")
+        val angle = read("getMapAngle")
+        val pitch = read("getCameraDegree")
+        val changed = kotlin.math.abs(zoom - kHomeZoom) > 0.01f ||
+            kotlin.math.abs(Math.IEEEremainder(angle.toDouble(), 360.0)) > 0.1 || kotlin.math.abs(pitch) > 0.1f
+        if (changed) Log.i(kLogTag, "定位视角被覆盖 缩放=$zoom 朝向=$angle 俯角=$pitch")
+        changed
+    }.getOrElse {
+        verifyViewUntil = 0L
+        Log.w(kLogTag, "无法核对首页定位视角", it)
+        false
+    }
+
+    /** 定位动画和直接回位使用同一地图中心、缩放、朝向和俯角。 */
+    private fun restoreView(map: Any, x: Int, y: Int, targetX: Int, targetY: Int, animate: Boolean) {
+        val int = Int::class.javaPrimitiveType
+        val float = Float::class.javaPrimitiveType
+        val center = runCatching { locateCenter(map, x, y, targetX, targetY) }
+            .onFailure { Log.w(kLogTag, "无法反算定位中心，改用屏幕坐标定位", it) }.getOrNull()
+        if (animate && center != null) {
+            runCatching {
+                map.javaClass.getMethod("addMapAnimation", int, float, int, int, int, int)
+                    .invoke(map, kLocateMillis, kHomeZoom, 0, 0, center.x, center.y)
+                return
+            }.onFailure { Log.w(kLogTag, "定位动画不可用，直接恢复默认视角", it) }
+        }
+        map.javaClass.getMethod("setMapStatus", int, int, float, float, float)
+            .invoke(map, center?.x ?: x, center?.y ?: y, kHomeZoom, 0f, 0f)
+        if (center == null) {
+            map.javaClass.getMethod("setMapCenterScreen", int, int, int, int).invoke(map, x, y, targetX, targetY)
+        }
+    }
+
+    /** 在独立地图状态中按最终视角反算中心，避免在上一个缩放级别的投影中计算偏移。 */
+    private fun locateCenter(map: Any, x: Int, y: Int, targetX: Int, targetY: Int): Point {
         val int = Int::class.javaPrimitiveType
         val float = Float::class.javaPrimitiveType
         val engine = map.javaClass.getMethod("getGLMapEngine").invoke(map)
@@ -560,8 +722,7 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
             state.javaClass.getMethod("recycle").invoke(state)
         }
         // 与高德 setMapCenterScreen 相同，中心反向平移锚点相对定位点的偏差。
-        map.javaClass.getMethod("addMapAnimation", int, float, int, int, int, int)
-            .invoke(map, kLocateMillis, kHomeZoom, 0, 0, x + (x - anchor.x), y + (y - anchor.y))
+        return Point(x + (x - anchor.x), y + (y - anchor.y))
     }
 
     private fun latestPoint(): Any? = runCatching {
@@ -600,11 +761,15 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
 
     /** 通过高德自己的搜索栏打开搜索主页，保留它的历史、热词和结果页。 */
     private fun openSearch() {
+        if (searchBg?.isAttachedToWindow != true) {
+            decor?.let { findHomeViews(it, SystemClock.uptimeMillis()) }
+        }
         val bg = searchBg
         if (bg != null && bg.performClick()) {
             return
         }
-        val bar = searchBar ?: return
+        val bar = searchBar?.takeIf { it.isAttachedToWindow }
+            ?: home?.let { findView(it, kSearchBar) }?.also { searchBar = it } ?: return
         runCatching {
             // startSearchHomePage 声明在父类 BaseSearchBar 上。
             val method = bar.javaClass.getMethod("startSearchHomePage")
@@ -633,9 +798,6 @@ internal class HostedAmapChrome(private val activity: Activity, private var dark
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("amapuri://$path"))
         mapTool.getMethod("startScheme", Intent::class.java).invoke(null, intent)
     }
-
-    /** 回到当前位置：恢复首页默认视角，在水平居中、纵向 2/3 的位置跟随。 */
-    private fun locate() = resetFollow(FollowMode.BUTTON)
 
     /**
      * 地图悬浮图标按钮：透明底、高德原生样式图标，只保留按下时的透明度与缩放反馈。

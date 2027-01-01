@@ -15,6 +15,8 @@ import yuri.graphics;
 import yuri.platform.android;
 #endif
 import deepal.app.platform;
+import deepal.app.scheduler;
+import deepal.constants.style;
 import deepal.controls;
 import deepal.services.appearance;
 
@@ -28,6 +30,7 @@ constexpr float kPlaceholderIconSize = 136.f;                   // 占位图标�
 constexpr yuri::graphics::Color kPlaceholderDay = 0xfff3f4f5u;  // 拖动占位淡色底
 constexpr yuri::graphics::Color kPlaceholderDark = 0xff262e3eu; // 夜间拖动占位底色
 constexpr float kRevealDuration = 180.f; // 吸附并完成出画后的淡出时长（毫秒）
+constexpr auto kLoadingTick = std::chrono::milliseconds(100); // 八点转一圈用时 800 毫秒
 
 /** 叠在应用及其浮动按钮之上、三点拖柄之下，独立于卡片的位移与回弹。 */
 export class CardCover final : public Widget {
@@ -39,12 +42,18 @@ public:
   explicit CardCover(Widget *parent);
 
   /**
-   * 开始拖动，打断上一次淡出并立即遮住应用。
+   * 启动或开始拖动时，打断上一次淡出并立即遮住应用。
    * @param icon 当前应用图标
    */
   void hold(ImagePtr icon);
 
-  /** 目标画面已就绪，每次拖动只启动一次淡出。 */
+  /**
+   * 仅在地图首次出画前显示加载提示。
+   * @param loading 当前可见的地图是否正在启动
+   */
+  void set_loading(bool loading);
+
+  /** 目标画面已就绪，每次遮盖只启动一次淡出。 */
   void reveal();
 
   /** 卡片收起或切换应用时丢弃旧图标和动画。 */
@@ -68,13 +77,19 @@ private:
    */
   void paint(yuri::graphics::Canvas *canvas) override;
 
-  ImagePtr icon_;       // 本轮拖动使用的图标
+  ImagePtr icon_;       // 当前卡片的应用图标
   float opacity_ = 0.f; // 遮罩不透明度
   bool held_ = false;   // 正在拖动、吸附或等待应用完成绘制
+  bool loading_ = false;   // 拖动和普通重排不显示加载动画
+  int phase_ = 0;          // 当前高亮的圆点
+  Scheduler::Handle tick_; // 只在加载动画可见时刷新
 };
 
 CardCover::CardCover(Widget *parent) : Widget(parent) {
   set_hit_test_mode(yuri::ui::HitTestMode::Ignore);
+  bind(appearance().reduce_motion, [this](bool) {
+    set_loading(loading_);
+  });
 }
 
 void CardCover::hold(ImagePtr icon) {
@@ -86,10 +101,29 @@ void CardCover::hold(ImagePtr icon) {
   request_repaint();
 }
 
+void CardCover::set_loading(const bool loading) {
+  const bool animate = loading && !appearance().reduce_motion.get();
+  if (loading_ == loading && tick_.pending() == animate) {
+    return;
+  }
+  loading_ = loading;
+  phase_ = 0;
+  if (animate) {
+    tick_ = scheduler().every(kLoadingTick, [this] {
+      phase_ = (phase_ + 1) % 8;
+      request_repaint();
+    });
+  } else {
+    tick_.cancel();
+  }
+  request_repaint();
+}
+
 void CardCover::reveal() {
   if (!std::exchange(held_, false)) {
     return;
   }
+  set_loading(false);
   if (appearance().reduce_motion.get()) {
     fade(0.f);
     return;
@@ -101,6 +135,7 @@ void CardCover::reveal() {
 
 void CardCover::clear() {
   if (active()) {
+    set_loading(false);
     animation_manager->cancel(this);
     held_ = false;
     fade(0.f);
@@ -130,6 +165,27 @@ void CardCover::paint(yuri::graphics::Canvas *const canvas) {
   canvas->draw_image_rect(
     icon_, Rect::make_xywh((width() - side) / 2, (height() - side) / 2, side, side), opacity_
   );
+  if (!loading_) {
+    return;
+  }
+  // 图标保持原位。下沿留 32 px，八个直径 10 px 的圆点依次高亮。
+  const float x = width() / 2;
+  const float y = (height() + side) / 2 + 32.f + 26.f;
+  const auto ink = appearance().dark.get() ? style::kSecondaryDark : style::kSecondary;
+  const auto dot = [&](const float dx, const float dy, const float alpha) {
+    backdrop.set_color(yuri::graphics::with_alpha_f(ink, alpha));
+    canvas->draw_oval(Rect::make_xywh(x + dx - 5.f, y + dy - 5.f, 10.f, 10.f), backdrop);
+  };
+  if (appearance().reduce_motion.get()) {
+    for (const float dx : { -21.f, 0.f, 21.f }) {
+      dot(dx, 0.f, 1.f);
+    }
+    return;
+  }
+  constexpr float offsets[] = { 0.f, 15.f, 21.f, 15.f, 0.f, -15.f, -21.f, -15.f };
+  for (int i = 0; i < 8; ++i) {
+    dot(offsets[i], offsets[(i + 6) % 8], 1.f - .12f * ((phase_ + 8 - i) % 8));
+  }
 }
 
 #ifdef __ANDROID__
@@ -259,6 +315,10 @@ public:
    */
   DisplayCard(int slot, std::function<bool(float, float)> overlay_hit, Widget *parent)
     : Widget(parent), slot_(slot), overlay_hit_(std::move(overlay_hit)) {
+    // 首帧就按托管窗口的真实位置布局，避免先闪出独立打开入口或先在左上角加载地图。
+    if (slot == 0 && invoke_host("hasHostedMap", "()Z", nullptr)) {
+      hosted_ = HostedState::Starting;
+    }
     cards_[slot] = this;
     yuri::platform::android::touch_filter = route;
   }
@@ -271,12 +331,22 @@ public:
     }
   }
 
+  /** @return 托管窗口正在启动、重建或等待底图出帧时为真 */
+  [[nodiscard]] inline bool is_waiting_for_map() const noexcept {
+    return hosted_ == HostedState::Starting || (hosted_ == HostedState::Live && !hosted_ready_);
+  }
+
+  /** @return 当前地图会话是否仍在等待第一幅底图 */
+  [[nodiscard]] inline bool is_loading_map() const noexcept {
+    return !map_loaded_ && is_waiting_for_map();
+  }
+
   /** @return 当前会话是否已呈现目标画面，或已退回桌面自己的入口 */
   [[nodiscard]] bool is_presented() const noexcept {
     if (!is_live()) {
-      return true;
+      return hosted_ != HostedState::Starting;
     }
-    if (hosted_) {
+    if (is_hosted()) {
       return hosted_ready_ && submitted_layout_ == requested_layout_ && actual_rect_ == area_;
     }
     return view_size_ == std::array { area_[2], area_[3] };
@@ -319,7 +389,7 @@ public:
     if (frozen_) {
       return;
     }
-    if (hosted_) {
+    if (is_hosted()) {
       // 桌面已收回卡片（嵌入状态为 false）：让下面的导航入口显示出来。
       if (!embedded_) {
         return;
@@ -332,7 +402,7 @@ public:
       canvas->draw_rect(yuri::graphics::Rect::make_wh(width(), height()), backdrop);
       // 旧窗口可能还在另一侧。实际窗口裁剪只约束镂空，不能裁掉随后绘制的图标和拖柄。
       canvas->save();
-      if (hosted_live_ && clip_to_actual(canvas)) {
+      if (hosted_ == HostedState::Live && clip_to_actual(canvas)) {
         canvas->erase_round_rect(yuri::graphics::Rect::make_wh(width(), height()), 0.f);
       }
       canvas->restore();
@@ -377,7 +447,7 @@ public:
       return;
     }
     const bool interactive = enabled && on_screen_;
-    if (hosted_) {
+    if (is_hosted()) {
       if (width <= 0 || height <= 0) {
         area_ = {};
         return;
@@ -391,7 +461,7 @@ public:
         left, top, output_width, output_height, static_cast<int>(interactive)
       };
       const auto layout_id = interactive ? requested_layout_ : submitted_layout_;
-      if (next != hosted_rect_ || layout_id != submitted_layout_ || !hosted_live_) {
+      if (next != hosted_rect_ || layout_id != submitted_layout_) {
         const jvalue args[] = { { .i = slot_ },         { .i = left },
                                 { .i = top },           { .i = output_width },
                                 { .i = output_height }, { .z = static_cast<jboolean>(interactive) },
@@ -430,7 +500,9 @@ public:
   static void notify(int slot, jlong token, std::shared_ptr<ASurfaceTexture> surface, int event) {
     if (slot < 0 || slot >= 2) return;
     auto *card = cards_[slot];
-    if (!card || card->hosted_) return;
+    if (!card || card->is_hosted()) {
+      return;
+    }
     auto &stream = card->stream_;
     if (surface) {
       stream = std::make_shared<CardStream>(std::move(surface), token);
@@ -480,10 +552,8 @@ public:
       return;
     }
     auto *card = cards_[slot];
-    if (
-      !card || !card->hosted_live_ || token != card->hosted_token_
-      || layout_id != card->submitted_layout_
-    ) {
+    if (!card || card->hosted_ != HostedState::Live || token != card->hosted_token_
+        || layout_id != card->submitted_layout_) {
       return;
     }
     if (card->actual_rect_ == rect && card->hosted_ready_ == ready) {
@@ -491,6 +561,7 @@ public:
     }
     card->actual_rect_ = rect;
     card->hosted_ready_ = ready;
+    card->map_loaded_ |= ready;
     if (card->on_screen_) {
       card->mark_layout_dirty();
       card->request_repaint();
@@ -501,9 +572,9 @@ public:
    * 平台上报托管界面的会话状态；没有纹理，画面由系统合成在窗口之下。
    * @param slot 导航为 0
    * @param token 会话编号，隔离旧窗口的回调
-   * @param state 0 结束或失败，1 已出画
+   * @param state 0 结束或失败，1 窗口已出画，2 等待重建
    */
-  static void hosted(int slot, jlong token, int state) {
+  static void hosted(const int slot, const jlong token, const int state) {
     if (slot < 0 || slot >= 2) {
       return;
     }
@@ -511,21 +582,19 @@ public:
     if (!card) {
       return;
     }
-    card->hosted_ = true;
-    if (card->hosted_token_ != token || state != 1) {
+    card->hosted_ = static_cast<HostedState>(state);
+    if (card->hosted_token_ != token || card->hosted_ != HostedState::Live) {
       card->actual_rect_ = {};
       card->hosted_ready_ = false;
-      card->submitted_layout_ = 0;
+      card->map_loaded_ = false;
       card->hosted_rect_ = {};
     }
     card->hosted_token_ = token;
-    if (state == 1) {
-      card->hosted_live_ = true;
-    } else {
-      card->hosted_live_ = false;
+    if (card->hosted_ != HostedState::Live) {
       card->clear();
     }
     if (card->on_screen_) {
+      card->mark_layout_dirty();
       card->request_repaint();
     }
   }
@@ -543,7 +612,7 @@ public:
       return;
     }
     auto *card = cards_[slot];
-    if (!card || card->hosted_) {
+    if (!card || card->is_hosted()) {
       return;
     }
     const auto display = std::array { display_width, display_height };
@@ -696,22 +765,30 @@ private:
     return true;
   }
 
+  /** 与 Native.cardHosted 的状态值一致，Texture 仅表示本地使用虚拟屏。 */
+  enum class HostedState : int { Texture = -1, Unavailable = 0, Live = 1, Starting = 2 };
+
+  /** @return 当前卡片是否由同进程的窗口承载 */
+  [[nodiscard]] inline bool is_hosted() const noexcept {
+    return hosted_ != HostedState::Texture;
+  }
+
   /** 托管卡片没有纹理流，以会话编号和出画状态代替。 */
   [[nodiscard]] inline bool is_live() const noexcept {
-    return hosted_ ? hosted_live_ : stream_ && stream_->live;
+    return is_hosted() ? hosted_ == HostedState::Live : stream_ && stream_->live;
   }
 
   /** 当前会话编号：托管卡片用平台给的令牌，其余用输出面的令牌。 */
   [[nodiscard]] inline jlong token() const noexcept {
-    return hosted_ ? hosted_token_ : (stream_ ? stream_->token : 0);
+    return is_hosted() ? hosted_token_ : (stream_ ? stream_->token : 0);
   }
 
   int slot_;
   std::function<bool(float, float)> overlay_hit_;
   bool on_screen_ = false;
-  bool hosted_ = false;         // 画面由系统合成在窗口之下，不消费纹理
-  bool hosted_live_ = false;    // 托管界面已出画
+  HostedState hosted_ = HostedState::Texture; // 托管窗口由系统合成在桌面之下，不消费纹理
   bool hosted_ready_ = false;   // 当前实际矩形的底图也已出画
+  bool map_loaded_ = false;     // 本次会话曾完成出画，后续拖动仅保留静态图标
   bool embedded_ = false;       // 桌面要求卡片接管画面（平台上报的嵌入状态）
   jlong hosted_token_ = 0;      // 托管会话编号
   jlong requested_layout_ = 0;  // 等待吸附到位的布局编号

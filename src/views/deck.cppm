@@ -690,6 +690,8 @@ void Deck::layout_children() {
       );
       if (settled && frame.width < 1.f) {
         cover->clear();
+      } else if (card == map_card_ && card->is_waiting_for_map() && !cover->active()) {
+        cover->hold(image("icons/mapApp"));
       } else if (settled && card->is_presented()) {
         cover->reveal();
       }
@@ -699,6 +701,7 @@ void Deck::layout_children() {
     place(app_card_, app_cover_, frames_[Player], opening_width_);
   }
   place(map_card_, map_cover_, frames_[Map]);
+  map_cover_->set_loading(frames_[Map].width >= 1.f && map_card_->is_loading_map());
 #else
   if (!apps_frozen_ && progress_ >= 1.f) {
     if (cards_[Map]->visible()) {

@@ -40,12 +40,17 @@ import java.util.concurrent.atomic.AtomicLong
 private const val kLogTag = "HostedCard" // 日志标签
 private const val kStartTimeout = 10000L  // 等待托管界面出画的时限
 private const val kStride = 5             // 触摸包每个指针的字段数
-private const val kImeShowDelay = 80L    // 聚焦后等待输入法登记锚点的时间
+private const val kImeRetryDelay = 80L   // 仅当输入法或编辑器尚未就绪时补试一次
 private const val kBoundsWatchMillis = 600L // 布局变化后按帧观察窗口实际矩形的时间
 private const val kResizeWatchMillis = 1800L // 防止地图引擎暂停时一直挡住已提交的窗口
 private const val kStartGap = 800L          // 两次拉起托管界面的最小间隔
 private const val kAmapReadyDelay = 150L    // 等高德启动任务注册应用监控服务时的重试间隔
-private const val kAmapReadyWaits = 80      // 最多等 12 秒，仍不满足就照常拉起
+private const val kAmapReadyWaits = 80      // 超时后撤下托管状态，按启动失败退避
+
+/** 只有合并包主进程需要在桌面首帧之后启动地图模块。 */
+internal interface HostedMapStartup {
+    fun startMap()
+}
 
 /**
  * 输入法锚点：住在承接焦点的透明主窗口里，把输入连接转给托管界面中真正获得焦点的编辑框。
@@ -54,6 +59,16 @@ private const val kAmapReadyWaits = 80      // 最多等 12 秒，仍不满足�
 private class ImeAnchor(context: Context) : EditText(context) {
     /** 当前获得焦点的编辑框；父类构造期间就会回调 onCheckIsTextEditor，所以构造后再赋值。 */
     var resolve: (() -> View?)? = null
+    var whenFocused: Runnable? = null
+
+    /** 系统弹窗可能比输入法重试时间更长，窗口重新获得焦点时只补发仍有效的请求。 */
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) return
+        val request = whenFocused ?: return
+        whenFocused = null
+        postOnAnimation(request)
+    }
 
     init {
         layoutParams = FrameLayout.LayoutParams(1, 1)
@@ -108,7 +123,10 @@ private class ShadeRoot(context: Context, private val back: () -> Boolean) : Fra
  * 并把 Activity 标记为"窗口已添加"，系统在 resume 时便不再添加自己的全屏主窗口。
  * 画面由 SurfaceFlinger 直接合成在桌面 GL 之下，触摸在同进程直接分发，不经过虚拟屏或注入。
  */
-internal class HostedCard(private val desktop: DesktopActivity) : Application.ActivityLifecycleCallbacks {
+internal class HostedCard(
+    private val desktop: DesktopActivity,
+    private val component: ComponentName,
+) : Application.ActivityLifecycleCallbacks {
     companion object {
         /** 下层子窗口类型（SurfaceView 默认使用），合成顺序在父窗口之下。 */
         private const val kWindowTypeBelow = 1001
@@ -151,7 +169,8 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val component: ComponentName = requireNotNull(HostedCard.component(desktop)) { "包内没有可托管的导航界面" }
+    private val positions = IntArray(2)
+    private val origin = IntArray(2)
     private val ownerId = owners.incrementAndGet() // 本卡片拉起托管界面的归属标记
     private var activity: Activity? = null       // 托管中的 Activity
     private var decor: View? = null              // 被接管的 DecorView
@@ -171,9 +190,9 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
     private var layoutId = 0L                    // 仅在桌面提交新布局时变化，开关菜单不触发定位
     private var pendingResize: Resize? = null     // 按请求对象隔离过期的帧提交回调
 
-    private class Resize(val probe: HostedAmapChrome.ResizeProbe?) {
+    private class Resize(val probe: HostedAmapChrome.ResizeProbe?, val startup: Boolean) {
         var committed = false
-        val deadline = SystemClock.uptimeMillis() + kResizeWatchMillis
+        val deadline = SystemClock.uptimeMillis() + if (startup) kStartTimeout else kResizeWatchMillis
     }
 
     private val boundsWatcher = object : Choreographer.FrameCallback {
@@ -242,7 +261,12 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
             retryIndex = 0
             stuckKicks = 0
             main.removeCallbacks(timeout)
+            val session = token
             main.post {
+                val view = decor ?: return@post
+                if (!live || !owns(session) || closing) return@post
+                // DecorView 的首次绘制只表示窗口已经建立。底图使用另一个 Surface，单独等它出帧。
+                watchFrame(view, resized = true, layoutChanged = false, startup = true)
                 Log.i(kLogTag, "托管界面已出画 ${bounds.width()}x${bounds.height()}")
                 Native.cardHosted(ActivityViews.NAVIGATION, token, 1)
                 Native.publishInt(Channel.CARD, CardKey.MAP_EMBEDDED, 1)
@@ -267,36 +291,113 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
             attached = false
         }
     }
+    private val scanRoots = Runnable {
+        rootsScanPosted = false
+        if (attached) hookRoots()
+    }
+
+    /** 同一轮点击只安排一次补查；拖动、缩放期间不扫描全进程窗口和输入法。 */
+    private fun scheduleRootsScan() {
+        if (!rootsScanPosted && attached) {
+            rootsScanPosted = true
+            main.post(scanRoots)
+        }
+    }
+
     private var focusedEditor: View? = null      // 托管界面各窗口树里最近获得焦点的编辑框
     private var rootsScanPosted = false         // 已安排扫描新窗口树
     private val hookedRoots: MutableSet<View> = Collections.newSetFromMap(WeakHashMap()) // 已挂焦点监听的窗口根视图
 
-    private val focusListener = ViewTreeObserver.OnGlobalFocusChangeListener { oldFocus, newFocus ->
-        // 不用 onCheckIsTextEditor 判断：高德的搜索框在聚焦之后才设置输入类型，聚焦那一刻它还返回 false。
-        val editor = newFocus?.takeIf { it is TextView }
-        val target = anchor ?: return@OnGlobalFocusChangeListener
-        val imm = desktop.getSystemService(InputMethodManager::class.java)
-        if (editor != null) {
-            val switched = editor !== focusedEditor
-            focusedEditor = editor
-            target.requestFocus()
-            // InputMethodManager 按被连接视图缓存输入连接：锚点这个 View 不会更换，
-            // 页面换了一个新的编辑框后如果只重新聚焦，IMM 会一直复用旧连接，按键都写进已销毁的旧编辑框。
-            // 换编辑框时重启输入，让 IMM 重新调用 ImeAnchor.onCreateInputConnection 绑定到新编辑框。
-            if (switched) imm?.restartInput(target)
-            // 等透明主窗口把锚点登记为当前输入目标后再请求显示，过早请求会被输入法忽略。
-            main.postDelayed({
-                if (focusedEditor === editor && target.onCheckIsTextEditor()) {
-                    if (switched) imm?.restartInput(target)
-                    imm?.showSoftInput(target, 0)
-                }
-            }, kImeShowDelay)
-            Log.i(kLogTag, "托管界面编辑框获得焦点 ${editor.javaClass.name}")
-        } else if (oldFocus != null && oldFocus === focusedEditor) {
-            focusedEditor = null
-            imm?.hideSoftInputFromWindow(target.windowToken, 0)
-            target.clearFocus()
+    private var imeRetry = false
+    private var imePending = false
+    private val showIme = Runnable {
+        imePending = false
+        connectEditor()
+    }
+    private val editorAttachment = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) {}
+        override fun onViewDetachedFromWindow(view: View) {
+            if (view === focusedEditor) releaseEditor()
         }
+    }
+
+    private fun cancelIme() {
+        if (imePending) {
+            if (imeRetry) {
+                main.removeCallbacks(showIme)
+            } else {
+                anchor?.whenFocused = null
+                anchor?.removeCallbacks(showIme)
+            }
+            imePending = false
+        }
+        imeRetry = false
+    }
+
+    /** 编辑器常在获得焦点后才设置 inputType。下一帧就绪就建立一次连接，仅失败时延后补试。 */
+    private fun connectEditor() {
+        val target = anchor ?: return
+        val editor = focusedEditor ?: return
+        if (!target.hasWindowFocus()) {
+            target.whenFocused = showIme
+            imePending = true
+            imeRetry = false
+            return
+        }
+        val imm = desktop.getSystemService(InputMethodManager::class.java) ?: return
+        if (editor.isAttachedToWindow && editor.hasFocus() && target.onCheckIsTextEditor()) {
+            // 锚点本身不变，每次换编辑框都需要让 IMM 丢弃旧连接。
+            imm.restartInput(target)
+            if (imm.showSoftInput(target, 0)) return
+        }
+        if (!imeRetry) {
+            imeRetry = true
+            imePending = main.postDelayed(showIme, kImeRetryDelay)
+        }
+    }
+
+    /** 页面动画结束后编辑框可能直接离窗，此时也要断开引用和输入连接。 */
+    private fun releaseEditor() {
+        cancelIme()
+        val editor = focusedEditor ?: return
+        focusedEditor = null
+        editor.removeOnAttachStateChangeListener(editorAttachment)
+        val target = anchor ?: return
+        desktop.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(target.windowToken, 0)
+        target.clearFocus()
+    }
+
+    private val focusListener = ViewTreeObserver.OnGlobalFocusChangeListener { oldFocus, newFocus ->
+        val target = anchor ?: return@OnGlobalFocusChangeListener
+        if (newFocus is TextView && newFocus !== focusedEditor) {
+            cancelIme()
+            focusedEditor?.removeOnAttachStateChangeListener(editorAttachment)
+            focusedEditor = newFocus
+            newFocus.addOnAttachStateChangeListener(editorAttachment)
+            target.requestFocus()
+            imePending = true
+            target.postOnAnimation(showIme)
+            Log.i(kLogTag, "托管界面编辑框获得焦点 ${newFocus.javaClass.name}")
+        } else if (oldFocus != null && oldFocus === focusedEditor && newFocus !== oldFocus) {
+            releaseEditor()
+        }
+    }
+
+    /** 窗口表是进程内长期存在的列表。只缓存表和字段，不持有已销毁的 ViewRoot。 */
+    private class WindowTable {
+        private val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+        private fun list(name: String) = global.javaClass.getDeclaredField(name)
+            .apply { isAccessible = true }.get(global) as MutableList<*>
+        val views = list("mViews")
+        val params by lazy { list("mParams") }
+        val roots by lazy { list("mRoots") }
+        val attributes by lazy {
+            Class.forName("android.view.ViewRootImpl").getDeclaredField("mWindowAttributes").apply { isAccessible = true }
+        }
+    }
+
+    private val windows by lazy {
+        runCatching { WindowTable() }.onFailure { Log.w(kLogTag, "无法读取窗口表", it) }.getOrNull()
     }
 
     /**
@@ -304,13 +405,10 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
      * 里面的编辑框获得焦点不会经过主窗口树的监听，输入法锚点必须枚举全部根视图才能接管。
      */
     private fun hookRoots() {
-        val global = runCatching { Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null) }.getOrNull() ?: return
-        val roots = runCatching {
-            global.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(global) as? ArrayList<View>
-        }.getOrNull() ?: return
+        val roots = windows?.views ?: return
         val desktopDecor = desktop.window.decorView
         for (root in roots.toList()) {
-            if (root === desktopDecor || root === shade || !hookedRoots.add(root)) {
+            if (root !is View || root === desktopDecor || root === shade || !hookedRoots.add(root)) {
                 continue
             }
             root.viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
@@ -320,17 +418,23 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
 
     /**
      * 补查各窗口树当前的焦点。编辑框可能在页面预先布局时就已获得焦点，点击只让它可见，
-     * 没有焦点变化事件；每次触摸分发后按当前状态同步一次输入法锚点。
+     * 没有焦点变化事件。页面切换、按下和抬起后补查，已离窗的编辑框及时释放。
      */
     private fun refreshFocus() {
-        val editor = hookedRoots.firstNotNullOfOrNull { root -> root.findFocus()?.takeIf { it is TextView && it.isAttachedToWindow } }
+        val editor = hookedRoots.firstNotNullOfOrNull { root ->
+            root.findFocus()?.takeIf { it is TextView && it.isAttachedToWindow && it.isShown }
+        }
+        if (editor == null && focusedEditor?.isShown == false) {
+            releaseEditor()
+            return
+        }
         if (editor != null && editor !== focusedEditor) {
             focusListener.onGlobalFocusChanged(null, editor)
             return
         }
         // 编辑框的输入类型可能是聚焦后才设置的：锚点此前没能成为输入目标，现在补一次显示请求。
         val target = anchor ?: return
-        if (editor != null && target.onCheckIsTextEditor()) {
+        if (!imePending && editor != null && target.onCheckIsTextEditor()) {
             val imm = desktop.getSystemService(InputMethodManager::class.java)
             if (imm?.isActive(target) == true && !imm.isAcceptingText) {
                 imm.showSoftInput(target, 0)
@@ -360,6 +464,7 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
     /** 桌面回到前台：恢复被停窗的子窗口，必要时重新拉起托管界面。 */
     fun onDesktopForeground() {
         foreground = true
+        chrome?.setForeground(true)
         if (!registered || closing) {
             return
         }
@@ -379,6 +484,7 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
     /** 桌面离开前台：延迟的重试等回到前台再执行，避免后台启动被系统拦截。 */
     fun onDesktopBackground() {
         foreground = false
+        chrome?.setForeground(false)
     }
 
     /** 高德在独立的 Activity 中绘制，日夜仍以桌面配置为准。 */
@@ -420,9 +526,8 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
             }
             return
         }
-        if (!launching) {
-            launchIfReady()
-        }
+        // 启动前的尺寸同步可能随每个桌面帧到达。已有等待服务或失败退避时只更新尺寸。
+        if (!launching && !main.hasCallbacks(launchTask)) launchIfReady()
     }
 
     /** 发起一次启动请求；距离上次请求过近时延后，避免布局循环里反复拉起。 */
@@ -453,9 +558,17 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
             scheduleLaunch(kStartGap - (now - lastLaunchAt))
             return
         }
+        (desktop.application as? HostedMapStartup)?.startMap()
         // 高德的启动任务在后台线程注册 AppInterfaces 的服务。注册完成前创建 NewMapActivity 时，
         // SafeAreaManager 会因拿不到 IAppMonitorService 空指针崩溃；没就绪就稍后再拉。
-        if (!amapReady() && readyWaits < kAmapReadyWaits) {
+        if (!amapReady()) {
+            if (readyWaits >= kAmapReadyWaits) {
+                Log.w(kLogTag, "高德启动服务仍未就绪，推迟创建地图窗口")
+                readyWaits = 0
+                giveUp()
+                scheduleRetry()
+                return
+            }
             if (readyWaits == 0) {
                 Log.i(kLogTag, "等待高德启动服务")
             }
@@ -583,38 +696,31 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
             this.layoutId = layoutId
             reported.fill(0) // 同一矩形也必须回报新布局的出画状态
         }
+        val moved = bounds.left != left || bounds.top != top
         bounds.set(left, top, left + width, top + height)
         chrome?.setFullscreen(left == 0 && top == 0)
-        apply()
+        if (resized || moved || !live) apply()
+        if (live && !resized && !moved && !layoutChanged) return
         val view = decor
         if ((resized || layoutChanged) && live && view != null && view.isAttachedToWindow) {
-            val request = Resize(chrome?.ResizeProbe(resized, layoutChanged))
-            pendingResize = request
-            // 硬件加速时窗口会异步提交，软件绘制则在下一次刷新检查实际布局。
-            if (view.isHardwareAccelerated) {
-                view.viewTreeObserver.registerFrameCommitCallback {
-                    if (decor === view && pendingResize === request) request.committed = true
-                }
-            } else {
-                request.committed = true
-            }
-            view.invalidate()
+            watchFrame(view, resized, layoutChanged, startup = pendingResize?.startup == true)
         }
         wakeBoundsWatcher()
         ensureStarted()
     }
 
-    /**
-     * 界面尚未出画时原生只给出卡片尺寸；先按这个尺寸创建窗口，位置等出画后再同步。
-     * @param width 像素宽度
-     * @param height 像素高度
-     */
-    fun size(width: Int, height: Int) {
-        if (!live && width > 0 && height > 0) {
-            bounds.set(0, 0, width, height)
-            apply()
-            ensureStarted()
+    /** 冷启动和重新布局都要等当前窗口提交，先前尺寸或已销毁窗口的回调不能揭开遮罩。 */
+    private fun watchFrame(view: View, resized: Boolean, layoutChanged: Boolean, startup: Boolean) {
+        val request = Resize(chrome?.ResizeProbe(resized, layoutChanged || startup, startup), startup)
+        pendingResize = request
+        if (view.isHardwareAccelerated) {
+            view.viewTreeObserver.registerFrameCommitCallback {
+                if (decor === view && pendingResize === request) request.committed = true
+            }
+        } else {
+            request.committed = true
         }
+        view.invalidate()
     }
 
     /** 把当前卡片矩形写进界面窗口的布局参数；窗口已加入时同时通知窗口管理器。 */
@@ -647,9 +753,8 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
         if (!added || !view.isAttachedToWindow) {
             return
         }
-        val location = IntArray(2)
+        val location = positions
         view.getLocationOnScreen(location)
-        val origin = IntArray(2)
         desktop.window.decorView.getLocationOnScreen(origin)
         val width = view.width
         val height = view.height
@@ -663,6 +768,7 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
             val atTarget = left == bounds.left && top == bounds.top &&
                 width == bounds.width() && height == bounds.height()
             if (pending.committed && atTarget && pending.probe?.ready(width, height) != false) {
+                if (pending.startup) Log.i(kLogTag, "地图首帧已就绪 ${width}x$height")
                 pendingResize = null
             } else if (SystemClock.uptimeMillis() >= pending.deadline) {
                 Log.w(kLogTag, "等待地图新帧超时，实际窗口 ${width}x$height，目标 $bounds")
@@ -674,7 +780,7 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
                 }
             }
         }
-        // 位置信息即时更新裁剪，出画状态只控制拖动遮罩，两者分别去重。
+        // 位置信息即时更新裁剪，出画状态控制启动和拖动遮罩，两者分别去重。
         val ready = pendingResize == null
         if (ready == reportedReady && left == reported[0] && top == reported[1] &&
             width == reported[2] && height == reported[3]) {
@@ -700,15 +806,11 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
         val token = desktopToken ?: return
         val view = decor ?: return
         runCatching {
-            val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
-            val views = global.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(global) as List<*>
-            val index = views.indexOf(view)
-            if (index < 0) {
-                return
-            }
+            val table = windows ?: return
+            val index = table.views.indexOf(view)
+            if (index < 0) return
             @Suppress("UNCHECKED_CAST")
-            val params = global.javaClass.getDeclaredField("mParams").apply { isAccessible = true }.get(global) as? MutableList<Any?>
-                ?: return
+            val params = table.params as MutableList<Any?>
             val current = params.getOrNull(index) as? WindowManager.LayoutParams ?: return
             if (current.token !== token) {
                 val detached = WindowManager.LayoutParams().apply {
@@ -717,16 +819,13 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
                 }
                 params[index] = detached
             }
-            @Suppress("UNCHECKED_CAST")
-            val roots = global.javaClass.getDeclaredField("mRoots").apply { isAccessible = true }.get(global) as? List<*>
-            val root = roots?.getOrNull(index) ?: return
-            val attributes = runCatching {
-                root.javaClass.getDeclaredField("mWindowAttributes").apply { isAccessible = true }.get(root)
-            }.getOrNull() as? WindowManager.LayoutParams
+            val root = table.roots.getOrNull(index) ?: return
+            val attributes = table.attributes.get(root) as? WindowManager.LayoutParams
             if (attributes != null && attributes.token !== token) {
                 attributes.token = token
             }
-            activity?.window?.attributes?.token = token
+            val windowParams = activity?.window?.attributes
+            if (windowParams != null && windowParams.token !== token) windowParams.token = token
         }.onFailure { Log.w(kLogTag, "调整停窗令牌失败", it) }
     }
 
@@ -768,13 +867,7 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
         }
         chrome?.notifyTouch(action, points)
         // 触摸可能弹出新的窗口树，分发完再补挂焦点监听。
-        if (!rootsScanPosted) {
-            rootsScanPosted = true
-            main.post {
-                rootsScanPosted = false
-                hookRoots()
-            }
-        }
+        if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_DOWN) scheduleRootsScan()
     }
 
     /**
@@ -805,9 +898,9 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
 
     /** 桌面内容区在窗口内的像素原点。 */
     private fun contentOrigin(): IntArray {
-        val location = IntArray(2)
-        desktop.findViewById<View>(android.R.id.content)?.getLocationInWindow(location)
-        return location
+        origin.fill(0)
+        desktop.findViewById<View>(android.R.id.content)?.getLocationInWindow(origin)
+        return origin
     }
 
     /**
@@ -864,8 +957,12 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
         }
         attachShade(target)
         chrome?.detach()
-        chrome = HostedAmapChrome(target, Appearance.isDark(desktop.resources.configuration)).also { it.attach() }
-        // 手机推送路线：引擎在进程里常驻，界面叠在高德主界面之上。
+        chrome = HostedAmapChrome(target, Appearance.isDark(desktop.resources.configuration), ::scheduleRootsScan)
+            .also {
+                it.attach()
+                it.setFullscreen(bounds.left == 0 && bounds.top == 0)
+            }
+        // 手机推送路线按登录与面板状态绑定服务，面板叠在高德主界面之上。
         if (target.componentName.className == component.className) {
             CarLinkHook.attach(target)
         }
@@ -929,13 +1026,16 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
         // 但窗口管理器仍会按主窗口（TYPE_BASE_APPLICATION）计算切换动画的布局参数、输入法与可见性：
         // 没有主窗口时 AppTransitionController.getAnimLp 取到空参数，WMS 在 AppTransition.loadAnimation 抛空指针，
         // 后续窗口（本窗口、权限弹窗、输入法）无法完成布局显示。透明主窗口正好充当这个主窗口。
-        val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+        // 透明窗只需容纳 1px 输入锚点。保持全高让系统按屏幕底部计算键盘 inset，
+        // 避免再为一整屏透明像素分配多缓冲并做全屏混合。
+        val params = WindowManager.LayoutParams(1, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_BASE_APPLICATION,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR,
             PixelFormat.TRANSLUCENT).apply {
             token = tokenField.get(target) as android.os.IBinder
+            gravity = Gravity.START or Gravity.TOP
             windowAnimations = 0
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             setTitle("HostedShade")
@@ -959,11 +1059,19 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
     private fun detach(byFramework: Boolean) {
         val view = decor
         val target = activity
+        main.removeCallbacks(scanRoots)
+        rootsScanPosted = false
+        releaseEditor()
+        CarLinkHook.detach()
+        if (watching) Choreographer.getInstance().removeFrameCallback(boundsWatcher)
+        for (root in hookedRoots) {
+            if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
+        }
+        hookedRoots.clear()
         decor = null
         if (view != null) {
             view.removeOnAttachStateChangeListener(attachListener)
             view.viewTreeObserver.removeOnDrawListener(drawListener)
-            view.viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
             if (attached || added) {
                 attached = false
                 if (byFramework && frameworkOwnsWindow) {
@@ -991,9 +1099,7 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
         attached = false
         watching = false
         pendingResize = null
-        layoutId = 0L
         reported.fill(0)
-        focusedEditor = null
         shade?.let { root ->
             try {
                 own?.removeViewImmediate(root)
@@ -1170,7 +1276,6 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
             return
         }
         Log.i(kLogTag, "托管界面已销毁 closing=$closing")
-        CarLinkHook.detach()
         val oldToken = token
         val wasLive = live
         detach(byFramework = true)
@@ -1179,12 +1284,14 @@ internal class HostedCard(private val desktop: DesktopActivity) : Application.Ac
         launching = false
         stuckKicks = 0
         main.removeCallbacks(timeout)
+        // 返回已有桌面可能销毁栈顶的地图 Activity。正常重建期间保持图标，不闪独立打开入口。
+        val restarting = !closing && registered
+        Native.cardHosted(ActivityViews.NAVIGATION, oldToken, if (restarting && wasLive) 2 else 0)
         Native.publishInt(Channel.CARD, CardKey.MAP_EMBEDDED, 0)
-        Native.cardHosted(ActivityViews.NAVIGATION, oldToken, 0)
         if (wasLive) {
             desktop.activityViews.onHostedLiveChanged()
         }
-        if (!closing && registered) {
+        if (restarting) {
             retryIndex = 0
             relaunchAfter = SystemClock.uptimeMillis() + 500L
             scheduleLaunch(500L)
