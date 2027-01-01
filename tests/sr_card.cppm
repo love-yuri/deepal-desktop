@@ -85,6 +85,40 @@ bool has_valid_vehicles() {
 }
 
 /**
+ * 投影真实车模顶点，量取等灯时两车外轮廓的垂直留白，排除地面阴影。
+ * @param width 卡片宽度
+ * @return 3 米净距对应的像素间隔
+ */
+float waiting_gap(const int width) {
+  namespace sc = yuri::graphics::scene;
+  constexpr float kHeight = 1184;
+  const float aspect = width / kHeight;
+  SrFraming view;
+  view.update(Gear::Drive, 0, true, true, 100);
+  view.update(Gear::Drive, 0, true, true, 500100);
+  sr::Orbit orbit;
+  const auto camera = orbit.step({}, view.lens(width, .1f, false, true), aspect, .1f, {}, true);
+  const auto u = sc::uniforms(camera, {}, aspect);
+  const auto &ego = sr::shapes[std::size_t(sr::Kind::Ego)];
+  const auto &lead = sr::shapes[std::size_t(sr::Kind::Sedan)];
+  const float distance = 3.f + (ego.length + lead.length) * .5f;
+  float front = 1, rear = 0;
+  const auto body = yuri::graphics::gltf::load("resources/sr/models/ego_0.glb");
+  const auto sedan = yuri::graphics::gltf::load("resources/sr/models/sedan_1.glb");
+  for (const auto &part : body.parts) {
+    for (const auto &v : part.mesh->vertices) {
+      front = std::min(front, sc::project(u, v.position).y);
+    }
+  }
+  for (const auto &part : sedan.parts) {
+    for (const auto &v : part.mesh->vertices) {
+      rear = std::max(rear, sc::project(u, v.position - sr::Point { 0, 0, distance }).y);
+    }
+  }
+  return (front - rear) * kHeight;
+}
+
+/**
  * 从驻车侧视逐像素拖到俯视上限再反向拖回，检查自车在画面中的移动速度。
  * @param width 卡片宽度
  * @param reduced 是否禁用动画
@@ -298,7 +332,16 @@ int check_sr(const std::filesystem::path &directory) {
   ui::WindowBase host(std::make_unique<Vehicle>(nullptr));
   host.on_focus_changed(true);
   constexpr auto left = ui::MouseButton::Left;
-  for (const int width : { 744, 960, 1648, 1728, 2560 }) {
+  // 原始等灯机位下各档宽度的 3 米投影基线，单位为像素。
+  constexpr std::pair<int, float> kWaitingGaps[] {
+    { 744, 121 }, { 960, 117 }, { 1648, 112 }, { 1728, 108 }, { 2560, 102 }
+  };
+  for (const auto &[width, expected_gap] : kWaitingGaps) {
+    const auto gap = waiting_gap(width);
+    std::cout << width << " px, 3 m gap " << gap << " px\n";
+    if (!std::isfinite(gap) || std::abs(gap - expected_gap) > 2.f) {
+      return 13;
+    }
     host.on_resize(width, 1184);
     const auto cx = width * .5f;
     for (const bool dark : { false, true }) {
@@ -351,16 +394,18 @@ int check_sr(const std::filesystem::path &directory) {
       vehicle().speed_kph = 120;
       drive_assist().cruise_kph = 125;
       capture("highway");
+      appearance().text_scale = 1.2f;
+      capture("large-text");
+      appearance().text_scale = 1.f;
       vehicle().speed_kph = 0;
       drive_assist().smart_tone = 0;
-      if (width == 744 && !std::getenv("DEEPAL_SR_UNAVAILABLE")) {
-        vehicle().brake = 1;
-        capture("stopping");
-        std::this_thread::sleep_for(std::chrono::milliseconds(520));
-        const auto waiting = scene_pixels(*capture("wait"));
-        if (waiting == pixels || waiting == driving) {
-          return 10;
-        }
+      vehicle().brake = 1;
+      capture("stopping");
+      // 无感知时没有红灯信号，连续制动一秒后仍应切至等灯机位。
+      std::this_thread::sleep_for(std::chrono::milliseconds(offline ? 1020 : 520));
+      const auto waiting = scene_pixels(*capture("wait"));
+      if (waiting == pixels || waiting == driving) {
+        return 10;
       }
       vehicle().brake = 0;
       vehicle().gear = Gear::Park;
