@@ -58,6 +58,27 @@ SR 渲染依赖 Pixel Journey 的 `yuri.graphics.scene` 和 `yuri.graphics.gltf`
 | 存在 `deepal-amap/merge.py` | `build-android.bat` | `output/android/deepal-desktop-amap.apk` |
 | 强制构建普通版 | `build-android.bat -no-amap` 或 `--no-amap` | `output/android/deepal-desktop.apk` |
 
+### 一键打包
+
+在 Windows 上准备好下方两套工具链、Python 3.10+ 和 [高德与 CarLink 依赖](#android-files)，双击 `tools\release.bat`，或在仓库根目录运行以下命令。
+
+```powershell
+.\tools\release.bat
+```
+
+构建成功后，`output/release/` 下会生成以下文件。
+
+| 文件 | 内容 |
+| --- | --- |
+| `deepal-desktop-amap.apk` | Android 完整版，内置高德地图和 CarLink |
+| `deepal-desktop.apk` | Android 普通版，使用车机已安装的地图 |
+| `deepal-desktop-windows-x64.zip` | Windows x64 预览版，包含资源、依赖 DLL 和 MSVC 运行时，解压后运行 `deepal-desktop.exe` |
+| `release-note.md` | 下载说明和上次 GitHub Release 发布后至当前的最近 20 条提交 |
+
+脚本只在本地打包。两份 APK 沿用 `build-android.bat` 的签名配置，默认使用本机的 `~/.android/debug.keystore`。如需覆盖安装，请保留原签名密钥。
+
+私有仓库可设置 `GH_TOKEN` 或 `GITHUB_TOKEN` 读取发布时间。无法查询 GitHub Releases 时，脚本会同步远端标签，改用当前分支最近的标签作为起点。首次发布或没有可用标签时，列出当前分支最近 20 条提交。
+
 ### Windows 预览
 
 安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载和 vcpkg，无需准备车机文件。启动前设置 `DEEPAL_SR_UNAVAILABLE=1` 可预览感知不可用状态。
