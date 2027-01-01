@@ -36,8 +36,10 @@ void click_sound();
  * 读取资源目录中的图片，白色表示保留原色。
  * @param name 不带扩展名的相对路径
  * @param tint 透明度蒙版的目标颜色
+ * @param min_width 固定显示宽度，允许使用不小于该宽度的缩小层，0 保留原图
+ * @return 当前使用者共享的图片，读取失败时为空
  */
-ImagePtr image(std::string_view name, Color tint = 0xffffffffu);
+ImagePtr image(std::string_view name, Color tint = 0xffffffffu, unsigned min_width = 0);
 
 /**
  * 创建双色主题绑定。
@@ -321,49 +323,78 @@ Font desktop_font(const float size, const bool bold, const bool latin) {
   return Font(latin ? (bold ? strong : number) : (bold ? heavy : normal), size);
 }
 
-ImagePtr image(const std::string_view path, const Color tint) {
-  thread_local std::map<std::pair<std::string, Color>, ImagePtr> cache; // 解码和着色结果
-  auto [entry, inserted] = cache.try_emplace(std::make_pair(std::string(path), tint));
-  auto &result = entry->second;
-  if (!inserted) {
-    return result;
+/**
+ * 从资源目录读取一张原图。
+ * @param path 不含扩展名的资源路径
+ * @return 解码结果，文件不可用时为空
+ */
+ImagePtr read_image(const std::string_view path) {
+  std::ifstream file(std::format("resources/{}.png", path), std::ios::binary | std::ios::ate);
+  if (!file || file.tellg() <= 0) {
+    return {};
   }
-  if (tint == 0xffffffffu) {
-    if (
-      std::ifstream file(std::format("resources/{}.png", path), std::ios::binary | std::ios::ate);
-      file && file.tellg() > 0) {
-      std::string bytes((file.tellg()), '\0');
-      if (file.seekg(0).read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
-        result = Image::from_encoded(bytes);
-      }
-    }
-    return result;
+  std::string bytes(static_cast<std::size_t>(file.tellg()), '\0');
+  if (!file.seekg(0).read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
+    return {};
   }
-  const auto &source = image(path);
+  return Image::from_encoded(bytes);
+}
+
+ImagePtr image(const std::string_view path, const Color tint, const unsigned min_width) {
+  using Key = std::tuple<std::string, Color, unsigned>;
+  // 控件和在途绘制命令决定寿命，让主题切换、面板关闭后不再使用的纹理也能回收。
+  thread_local std::map<Key, std::weak_ptr<Image>> cache; // 仅索引仍有使用者的图片
+  auto &cached = cache[{ std::string(path), tint, min_width }];
+  if (auto current = cached.lock()) {
+    return current;
+  }
+  if (min_width == 0 && tint == 0xffffffffu) {
+    auto original = read_image(path);
+    cached = original;
+    return original;
+  }
+  const auto source = image(path);
   if (!source) {
-    return result;
+    return {};
   }
-  const auto pixels = source->pixels();
-  std::vector<std::uint8_t> buffer(pixels.size());
-  for (std::size_t offset = 0; offset < pixels.size(); offset += 4) {
-    buffer[offset] = color_red(tint);
-    buffer[offset + 1] = color_green(tint);
-    buffer[offset + 2] = color_blue(tint);
-    buffer[offset + 3] = static_cast<std::uint8_t>(pixels[offset + 3] * color_alpha(tint) / 255);
+  unsigned level = 0;
+  auto size = static_cast<unsigned>(source->width());
+  while (min_width > 0 && size / 2 >= min_width && level + 1 < source->level_count()) {
+    size /= 2;
+    ++level;
   }
-  result = Image::from_rgba(source->width(), source->height(), buffer, false);
+  std::uint32_t width = 0, height = 0;
+  const auto pixels = source->level(level, &width, &height);
+  ImagePtr result = source;
+  if (tint != 0xffffffffu) {
+    std::vector<std::uint8_t> buffer(pixels.size());
+    for (std::size_t offset = 0; offset < pixels.size(); offset += 4) {
+      buffer[offset] = color_red(tint);
+      buffer[offset + 1] = color_green(tint);
+      buffer[offset + 2] = color_blue(tint);
+      buffer[offset + 3] = static_cast<std::uint8_t>(pixels[offset + 3] * color_alpha(tint) / 255);
+    }
+    result = Image::from_rgba(width, height, buffer, false);
+  } else if (level > 0) {
+    // 原图已预乘透明度。只保留实际显示需要的层级，同时减少 CPU 像素和 GPU 纹理。
+    result = Image::from_rgba(width, height, pixels);
+  }
+  cached = result;
   return result;
 }
 
 dsl::ImageNode
 icon(const std::string_view name, const float size, const Color day, const Color night) {
-  auto source = appearance().dark.map([key = std::string(name), day, night](const bool dark) {
-    constexpr std::string_view kOriginal[] = { "music",    "performance", "mapApp", "musicApp",
-                                               "settings", "sun",         "camera", "profile" };
-    const bool alternative = dark && key == "camera";
-    const auto color = std::ranges::contains(kOriginal, key) ? 0xffffffffu : dark ? night : day;
-    return image("icons/" + key + (alternative ? "Dark" : ""), color);
-  });
+  // 同一图标的常用尺寸共用 96 像素版本，大图标仍用完整资源。
+  const unsigned min_width = size <= 96.f ? 96u : 0u;
+  auto source =
+    appearance().dark.map([key = std::string(name), day, night, min_width](const bool dark) {
+      constexpr std::string_view kOriginal[] = { "music",    "performance", "mapApp", "musicApp",
+                                                 "settings", "sun",         "camera", "profile" };
+      const bool alternative = dark && key == "camera";
+      const auto color = std::ranges::contains(kOriginal, key) ? 0xffffffffu : dark ? night : day;
+      return image("icons/" + key + (alternative ? "Dark" : ""), color, min_width);
+    });
   return dsl::Image().source(source).fixed_size(size, size);
 }
 
