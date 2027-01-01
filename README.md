@@ -1,83 +1,77 @@
-# deepal-desktop
-> 设计初稿来自小米车机
+# 深蓝 L06 车机桌面
+> 参考小米车机基于[yuri-ui](https://github.com/love-yuri/pixel-journey.git)实现的深蓝l06车机桌面
 
-基于 [Pixel Journey](https://github.com/love-yuri/pixel-journey) 的深蓝 L06 三分屏桌面
+| 桌面内容 | 数据来源 |
+| --- | --- |
+| 车速、限速与智驾状态 | Android Car 的 `CarPropertyManager` |
+| 挡位、续航、电量与空调 | 深蓝虚拟车服务 |
+| 周边车辆、车道线与信号灯 | 通过 DDS 订阅车机的环境感知数据 |
+| 导航与预计到达电量 | 高德地图提供路线和剩余里程，桌面结合当前电量与聚合服务的行程电耗估算到达电量 |
+| 音乐与播放控制 | Android 媒体会话（`MediaSession`） |
 
-## 环境要求
+Android 只显示实车数据，未授权或缺少数据时显示不可用。Windows 预览版默认使用模拟 SR 数据。
 
-- CMake 4.0+、Ninja
-- Windows：Visual Studio（MSVC 19.38+，含 C++ 桌面开发工作负载）与 vcpkg（Pixel Journey 依赖）
-- Android：Android NDK r30+、JDK 17+、Android SDK（Platform 34+ 与 Build Tools 34+）
-- 首次构建 Android 时会自动下载并交叉编译 FreeType、libpng、libjpeg-turbo、expat、zlib 与
-  Vulkan Headers 到 `build/android-deps/`，并自动下载 Kotlin 编译器 2.2.21（也可通过
-  `KOTLINC` 指定已有的 `kotlinc`）
+[安装到车机](#install) · [车辆 API 与计算公式](docs/vehicle-api.md) · [构建项目](#build) · [Android 本地依赖](#android-files)
+
+## 界面预览
+
+**三分屏**　左侧显示周边路况，中间显示高德导航，右侧控制音乐播放。
+
+![三分屏桌面，依次显示 SR 车辆感知、高德车道级导航和 QQ 音乐](docs/images/desktop-split.png)
+
+**全屏 SR**　展开感知画面后，仍可查看顶部车况、调节空调和切换应用。
+
+![全屏 SR 展示深蓝 L06 自车、周边车辆、车道线和路口导向箭头](docs/images/sr-fullscreen.png)
+
+查看[功能清单](docs/features.md)，了解已实现的功能和待开发项的优先级。
+
+<a name="install"></a>
+
+## 安装
+
+1. **在安卓手机上安装工具箱**。从 [深蓝 L06 工具箱最新版本](https://github.com/yukiryo/deepal-toolbox/releases/latest) 下载并安装 `deepal-l06-toolbox-版本号.apk`。车机无需预装工具箱。
+2. **连接车机**。开启手机个人热点，让车机连接该热点。在手机工具箱的「连接」页搜索并选择车机。如果车机弹出调试授权提示，确认是自己的手机后允许连接。
+3. **推送桌面 APK**。用手机下载 [本项目 Releases](https://github.com/love-yuri/deepal-desktop/releases) 中最新版的桌面 APK。在工具箱的「安装」页选择刚下载的 APK，推送到车机并等待安装完成。
+
+<a name="build"></a>
 
 ## 构建
 
-### Windows
-
-```bat
-build-win.bat
-```
-
-产物：`output\windows\deepal-desktop.exe`。分发请保留同目录的 DLL 与 `resources/`，而非仅复制 EXE。
-
-### Android
-
-```bat
-build-android.bat
-```
-
-Linux 上使用纯 Bash 构建入口：
+安装 CMake 4.0+ 和 Ninja。首次克隆后，在仓库根目录初始化子模块。
 
 ```sh
-./build-android.sh
+git submodule update --init --recursive
 ```
 
-产物：`output\android\deepal-desktop.apk`
+SR 渲染依赖 Pixel Journey 的 `yuri.graphics.scene` 和 `yuri.graphics.gltf` 模块。只克隆本仓库时，Android 默认构建普通版，使用车机已安装的地图。
 
-Linux 构建入口直接调用 Android SDK / NDK 工具，自动完成：
+| 构建条件 | 在 Windows 上执行 | 输出文件 |
+| --- | --- | --- |
+| Windows 预览版 | `build-win.bat` | `output/windows/deepal-desktop.exe` |
+| 缺少 `deepal-amap/merge.py` | `build-android.bat` | `output/android/deepal-desktop.apk` |
+| 存在 `deepal-amap/merge.py` | `build-android.bat` | `output/android/deepal-desktop-amap.apk` |
+| 强制构建普通版 | `build-android.bat -no-amap` 或 `--no-amap` | `output/android/deepal-desktop.apk` |
 
-1. 定位 Android SDK / NDK 与 JDK（可通过 `ANDROID_HOME`、`ANDROID_NDK_HOME`、`JAVA_HOME` 指定）
-2. 缺少依赖时下载源码并交叉编译第三方静态库到 `build/android-deps/<abi>/install`
-3. 使用 CMake + NDK 构建 `libdeepal_desktop.so`
-4. 编译 `android/kotlin/` 下的宿主和平台服务为 `classes.dex`，使用 SDK Platform 的 `optional/android.car.jar` 编译桩
-5. 使用 aapt2 / d8 / zipalign / apksigner 打包并签名 APK
+### Windows 预览
 
-默认最低 API 33、目标 API 34。Windows 可通过 `build-android.bat -Abi arm64-v8a -ApiLevel 34`，Linux 可通过 `./build-android.sh -Abi arm64-v8a -ApiLevel 34` 提高原生构建的 API 级别。
-Linux 构建成功后会自动使用 `adb install -r` 覆盖安装到唯一连接的设备，并校验设备端 APK 的 SHA-256。连接多个设备时，请先设置 `ANDROID_SERIAL`。
+安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载和 vcpkg，无需准备车机文件。启动前设置 `DEEPAL_SR_UNAVAILABLE=1` 可预览感知不可用状态。
 
-## UI 结构
+### Android 工具链
 
-`MainWindow`（`views/main_window.cppm`）用 Pixel Journey 的 `Layers` 挂载分屏、状态栏、底栏和提示，`Popup` 承载控制面板与分屏菜单。`Deck` 负责分屏几何和回弹动画，车辆、导航、音乐都是独立的 `Component`。`main.cpp` 只登记服务、创建主窗、调用 `init()`，退出时调用 `shutdown()`。
+准备 JDK 17+、NDK r30+、SDK Platform 34+ 和 Build Tools 34+。可用 `JAVA_HOME`、`ANDROID_HOME`、`ANDROID_NDK_HOME` 指定路径。首次构建会下载原生依赖和 Kotlin 编译器。
 
-状态按领域拆到服务里（`vehicle_control/`、`services/`），每一项状态单独暴露为一个 `Property`，界面逐项绑定，值没有变化时不通知。平台数据经 `app/native_bridge.cppm` 统一写入属性；通知统一切到 UI 线程。定时任务统一登记到 `app/scheduler.cppm`，业务代码不各自创建线程或定时器。细节见 [架构与线程](docs/architecture.md)。
+<a name="android-files"></a>
 
-与车机业务无关的控件（按钮、滑杆、水滴弹层、页码圆点、`ViewBox`、调试截图）在 `libs/pixel-journey` 的 ui 库；车机通用控件（跟随主题和字体缩放的标签、图标、点击反馈）在 `src/ui/controls.cppm`。
+### Android 本地依赖
 
-## 项目结构
+**车辆感知**　两种 arm64 版本共用仓库内的 [libddsc.so](android/third_party/dds/arm64-v8a/libddsc.so)，无需另行提取。该库来自深蓝 L06 原厂导航 2075.612.8.jz（`com.tinnove.wecarnavi`），构建时校验 SHA-256。
 
-```text
-src/main.cpp         应用入口：登记服务 → 创建主窗 → init → run → shutdown
-src/app/             组合根、调度器、壳层状态（弹层/浮窗/轻提示）、平台 JNI 宿主、Kotlin 上报桥
-src/constants/       设计尺寸、布局、样式令牌、时长与超时
-src/vehicle_control/ 车辆状态、空调、智驾原值、座椅服务
-src/services/        外观、连接状态、媒体、Wi-Fi、应用、导航宿主、分屏卡片
-src/views/           主窗与各面板：分屏、状态栏、底栏、控制面板、空调、Wi-Fi、车辆、音乐、导航、性能、弹层
-src/ui/              车机通用控件、主题样式与图片缓存
-resources/           独立 PNG 资源，地图预览只用于 Windows
-tools/assets/        在项目根运行 node tools/assets/export.mjs 转换图标和图片，需 Chrome
-android/             Android 清单、NativeActivity 入口、资源与 Windows 构建脚本
-android/kotlin/      系统接入：core/（Workers、Native、Channels、Services）、vehicle/、hvac/、media/、wifi/、status/、seat/、shell/
-android/libcxx/      随仓库提供的 libc++ std 模块源文件（NDK 未内置）
-cmake/               Android 工具链/依赖配置与 Pixel Journey 链接配置
-docs/                架构与线程、车况来源、界面规范、应用和导航宿主等
-libs/pixel-journey/  UI 框架（Git 子模块）；代码风格见其 docs/style.md
-build-win.bat        Windows 构建入口
-build-android.bat    Android 构建入口
-build-android.sh     POSIX Shell Android 构建入口
-```
+**可选的高德与 CarLink**　将独立仓库 `deepal-amap` 克隆到项目根目录，按其 README 准备依赖。检测到合并脚本后，构建会先校验输入文件。文件缺失或损坏时会报错，可用 `-no-amap` 跳过合并。
 
-## 许可证
+### Linux 构建与安装
 
-本项目使用 [MIT License](LICENSE)。
+运行 `./build-android.sh` 构建并通过 ADB 覆盖安装。版本选择规则与 Windows 相同，支持 `-no-amap` 和 `--no-amap`。连接多台设备时，请先设置 `ANDROID_SERIAL`。
+
+---
+
+[MIT License](LICENSE)
