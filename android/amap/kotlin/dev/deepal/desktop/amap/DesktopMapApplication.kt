@@ -14,6 +14,8 @@ import dev.deepal.desktop.shell.HostedMapStartup
 internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
     private var pending = false
 
+    override fun observeRoute(): AutoCloseable = GuideRouteObserver()
+
     override fun onCreate() {
         pending = true
         // 进程也可能只为 Provider 启动。若没有桌面接手，在主队列处理完启动消息后正常初始化。
