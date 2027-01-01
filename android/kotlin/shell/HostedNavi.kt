@@ -22,6 +22,9 @@ private const val kAmapPageUtil = "com.autonavi.map.fragmentcontainer.page.utils
 private const val kNaviModeKey = "NaviModeSet" // 高德 17.06 的 DriveAjxSpUtils 与驾车 AJX 页面共用
 private const val kNaviDay = 17 // 16 是按日出日落自动切换
 private const val kNaviNight = 18
+private const val kLegacyMusicMixKey = "TTSMixedMusicMode" // 旧版布尔开关
+private const val kMusicMixKey = "TTSMixedMusicModeNew"
+private const val kKeepMusicPlaying = 2 // 高德 17.06 播报时不申请音频焦点，保留歌曲音量
 
 /**
  * 托管高德导航页的直通控制：导航画面完全用高德自己的 CarNaviPage（转向面板、底部栏、回车位、
@@ -37,7 +40,7 @@ private const val kNaviNight = 18
 internal class HostedNavi(private val activity: Activity, private val decor: View) {
     companion object {
         /**
-         * 托管界面启动前补齐原版启动流程里默认有、合并包里可能缺的记录：
+         * 托管界面启动前补齐合并包可能缺失的记录，并在首次播报前配置导航混音：
          * 1. 原版隐私门 `PermissionManager.b()` 还读 SharedPreferences 里的 `versionName`（要求 ≥ 10.73.0），
          *    合并包早先用桌面的 1.0 装过会把它写成 1.0，这里纠正成当前包的版本；
          * 2. 权限通过后 `StorageUtil.f()==-1` 会去申请存储权限并弹引导页，先按 `StorageUtil.g(true)` 登记。
@@ -46,6 +49,17 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
             ensurePrivacyVersion(context)
             ensureStorageReady()
             suppressShortcutPrompt()
+            configureVoiceMix()
+        }
+
+        /** 驾车页创建时会先迁移旧开关，必须同时清掉旧值，避免把“不干预音乐”覆盖成暂停或压低音量。 */
+        private fun configureVoiceMix() {
+            prefs { prefs ->
+                if (prefs.getInt(kMusicMixKey, -1) == kKeepMusicPlaying && !prefs.contains(kLegacyMusicMixKey)) {
+                    return@prefs
+                }
+                prefs.edit().remove(kLegacyMusicMixKey).putInt(kMusicMixKey, kKeepMusicPlaying).apply()
+            }
         }
 
         private fun prefs(builder: (android.content.SharedPreferences) -> Unit) {
