@@ -19,6 +19,21 @@
       "sha256": "603321b17d92bd450a4aa7e25a54f1d93df03625618d0cd045ed8f37213bac22"
     },
     {
+      "path": "models/bus_0.glb",
+      "license": "original",
+      "sha256": "d52fa8039eb5284848f33bf3bfe56cc2bd86402a219a210c33b0686ef9e30a66"
+    },
+    {
+      "path": "models/bus_1.glb",
+      "license": "original",
+      "sha256": "5f6c22a26dc0a4756b38a94726096b790ce6b544ee79a8e2eab6a006c2980a02"
+    },
+    {
+      "path": "models/bus_2.glb",
+      "license": "original",
+      "sha256": "3c03599dbcefedc377bbbd38e52a4b9607974223503e002be0b02291d69b3fbf"
+    },
+    {
       "path": "models/cone_0.glb",
       "license": "original",
       "sha256": "80a4cd78875865865e20717da9581284a70e2ed02a3dfc54f70e99cc4cb84306"
@@ -39,6 +54,36 @@
       "source": "原厂导航.apk / assets/yoo/CarResources / Assets/AssetBundles/CIIA/CarResources/zhuche.prefab (C518-4W / 深蓝L06)",
       "generator": "tools/extract_ego_glb.py",
       "sha256": "5d226f59b6feb06c54d34b97f596fcea4f9100c2b178758a25ff723b98b05310"
+    },
+    {
+      "path": "models/large_bus_0.glb",
+      "license": "original",
+      "sha256": "cd887e8864c1f071d72bee32aef029ff1b2c69e998eeac59b137fced4bc76c02"
+    },
+    {
+      "path": "models/large_bus_1.glb",
+      "license": "original",
+      "sha256": "ae2b0887c62d0c7ce11e6fb93420d66a22258c0b33912d1c32efad3e49dc8cf3"
+    },
+    {
+      "path": "models/large_bus_2.glb",
+      "license": "original",
+      "sha256": "79e17fb0d5dd8f26fd48d609c6f3c5e6c9513d8b8dc1131643c6a78ca4fc5075"
+    },
+    {
+      "path": "models/large_truck_0.glb",
+      "license": "original",
+      "sha256": "4dba396d1d57a6eb932e26eaf20b9c2ef54ae4c6f90dde0b22f962e42045e4ac"
+    },
+    {
+      "path": "models/large_truck_1.glb",
+      "license": "original",
+      "sha256": "3d764db0c0b3b71080491bad736810b2ebcbe71be2f7f9e34f4edf802ca1903d"
+    },
+    {
+      "path": "models/large_truck_2.glb",
+      "license": "original",
+      "sha256": "402e1a38243c012445660758913bb1c65be9785a35c4a818fbf1cced51e66a76"
     },
     {
       "path": "models/person_0.glb",

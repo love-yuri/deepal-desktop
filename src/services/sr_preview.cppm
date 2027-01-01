@@ -6,7 +6,12 @@ import deepal.services.sr_frame;
 
 export namespace deepal::sr {
 
-inline SceneFrame queue_scene(Time t) {
+/**
+ * 构造 Windows 排队场景，覆盖同向跟车、相邻车道大车和对向车流。
+ * @param t 预览帧时间，单位为微秒
+ * @return 仅用于预览和离屏验收的场景
+ */
+inline SceneFrame queue_scene(const Time t) {
   SceneFrame f;
   f.sequence = 1;
   f.received_us = t;
@@ -32,38 +37,47 @@ inline SceneFrame queue_scene(Time t) {
     );
   }
   f.markings.push_back({ Mark::curb, Ink::grey, .19f, { { -2.18f, 0, 38 }, { -2.18f, 0, -31 } } });
-  const auto put = [&](Kind kind, float x, float forward, float yaw = 0, bool brake = false) {
-    Target v;
-    v.id = std::uint32_t(f.targets.size() + 1);
-    v.kind = kind;
-    v.position = Point { x, 0, -forward };
-    v.yaw = radians(yaw);
-    v.brake = brake;
-    f.targets.push_back(v);
-  };
-  put(Kind::sedan, .02f, 8.67f, 0, true);
-  put(Kind::suv, -.08f, 15.1f);
-  put(Kind::sedan, .12f, -6.94f);
-  put(Kind::sedan, 3.62f, 1.81f);
-  put(Kind::sedan, 3.58f, 8.5f);
-  put(Kind::sedan, 3.68f, 15.46f, 0, true);
-  put(Kind::box_truck, 3.59f, 23.11f);
-  put(Kind::suv, 3.67f, -5.4f);
-  put(Kind::van, 7.19f, 3.63f);
-  put(Kind::sedan, 7.21f, 10.06f, 0, true);
-  put(Kind::sedan, 7.07f, 16.82f, 0, true);
-  put(Kind::box_truck, 7.23f, 24.79f);
-  put(Kind::sedan, 7.18f, -3.24f);
-  put(Kind::semi, 10.73f, 1.9f);
-  put(Kind::box_truck, 10.65f, 16.2f);
-  put(Kind::sedan, 10.83f, -9.4f);
-  put(Kind::sedan, -13.4f, 12, 146);
-  put(Kind::sedan, -8.88f, 15.12f, 146);
-  put(Kind::suv, -17.2f, 8.19f, 146);
-  put(Kind::van, -4.68f, 20.58f, 146);
-  put(Kind::rider, -5.25f, 29, -84);
-  put(Kind::rider, -9.14f, 29, -84);
-  put(Kind::person, -11.7f, 26.8f, -80);
+  const auto put =
+    [&](
+      const Kind kind,
+      const float x,
+      const float forward,
+      const float yaw = 0,
+      const bool brake = false
+    ) {
+      Target v;
+      v.id = std::uint32_t(f.targets.size() + 1);
+      v.kind = kind;
+      v.position = Point { x, 0, -forward };
+      v.yaw = radians(yaw);
+      v.brake = brake;
+      f.targets.push_back(v);
+    };
+  // 自车与同车道前车的保险杠净距为 3 米，供各档镜头对照。
+  constexpr auto kHalfLengths =
+    .5f * (shapes[std::size_t(Kind::Ego)].length + shapes[std::size_t(Kind::Sedan)].length);
+  put(Kind::Sedan, 0, kHalfLengths + 3.f, 0, true);
+  put(Kind::Suv, -.08f, 15.1f);
+  put(Kind::Sedan, .12f, -6.94f);
+  put(Kind::Sedan, 3.62f, 1.81f);
+  put(Kind::Sedan, 3.58f, 8.5f);
+  put(Kind::Sedan, 3.68f, 15.46f, 0, true);
+  put(Kind::LargeTruck, 3.59f, 25.f, 0, true);
+  put(Kind::Suv, 3.67f, -5.4f);
+  put(Kind::LargeBus, 7.19f, 5.6f, 0, true);
+  put(Kind::Sedan, 7.07f, 16.82f, 0, true);
+  put(Kind::BoxTruck, 7.23f, 24.79f);
+  put(Kind::Sedan, 7.18f, -4.6f);
+  put(Kind::Semi, 10.73f, 1.9f);
+  put(Kind::BoxTruck, 10.65f, 16.2f);
+  put(Kind::Sedan, 10.83f, -9.4f);
+  put(Kind::Sedan, -13.4f, 12, 146);
+  put(Kind::Sedan, -8.88f, 15.12f, 146);
+  put(Kind::Suv, -17.2f, 8.19f, 146);
+  put(Kind::Bus, -6.2f, 23.6f, 154);
+  put(Kind::Rider, -12.4f, 29, -84);
+  put(Kind::Rider, -15.5f, 29, -84);
+  put(Kind::Person, -18.2f, 26.8f, -80);
   return f;
 }
 

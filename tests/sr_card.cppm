@@ -6,6 +6,7 @@ import yuri.graphics;
 import deepal.views.vehicle;
 import deepal.views.sr_framing;
 import deepal.views.sr_camera;
+import deepal.views.sr_scene;
 import deepal.views.status_bar;
 import deepal.views.sheets;
 import deepal.app.shell_state;
@@ -14,11 +15,74 @@ import deepal.services.appearance;
 import deepal.vehicle_control.vehicle_state;
 import deepal.services.sr_frame;
 import deepal.services.sr_data_source;
+import deepal.services.sr_dds_decoder;
 import deepal.services.sr_timeline;
 
 namespace ui = yuri::ui;
 
 namespace deepal::tests {
+
+/**
+ * 从目标流的原始字段开始检查车型、零值省略、时间线过滤与三档网格提交。
+ * @return 只有具备有效 ID、位置和车型的目标进入场景
+ */
+bool has_valid_vehicles() {
+  using sr::Kind;
+  const auto sample = [](sr::Bytes bytes) {
+    sr::Packet packet { .stream = sr::Stream::objects,
+                        .encoding = sr::Encoding::protobuf,
+                        .arrival = 100,
+                        .body = std::move(bytes) };
+    sr::Timeline timeline(sr::Stream::objects);
+    timeline.push(packet.stream, sr::decode(packet).frame);
+    return timeline.sample(packet.arrival);
+  };
+  sr::SceneRenderer renderer("resources/sr");
+  // 镜头水平，距目标中心 20 米，垂直视场 90 度，中心截面高度正好 40 米。
+  const yuri::graphics::scene::Camera camera {
+    .eye = { 0, 1, 4 }, .target = { 0, 1, -16 }, .fov_y = sr::radians(90)
+  };
+  constexpr std::pair<std::uint8_t, Kind> kCases[] {
+    { 1, Kind::Sedan }, { 3, Kind::Truck }, { 31, Kind::Truck },   { 33, Kind::LargeTruck },
+    { 4, Kind::Bus },   { 42, Kind::Bus },  { 32, Kind::LargeBus }
+  };
+  for (const auto &[type, kind] : kCases) {
+    // ID 1，纵距 16 米。横距和朝向均按 proto3 省略，长度显式为零。
+    const auto frame = sample({ 10, 15, 48, 1, 56, type, 93, 0, 0, 128, 65, 149, 1, 0, 0, 0, 0 });
+    if (frame.targets.size() != 1) {
+      return false;
+    }
+    const auto &v = frame.targets.front();
+    if (
+      v.kind != kind || v.source_type != type || v.yaw != 0 || v.position->x != 0
+      || v.position->z != -16 || v.length
+    ) {
+      return false;
+    }
+    // 固定目标和镜头，按车高反推视口高度，让投影覆盖三档模型。
+    constexpr float kHeights[] { 200, 80, 32 };
+    for (unsigned lod = 0; lod < std::size(kHeights); ++lod) {
+      renderer.clear_history();
+      const auto height = kHeights[lod] * 40.f / sr::shapes[std::size_t(kind)].height;
+      renderer.make(frame, camera, height, height, .033f);
+      if (renderer.visibility.drawn != 1 || renderer.visibility.lod[lod] != 1) {
+        return false;
+      }
+    }
+  }
+  const auto side = sample(
+    {
+      10,  21, 48, 1,  56, 32, 101, 0,   0,  128, 64,     // 并排客车，横距 4 米
+      149, 1,  0,  0,  64, 65, 157, 1,   0,  0,   32, 64, // 实测长宽 12 × 2.5 米
+      10,  4,  48, 2,  56, 33,                            // 坐标全零
+      10,  7,  56, 33, 93, 0,  0,   128, 65,              // 缺少 ID
+      10,  9,  48, 3,  56, 99, 93,  0,   0,  128, 65      // 未知车型
+    }
+  );
+  return side.targets.size() == 1 && side.targets[0].position->x == -4
+         && side.targets[0].position->z == 0 && side.targets[0].length == 12
+         && side.targets[0].width == 2.5f;
+}
 
 /**
  * 以单调钟验证停车抖动、起步、等灯、回正和异常读数，避免用真实等待模拟车速。
@@ -198,6 +262,9 @@ export namespace deepal::tests {
 int check_sr(const std::filesystem::path &directory) {
   if (!has_valid_timeline() || !has_valid_framing()) {
     return 1;
+  }
+  if (!has_valid_vehicles()) {
+    return 12;
   }
   std::filesystem::create_directories(directory);
   appearance().reduce_motion = true;

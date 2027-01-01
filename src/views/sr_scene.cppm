@@ -40,11 +40,11 @@ MeshPtr model(
   auto result = std::make_shared<sc::Mesh>();
   result->single_layer = true;
   for (const auto &part : doc.parts) {
-    if (kind == Kind::ego && (part.material == "FrontLeft" || part.material == "FrontRight")) {
+    if (kind == Kind::Ego && (part.material == "FrontLeft" || part.material == "FrontRight")) {
       (part.material == "FrontLeft" ? indicators.left : indicators.right).front = part.mesh;
       continue;
     }
-    if (kind == Kind::ego && (part.material == "RearLeft" || part.material == "RearRight")) {
+    if (kind == Kind::Ego && (part.material == "RearLeft" || part.material == "RearRight")) {
       (part.material == "RearLeft" ? indicators.left : indicators.right).rear = part.mesh;
       continue;
     }
@@ -53,7 +53,7 @@ MeshPtr model(
       result->base_color = part.mesh->base_color;
       // DX11 和 GLES 以 2 + cutoff 传递贴图标志。透视插值可能把恰好 2 的值舍入到
       // 2 以下，导致自车像素被丢弃。RGB 车身图集完全不透明，可留一个色阶的余量。
-      if (kind == Kind::ego) {
+      if (kind == Kind::Ego) {
         result->alpha_cutoff = 1.f / 255.f;
       }
     }
@@ -77,7 +77,7 @@ MeshPtr model(
       // 烘入车裙与朝地部件的环境遮蔽，避免阴影随相机旋转。
       if (v.surface.z == 0 && part.material != "Stop") {
         const float h = std::clamp(v.position.y / .86f, 0.f, 1.f);
-        const float ao = std::lerp(kind == Kind::ego ? .56f : .73f, 1.f, h * (2 - h));
+        const float ao = std::lerp(kind == Kind::Ego ? .56f : .73f, 1.f, h * (2 - h));
         v.color.x *= ao;
         v.color.y *= ao;
         v.color.z *= ao;
@@ -176,7 +176,7 @@ struct Body {
 };
 
 struct Track {
-  Kind kind = Kind::unknown;
+  Kind kind = Kind::Unknown;
   std::uint32_t generation = 0;
   unsigned lod = 1;
   float alpha = 1, dwell = 0;
@@ -203,10 +203,10 @@ class SceneRenderer {
   std::uint64_t step_ = 0;
 
   MeshPtr mesh(Kind k, unsigned lod, bool braking) {
-    auto &m =
-      models_[std::size_t(k)][lod][braking && k >= Kind::sedan && k <= Kind::van && lod < 2];
+    const bool lit = braking && shapes[std::size_t(k)].brake_lights && lod < 2;
+    auto &m = models_[std::size_t(k)][lod][lit];
     if (!m) {
-      m = scene_detail::model(directory_, k, lod, braking, indicators_);
+      m = scene_detail::model(directory_, k, lod, lit, indicators_);
     }
     return m;
   }
@@ -272,7 +272,7 @@ public:
     vehicle.channels = {
       e.brake.value_or(false) ? 2.f : 0.f, left ? 1.f : 0.f, right ? 1.f : 0.f, 0.f
     };
-    frame->add(mesh(Kind::ego, 0, false), vehicle);
+    frame->add(mesh(Kind::Ego, 0, false), vehicle);
     indicators_.left.add(*frame, vehicle, left);
     indicators_.right.add(*frame, vehicle, right);
     ++step_;
@@ -312,7 +312,7 @@ public:
         tr.lod = lod;
         tr.dwell = 0;
       }
-      if (t.kind == Kind::van || t.kind == Kind::box_truck || t.kind == Kind::semi || b.h > 1.93f) {
+      if (m.height > 1.93f || b.h > 1.93f) {
         const auto hits = b.coverage(camera.eye);
         tr.ghost = hits >= (tr.ghost ? 1u : 2u);
         if (tr.ghost) {
@@ -327,7 +327,7 @@ public:
       }
       auto item = b.instance({ b.w / m.width, b.h / m.height, b.l / m.length });
       item.tint.w = tr.alpha * t.opacity;
-      if (t.kind == Kind::person || t.kind == Kind::rider) {
+      if (t.kind == Kind::Person || t.kind == Kind::Rider) {
         b.w = std::max(b.w, .69f);
       }
       contact(b, item.tint.w);

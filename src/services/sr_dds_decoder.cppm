@@ -29,21 +29,29 @@ struct Decoded {
 
 namespace deepal::sr::wire {
 
-constexpr Kind classify(unsigned type) {
+/**
+ * 按原厂 ObstacleType 和场景模型表选择车型，保留原始类型供上层区分。
+ * @param type ADObjfusion 的 objx_type
+ * @return 已有对应模型的目标类别，未支持的类型返回未知
+ */
+constexpr Kind classify(const unsigned type) {
   switch (type) {
     case 1:
-    case 28: return Kind::sedan;
-    case 2: return Kind::suv;
-    case 29: return Kind::van;
+    case 28: return Kind::Sedan;
+    case 2: return Kind::Suv;
+    case 29: return Kind::Van;
     case 3:
-    case 31:
-    case 33: return Kind::truck;
+    case 31: return Kind::Truck;
+    case 4:
+    case 42: return Kind::Bus;
+    case 32: return Kind::LargeBus;
+    case 33: return Kind::LargeTruck;
     case 5:
-    case 19: return Kind::two_wheeler;
-    case 7: return Kind::person;
-    case 10: return Kind::cone;
-    case 27: return Kind::rider;
-    default: return Kind::unknown;
+    case 19: return Kind::TwoWheeler;
+    case 7: return Kind::Person;
+    case 10: return Kind::Cone;
+    case 27: return Kind::Rider;
+    default: return Kind::Unknown;
   }
 }
 
