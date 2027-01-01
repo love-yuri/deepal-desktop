@@ -7,4 +7,6 @@ output/
 .cache/
 .claude/
 /android/local.properties
+__pycache__/
+/work/
 /deepal-amap/

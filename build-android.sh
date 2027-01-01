@@ -9,15 +9,19 @@ DOWNLOADS_DIR="$DEPS_ROOT/downloads"
 SOURCES_DIR="$DEPS_ROOT/src"
 ABI="arm64-v8a"
 API_LEVEL="33"
+MERGE_TOOL="$ROOT_DIR/deepal-amap/merge.py"
+USE_AMAP=false
+if [[ -f "$MERGE_TOOL" ]]; then
+  USE_AMAP=true
+fi
 KOTLIN_VERSION="2.2.21"
 KOTLIN_SHA256="a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714"
-PACKAGE_NAME="dev.deepal.desktop"
 
 usage() {
   cat <<'USAGE'
-Usage: ./build-android.sh [-Abi ABI] [-ApiLevel API_LEVEL]
+Usage: ./build-android.sh [-Abi ABI] [-ApiLevel API_LEVEL] [-no-amap | --no-amap]
 
-Build and package deepal-desktop for Android on Linux.
+Build and install deepal-desktop. Auto-detect deepal-amap unless -no-amap is set.
 USAGE
 }
 
@@ -54,6 +58,10 @@ while (($# > 0)); do
       API_LEVEL="$2"
       shift 2
       ;;
+    -no-amap|--no-amap)
+      USE_AMAP=false
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -70,6 +78,16 @@ done
 APP_BUILD_DIR="$BUILD_ROOT/android-$ABI-api$API_LEVEL"
 PKG_DIR="$BUILD_ROOT/android-package-$ABI"
 OUT_DIR="$ROOT_DIR/output/android"
+APK="$OUT_DIR/deepal-desktop.apk"
+if [[ "$USE_AMAP" == true ]]; then
+  [[ "$ABI" == arm64-v8a ]] || die 'AMap + CarLink requires arm64-v8a. Use --no-amap for other ABIs.'
+  require_command python3
+  step "Checking AMap, CarLink and SR inputs ..."
+  python3 -I "$MERGE_TOOL" --check-inputs
+  APK="$OUT_DIR/deepal-desktop-amap.apk"
+else
+  step "Building standalone desktop."
+fi
 DEPS_PREFIX="$DEPS_ROOT/$ABI/install"
 
 find_android_sdk() {
@@ -429,7 +447,7 @@ build_app() {
 }
 
 package_apk() {
-  local so="$APP_BUILD_DIR/libdeepal_desktop.so"
+  local lib
   local adb_lib="$ROOT_DIR/android/third_party/adb/$ABI/libadb.so"
   local llvm_strip
   local activity_jar="$PKG_DIR/activity.jar"
@@ -439,21 +457,36 @@ package_apk() {
   local base_apk="$PKG_DIR/base.apk"
   local unaligned="$PKG_DIR/unaligned.apk"
   local aligned="$PKG_DIR/aligned.apk"
-  local apk="$OUT_DIR/deepal-desktop.apk"
+  local kotlin_home
   local keystore="${KEYSTORE:-$HOME/.android/debug.keystore}"
   local resources_dir="$ROOT_DIR/resources"
   local resource_file relative
 
-  [[ -f "$so" ]] || die "Native library not found: $so"
   [[ -f "$adb_lib" ]] || die "Local ADB binary not found for $ABI: $adb_lib"
   mkdir -p "$PKG_DIR" "$OUT_DIR"
-  cp -f "$so" "$PKG_DIR/libdeepal_desktop.so"
   llvm_strip="$(find "$NDK/toolchains/llvm/prebuilt" -type f \( -name llvm-strip -o -name llvm-objcopy \) -executable -print -quit 2>/dev/null || true)"
   if [[ -z "$llvm_strip" ]]; then
     llvm_strip="$(command -v llvm-strip || command -v llvm-objcopy || true)"
   fi
   [[ -n "$llvm_strip" ]] || die "LLVM strip tool not found; refusing to package native debug symbols."
-  "$llvm_strip" --strip-unneeded "$PKG_DIR/libdeepal_desktop.so"
+  for lib in libdeepal_desktop.so libdeepal_host.so; do
+    [[ -f "$APP_BUILD_DIR/$lib" ]] || die "Native library not found: $APP_BUILD_DIR/$lib"
+    cp -f "$APP_BUILD_DIR/$lib" "$PKG_DIR/$lib"
+    "$llvm_strip" --strip-unneeded "$PKG_DIR/$lib"
+  done
+
+  if [[ ! -f "$keystore" ]]; then
+    step "Generating Android debug keystore ..."
+    mkdir -p "$(dirname "$keystore")"
+    "$KEYTOOL" -genkeypair -keystore "$keystore" -alias androiddebugkey \
+      -storepass android -keypass android -keyalg RSA -keysize 2048 \
+      -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+  fi
+  if [[ "$USE_AMAP" == true ]]; then
+    kotlin_home="$(find_kotlin_home)" || kotlin_home="$(install_kotlin_compiler)"
+    KOTLIN_HOME="$kotlin_home" python3 -I -u "$MERGE_TOOL" --keystore "$keystore" --output "$APK"
+    return
+  fi
 
   rm -f "$activity_jar"
   compile_kotlin "$activity_jar"
@@ -471,19 +504,22 @@ package_apk() {
   rm -f "$res_zip" "$base_apk"
   "$AAPT2" compile --dir "$ROOT_DIR/android/res" -o "$res_zip"
   "$AAPT2" link -I "$PLATFORM_JAR" --manifest "$ROOT_DIR/android/AndroidManifest.xml" \
-    --min-sdk-version "$API_LEVEL" --target-sdk-version 34 --version-code 1 \
-    --version-name 1.0 -o "$base_apk" "$res_zip"
+    --min-sdk-version "$API_LEVEL" --target-sdk-version 34 -o "$base_apk" "$res_zip"
 
   step "Adding classes.dex, native library and assets ..."
   cp -f "$base_apk" "$unaligned"
   rm -rf "$PKG_DIR/staging"
   mkdir -p "$PKG_DIR/staging/lib/$ABI"
   cp -f "$classes_dex" "$PKG_DIR/staging/classes.dex"
-  cp -f "$PKG_DIR/libdeepal_desktop.so" "$PKG_DIR/staging/lib/$ABI/libdeepal_desktop.so"
-  cp -f "$adb_lib" "$PKG_DIR/staging/lib/$ABI/libadb.so"
+  cp -f "$PKG_DIR/libdeepal_desktop.so" "$PKG_DIR/libdeepal_host.so" "$adb_lib" "$PKG_DIR/staging/lib/$ABI/"
+  if [[ "$ABI" == arm64-v8a ]]; then
+    cp -f "$PKG_DIR/libddsc.so" "$PKG_DIR/staging/lib/$ABI/libddsc.so"
+  fi
   if [[ -d "$resources_dir" ]]; then
     while IFS= read -r -d '' resource_file; do
-      [[ "${resource_file##*/}" == map-light.png || "${resource_file##*/}" == map-dark.png ]] && continue
+      case "${resource_file##*/}" in
+        map-light.png|map-dark.png|map-route-light.png|map-route-dark.png) continue ;;
+      esac
       relative="${resource_file#"$resources_dir/"}"
       mkdir -p "$PKG_DIR/staging/assets/resources/$(dirname "$relative")"
       cp -f "$resource_file" "$PKG_DIR/staging/assets/resources/$relative"
@@ -491,7 +527,7 @@ package_apk() {
   fi
   (
     cd "$PKG_DIR/staging"
-    zip -q -0 "$unaligned" classes.dex "lib/$ABI/libdeepal_desktop.so" "lib/$ABI/libadb.so"
+    zip -q -0 "$unaligned" classes.dex "lib/$ABI/"*.so
     if [[ -d assets/resources ]]; then
       zip -q -0 -r "$unaligned" assets/resources
     fi
@@ -501,28 +537,23 @@ package_apk() {
   rm -f "$aligned"
   "$ZIPALIGN" -p -f 4 "$unaligned" "$aligned"
 
-  if [[ ! -f "$keystore" ]]; then
-    step "Generating Android debug keystore ..."
-    mkdir -p "$(dirname "$keystore")"
-    "$KEYTOOL" -genkeypair -keystore "$keystore" -alias androiddebugkey \
-      -storepass android -keypass android -keyalg RSA -keysize 2048 \
-      -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
-  fi
-  rm -f "$apk"
   step "Signing APK ..."
   "$APKSIGNER" sign --ks "$keystore" --ks-key-alias androiddebugkey \
     --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false \
-    --out "$apk" "$aligned"
-  "$APKSIGNER" verify --verbose "$apk"
-  step "APK: $apk"
+    --out "$PKG_DIR/signed.apk" "$aligned"
+  "$APKSIGNER" verify --verbose "$PKG_DIR/signed.apk"
+  mv -f "$PKG_DIR/signed.apk" "$APK"
+  step "APK: $APK"
 }
 
 install_and_verify() {
-  local apk="$OUT_DIR/deepal-desktop.apk"
-  local installed_apk_path local_sha256 device_sha256 serial
+  local apk="$1"
+  local package_name installed_apk_path local_sha256 device_sha256 serial
   local device_args=()
   require_command adb
   [[ -f "$apk" ]] || die "Android build completed without producing $apk"
+  package_name="$("$AAPT2" dump packagename "$apk")"
+  [[ -n "$package_name" ]] || die "Could not read package name from $apk"
   if [[ -n "${ANDROID_SERIAL:-}" ]]; then
     serial="$ANDROID_SERIAL"
     device_args=(-s "$serial")
@@ -537,8 +568,8 @@ install_and_verify() {
   fi
   step "Installing $apk ..."
   adb "${device_args[@]}" install -r "$apk"
-  installed_apk_path="$(adb "${device_args[@]}" shell pm path "$PACKAGE_NAME" | sed -n 's/^package://p' | tr -d '\r' | head -n 1)"
-  [[ -n "$installed_apk_path" ]] || die "Package $PACKAGE_NAME was not found after installation."
+  installed_apk_path="$(adb "${device_args[@]}" shell pm path "$package_name" | sed -n 's/^package://p' | tr -d '\r' | head -n 1)"
+  [[ -n "$installed_apk_path" ]] || die "Package $package_name was not found after installation."
   local_sha256="$(sha256_file "$apk")"
   device_sha256="$(adb "${device_args[@]}" shell sha256sum "$installed_apk_path" | tr -d '\r' | awk 'NR == 1 { print $1 }')"
   [[ -n "$device_sha256" ]] || die "Could not calculate the installed APK SHA-256 on the device."
@@ -590,5 +621,5 @@ else
 fi
 build_app
 package_apk
-install_and_verify
+install_and_verify "$APK"
 printf '%s\n' '[OK] Android APK built, installed, and verified.'

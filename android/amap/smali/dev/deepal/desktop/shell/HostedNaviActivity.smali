@@ -1,7 +1,7 @@
 # 托管用的高德主界面子类。
 # 做成子类只为接管 setRequestedOrientation：高德手机版页面会请求竖屏（1/2/7 等）或随页面方向旋转，
 # 连带把整块屏幕转成竖屏/让桌面掉出横屏布局，这里一律按回横屏（sensorLandscape = 6）。
-# 用 smali 而不是 Java：合并管线不依赖高德的 class 链就能编译出这个类，合并时单独打成 classes12.dex。
+# 单独汇编后并入桌面的 classes9.dex，编译时无需引入高德的类。
 .class public Ldev/deepal/desktop/shell/HostedNaviActivity;
 .super Lcom/autonavi/map/activity/NewMapActivity;
 

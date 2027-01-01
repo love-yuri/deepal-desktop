@@ -10,7 +10,7 @@ import java.io.File
 
 private const val kLogTag = "SignatureSpoof" // 日志标签
 private const val kPackage = "yuri.deepal.desktop" // 合并包的包名；签名改写只对本包生效，高德按包名查自己时看到的是原版证书
-private const val kPristineAsset = "assets/origin/base.apk" // 合并包内随包携带的原版 APK
+
 /** 高德 17.06 原版签名证书（X.509 DER，609 字节，SHA-1 edd04a69…c53f）。 */
 private const val kCertificate =
     "MIICXTCCAcagAwIBAgIETAMnKDANBgkqhkiG9w0BAQUFADByMQswCQYDVQQGEwJjbjEQMA4GA1UECBMHYmVpamluZzEQMA4GA1UEBxMHYmVpamluZzERMA8GA1UEChMIYXV0b25hdmkxGjAYBgNVBAsTEW1vYmlsZSBkZXBhcnRtZW50MRAwDgYDVQQDEwdtaW5pbWFwMCAXDTEwMDUzMTAzMDQwOFoYDzIwNjUwMzAzMDMwNDA4WjByMQswCQYDVQQGEwJjbjEQMA4GA1UECBMHYmVpamluZzEQMA4GA1UEBxMHYmVpamluZzERMA8GA1UEChMIYXV0b25hdmkxGjAYBgNVBAsTEW1vYmlsZSBkZXBhcnRtZW50MRAwDgYDVQQDEwdtaW5pbWFwMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCsJFya9LrTLtAH57peo1wD4m6eMT5Ap28+V5+o5hLCimPpB4ay3pzDcs6HxV5Q4vXm7EYzZuCIdzykjffVafAlXIRJdtNwCq2/ByMGQjvzI2fwfrUlCpC6C9VteuoYUDa1GAkGitcz+ywcLO8Pl5AJ1o3nPqEA5s2AAv6qAme0lwIDAQABMA0GCSqGSIb3DQEBBQUAA4GBAKUgZsDt+8nuWl/0yv85nbEadBsxVC1uacvP7wNZdniiVLQQKjxC++KQOvQy9vj93K2HBP4ulSw5tbv6yJIBnzLGe9vQgfQMXWNEN/Hm6+J9dnxiG5VSTIB7DRMYUY9yHEYQO4Mci7zvG3GSxtbOvhyDxvWqBGrSjbxvAThakGAc"
@@ -123,26 +123,7 @@ internal object SignatureSpoof {
     private fun ensurePristine(apk: String, dataDir: String): String? {
         return try {
             val target = File(dataDir, "origin/base.apk")
-            java.util.zip.ZipFile(apk).use { archive ->
-                val entry = archive.getEntry(kPristineAsset) ?: return null
-                val expected = entry.size
-                if (target.exists() && target.length() == expected) {
-                    return target.absolutePath
-                }
-                val temporary = File(dataDir, "origin/base.apk.tmp.${android.os.Process.myPid()}")
-                temporary.parentFile?.mkdirs()
-                archive.getInputStream(entry).use { input -> temporary.outputStream().use { input.copyTo(it) } }
-                if (!temporary.renameTo(target)) {
-                    temporary.delete()
-                    // 另一个进程可能刚好先完成了重命名；它写完的副本同样可用。
-                    repeat(50) {
-                        if (target.exists() && target.length() == expected) return target.absolutePath
-                        Thread.sleep(100)
-                    }
-                    return null
-                }
-            }
-            Log.i(kLogTag, "原版 APK 已解压到 ${target.absolutePath}")
+            ArchiveStore.extract(File(apk), target)
             target.absolutePath
         } catch (error: Throwable) {
             Log.w(kLogTag, "解压原版 APK 失败", error)

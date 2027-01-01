@@ -1,8 +1,11 @@
-# Build deepal-desktop for Android and package the APK.
+# Use the optional deepal-amap checkout unless -no-amap or --no-amap is set.
 # First run builds Pixel Journey's native dependencies into build/android-deps.
+[CmdletBinding()]
 param(
   [string]$Abi = "arm64-v8a",
-  [string]$ApiLevel = "33"
+  [string]$ApiLevel = "33",
+  [Alias("-no-amap", "no-amap")]
+  [switch]$NoAmap
 )
 
 Set-StrictMode -Version Latest
@@ -16,6 +19,9 @@ $Sources = Join-Path $DepsRoot "src"
 $DepsPrefix = Join-Path $DepsRoot "$Abi\install"
 $AppBuildDir = Join-Path $BuildRoot "android-$Abi-api$ApiLevel"
 $PkgDir = Join-Path $BuildRoot "android-package-$Abi"
+$packagedSo = Join-Path $PkgDir "libdeepal_desktop.so"
+$hostSo = Join-Path $PkgDir "libdeepal_host.so"
+$adbLib = Join-Path $Root "android\third_party\adb\$Abi\libadb.so"
 $OutDir = Join-Path $Root "output\android"
 $KotlinVersion = "2.2.21"
 $KotlinSha256 = "a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714"
@@ -318,24 +324,24 @@ function Build-Deps {
 
 function Get-KotlinHome {
   if (-not [string]::IsNullOrEmpty($env:KOTLIN_HOME)) {
-    $home = $env:KOTLIN_HOME
-    if (Test-Path (Join-Path $home "lib\kotlin-compiler.jar")) { return (Resolve-Path $home).Path }
+    $candidate = $env:KOTLIN_HOME
+    if (Test-Path (Join-Path $candidate "lib\kotlin-compiler.jar")) { return (Resolve-Path $candidate).Path }
   }
   if (-not [string]::IsNullOrEmpty($env:KOTLINC) -and (Test-Path $env:KOTLINC)) {
     $candidate = (Resolve-Path $env:KOTLINC).Path
     if (Test-Path (Join-Path $candidate "lib\kotlin-compiler.jar")) { return $candidate }
     $binDir = Split-Path $candidate -Parent
     if ((Split-Path $binDir -Leaf) -ieq "bin") {
-      $home = Split-Path $binDir -Parent
-      if (Test-Path (Join-Path $home "lib\kotlin-compiler.jar")) { return $home }
+      $candidate = Split-Path $binDir -Parent
+      if (Test-Path (Join-Path $candidate "lib\kotlin-compiler.jar")) { return $candidate }
     }
   }
   $cmd = Get-Command kotlinc -ErrorAction SilentlyContinue
   if ($null -ne $cmd) {
     $binDir = Split-Path $cmd.Source -Parent
     if ((Split-Path $binDir -Leaf) -ieq "bin") {
-      $home = Split-Path $binDir -Parent
-      if (Test-Path (Join-Path $home "lib\kotlin-compiler.jar")) { return $home }
+      $candidate = Split-Path $binDir -Parent
+      if (Test-Path (Join-Path $candidate "lib\kotlin-compiler.jar")) { return $candidate }
     }
   }
   return $null
@@ -468,18 +474,14 @@ function Add-DirectoryToZip([System.IO.Compression.ZipArchive]$Archive, [string]
   }
 }
 
-function New-Apk {
-  Write-Step "Packaging APK ..."
+function Copy-NativeLibraries {
+  Write-Step "Preparing native libraries ..."
   $so = Join-Path $AppBuildDir "libdeepal_desktop.so"
   if (-not (Test-Path $so)) {
     throw "Native library not found: $so"
   }
   New-Item -ItemType Directory -Force -Path $PkgDir | Out-Null
-  New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-
-  $packagedSo = Join-Path $PkgDir "libdeepal_desktop.so"
   Copy-Item -Force $so $packagedSo
-  $adbLib = Join-Path $Root "android\third_party\adb\$Abi\libadb.so"
   if (-not (Test-Path $adbLib)) { throw "Local ADB binary not found for $Abi : $adbLib" }
   $prebuiltDir = Get-ChildItem (Join-Path $Ndk "toolchains\llvm\prebuilt") -Directory | Select-Object -First 1
   $llvmStripCandidates = @(
@@ -494,10 +496,20 @@ function New-Apk {
   # 隐藏接口放行库：与主程序库同目录产出，一并去符号后打包。
   $hostSource = Join-Path (Split-Path $so) "libdeepal_host.so"
   if (-not (Test-Path $hostSource)) { throw "Host helper library not found: $hostSource" }
-  $hostSo = Join-Path $PkgDir "libdeepal_host.so"
   Copy-Item -Force $hostSource $hostSo
   Invoke-External $llvmStrip @("--strip-unneeded", $hostSo)
+}
 
+function New-AmapApk([string]$Apk, [string]$Keystore) {
+  $kotlinHome = Get-KotlinHome
+  if ($null -eq $kotlinHome) { $kotlinHome = Install-KotlinCompiler }
+  $env:KOTLIN_HOME = $kotlinHome
+  Write-Step "Packaging desktop with AMap and CarLink ..."
+  Invoke-External $Python @("-I", "-u", $MergeTool, "--keystore", $Keystore, "--output", $Apk)
+}
+
+function New-StandaloneApk([string]$Apk, [string]$Keystore) {
+  Write-Step "Packaging standalone desktop ..."
   $activityJar = Join-Path $PkgDir "activity.jar"
   if (Test-Path $activityJar) { Remove-Item $activityJar -Force }
   Invoke-KotlinCompile $activityJar
@@ -536,8 +548,6 @@ function New-Apk {
     "--manifest", (Join-Path $PSScriptRoot "AndroidManifest.xml"),
     "--min-sdk-version", $ApiLevel,
     "--target-sdk-version", "34",
-    "--version-code", "1",
-    "--version-name", "1.0",
     "-o", $baseApk,
     $resZip
   )
@@ -561,6 +571,11 @@ function New-Apk {
     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
       $archive, $hostSo, "lib/$Abi/libdeepal_host.so", [System.IO.Compression.CompressionLevel]::NoCompression
     )
+    if ($Abi -eq "arm64-v8a") {
+      [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+        $archive, (Join-Path $PkgDir "libddsc.so"), "lib/$Abi/libddsc.so", [System.IO.Compression.CompressionLevel]::NoCompression
+      )
+    }
     $resourcesDir = Join-Path $Root "resources"
     if (Test-Path $resourcesDir) {
       Add-DirectoryToZip $archive $resourcesDir "assets/resources"
@@ -574,16 +589,29 @@ function New-Apk {
   if (Test-Path $aligned) { Remove-Item $aligned -Force }
   Invoke-External $Zipalign @("-p", "-f", "4", $unaligned, $aligned)
 
-  $keystore = $env:KEYSTORE
-  if ([string]::IsNullOrEmpty($keystore)) {
-    $keystore = Join-Path $env:USERPROFILE ".android\debug.keystore"
-  }
-  if (-not (Test-Path $keystore)) {
+  $signed = Join-Path $PkgDir "signed.apk"
+  Write-Step "Signing APK ..."
+  Invoke-External $Apksigner @(
+    "sign",
+    "--ks", $Keystore,
+    "--ks-key-alias", "androiddebugkey",
+    "--ks-pass", "pass:android",
+    "--key-pass", "pass:android",
+    "--v4-signing-enabled", "false",
+    "--out", $signed,
+    $aligned
+  )
+  Invoke-External $Apksigner @("verify", "--verbose", $signed)
+  Move-Item -LiteralPath $signed -Destination $Apk -Force
+}
+
+function Initialize-Keystore([string]$Keystore) {
+  if (-not (Test-Path $Keystore)) {
     Write-Step "Generating Android debug keystore ..."
-    New-Item -ItemType Directory -Force -Path (Split-Path $keystore -Parent) | Out-Null
+    New-Item -ItemType Directory -Force -Path (Split-Path $Keystore -Parent) | Out-Null
     Invoke-External $Keytool @(
       "-genkeypair",
-      "-keystore", $keystore,
+      "-keystore", $Keystore,
       "-alias", "androiddebugkey",
       "-storepass", "android",
       "-keypass", "android",
@@ -593,25 +621,22 @@ function New-Apk {
       "-dname", "CN=Android Debug,O=Android,C=US"
     )
   }
-
-  $apk = Join-Path $OutDir "deepal-desktop.apk"
-  if (Test-Path $apk) { Remove-Item $apk -Force }
-  Write-Step "Signing APK ..."
-  Invoke-External $Apksigner @(
-    "sign",
-    "--ks", $keystore,
-    "--ks-key-alias", "androiddebugkey",
-    "--ks-pass", "pass:android",
-    "--key-pass", "pass:android",
-    "--v4-signing-enabled", "false",
-    "--out", $apk,
-    $aligned
-  )
-  Invoke-External $Apksigner @("verify", "--verbose", $apk)
-  Write-Step "APK: $apk"
 }
 
 try {
+  $MergeTool = Join-Path $Root "deepal-amap\merge.py"
+  $UseAmap = -not $NoAmap -and (Test-Path -LiteralPath $MergeTool -PathType Leaf)
+  if ($UseAmap) {
+    if ($Abi -ne "arm64-v8a") { Fail "AMap + CarLink requires arm64-v8a. Use --no-amap for other ABIs." }
+    $pythonCmd = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($null -eq $pythonCmd) { Fail "Python 3.10+ is required for AMap + CarLink. Use --no-amap for a standalone build." }
+    $Python = $pythonCmd.Source
+    Write-Step "Checking AMap, CarLink and SR inputs ..."
+    Invoke-External $Python @("-I", $MergeTool, "--check-inputs")
+  } else {
+    Write-Step "Building standalone desktop."
+  }
+
   $cmakeCmd = Get-Command cmake -ErrorAction SilentlyContinue
   if ($null -eq $cmakeCmd) { Fail "CMake 4.0 or newer is required in PATH." }
   $Cmake = $cmakeCmd.Source
@@ -670,8 +695,21 @@ try {
     Write-Step "Android dependencies are already present: $DepsPrefix"
   }
   Build-App
-  New-Apk
-  Write-Host "[OK] Android build finished: $(Join-Path $OutDir 'deepal-desktop.apk')"
+  Copy-NativeLibraries
+  $keystore = $env:KEYSTORE
+  if ([string]::IsNullOrEmpty($keystore)) {
+    $keystore = Join-Path $env:USERPROFILE ".android\debug.keystore"
+  }
+  Initialize-Keystore $keystore
+  New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+  if ($UseAmap) {
+    $apk = Join-Path $OutDir "deepal-desktop-amap.apk"
+    New-AmapApk $apk $keystore
+  } else {
+    $apk = Join-Path $OutDir "deepal-desktop.apk"
+    New-StandaloneApk $apk $keystore
+  }
+  Write-Host "[OK] Android build finished: $apk"
 } catch {
   Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
   exit 1
