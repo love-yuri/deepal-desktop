@@ -50,6 +50,7 @@ private const val kAmapReadyWaits = 80      // 超时后撤下托管状态，按
 /** 只有合并包主进程需要在桌面首帧之后启动地图模块。 */
 internal interface HostedMapStartup {
     fun startMap()
+    fun pinNavigation()
     fun observeRoute(): AutoCloseable
 }
 

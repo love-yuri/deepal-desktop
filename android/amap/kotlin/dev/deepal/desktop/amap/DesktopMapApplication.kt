@@ -14,6 +14,13 @@ import dev.deepal.desktop.shell.HostedMapStartup
 internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
     private var pending = false
 
+    init {
+        runCatching { HostedAjx.install() }
+            .onFailure { Log.e("DesktopMapApp", "未能关闭 AJX 自动更新", it) }
+    }
+
+    override fun pinNavigation() = HostedAjx.pinNavigation()
+
     override fun observeRoute(): AutoCloseable = GuideRouteObserver()
 
     override fun onCreate() {

@@ -210,6 +210,7 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
     fun attach() {
         attached = true
         laneCamera.attach()
+        (activity.application as? HostedMapStartup)?.pinNavigation()
         if (routeObserver == null) {
             routeObserver = runCatching { (activity.application as? HostedMapStartup)?.observeRoute() }
                 .onFailure { Log.w(kNaviTag, "高德路线观察不可用", it) }.getOrNull()
@@ -276,6 +277,7 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
         val inNavi = top.contains(kCarNaviPage)
         if (inNavi != navigating) {
             navigating = inNavi
+            if (inNavi) (activity.application as? HostedMapStartup)?.pinNavigation()
             // 导航控件会间接持有整个页面和车道级图层；退出就释放，下一次从新页面查找。
             views.clear()
             missingUntil.clear()
