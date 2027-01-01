@@ -187,7 +187,7 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
   };
   events().append(vehicle().turn_left.bind(watch_turn(turn_left_, turn_left_hold_)));
   events().append(vehicle().turn_right.bind(watch_turn(turn_right_, turn_right_hold_)));
-  // 右侧图标保持 88×88 触控区，可见底色只比 42×42 图标外扩 7（原型悬停、原生按下）。
+  // 右侧图标保持 88×88 触控区，按下时底色比 42×42 图标向外扩展 7。
   constexpr float kIconFeedbackRadius = 28.f;
   constexpr float kIconFeedbackInset = 16.f;
   auto range_status = dsl::VBox(4).min_width(144).flex(0).vcenter()(
@@ -211,7 +211,7 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
   const auto network = links.generation.map([](const int value) {
     return value > 0 ? std::format("{}G", value) : std::string("—");
   });
-  // design/icons.js 的 signal 使用 24 单位视口，四根信号柱从 6 递增至 19。
+  // 信号图标使用 24 单位视口，四根信号柱从 6 递增至 19。
   constexpr float unit = 40.f / 24.f;
   const auto bar = [this, &links](const int index, const float height) {
     const auto fill = combine(links.bars, appearance().dark, [index](const int bars, const bool dark) {
@@ -236,59 +236,112 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
       label(outside, 32).font(desktop_font(32, false, true)).min_width(70)
     )
   );
-  dsl::HBox(36).padding(Insets(44, 0, 40, 0))(
-    dsl::HBox(28).flex(0)(
-      tap([] { shell().open(Sheet::Profile); }, icon("profile", 56).center()).fixed_size(88, 88).vcenter(),
-      dsl::HBox(4).flex(0)(gear(Gear::Park), gear(Gear::Reverse), gear(Gear::Neutral), gear(Gear::Drive))
-        .margin(Insets(-16, 0, 0, 0)),
-      std::move(range_status),
+  dsl::HBox(36)
+    .padding(Insets(44, 0, 40, 0))(
+      dsl::HBox(28).flex(0)(
+        tap(
+          [] {
+            shell().open(Sheet::Profile);
+          },
+          icon("profile", 56).center()
+        )
+          .fixed_size(88, 88)
+          .vcenter(),
+        dsl::HBox(4)
+          .flex(0)(gear(Gear::Park), gear(Gear::Reverse), gear(Gear::Neutral), gear(Gear::Drive))
+          .margin(Insets(-16, 0, 0, 0)),
+        tap(
+          [] {
+            shell().open(Sheet::Energy);
+          },
+          std::move(range_status),
+          24.f
+        )
+          .min_width(144)
+          .height(88)
+          .flex(0)
+          .vcenter(),
 #ifdef _WIN32
-      // Windows 预览点按大灯循环演示转向灯与智驾；车机上大灯只是状态图标。
-      tap([this] { preview_next(); }, dsl::Image().source(lamp)).fixed_size(48, 48).vcenter(),
+        // Windows 预览点按大灯循环演示转向灯与智驾；车机上大灯只是状态图标。
+        tap(
+          [this] {
+            preview_next();
+          },
+          dsl::Image().source(lamp)
+        )
+          .fixed_size(48, 48)
+          .vcenter(),
 #else
-      dsl::Image().source(lamp).fixed_size(48, 48).vcenter(),
+        dsl::Image().source(lamp).fixed_size(48, 48).vcenter(),
 #endif
-      // 车辆状态指示按优先级依次排列：点亮才显示、不占位；后续新增的指示继续往后追加。
-      dsl::HBox(6).flex(0).vcenter().visible(turn_left_ || turn_right_)(
-        icon("turnLeft", 36, 0xff008463u, 0xff56e5acu).visible(turn_left_),
-        icon("turnRight", 36, 0xff008463u, 0xff56e5acu).visible(turn_right_)
+        // 车辆状态指示按优先级依次排列：点亮才显示、不占位；后续新增的指示继续往后追加。
+        dsl::HBox(6).flex(0).vcenter().visible(turn_left_ || turn_right_)(
+          icon("turnLeft", 36, 0xff008463u, 0xff56e5acu).visible(turn_left_),
+          icon("turnRight", 36, 0xff008463u, 0xff56e5acu).visible(turn_right_)
+        ),
+        dsl::Border()
+          .fixed_size(132, 48)
+          .radius(24)
+          .background(drive_pill)
+          .vcenter()
+          .visible(show_drive)(dsl::HBox(8).center()(
+            dsl::Image().source(drive_icon).fixed_size(30, 30).vcenter(),
+            label_colored(drive_label, 24, drive_ink, true)
+              .font(desktop_font(24, true, false))
+              .vcenter()
+          ))
       ),
-      dsl::Border().fixed_size(132, 48).radius(24).background(drive_pill).vcenter().visible(show_drive)(
-        dsl::HBox(8).center()(
-          dsl::Image().source(drive_icon).fixed_size(30, 30).vcenter(),
-          label_colored(drive_label, 24, drive_ink, true).font(desktop_font(24, true, false)).vcenter()
-        )
-      )
-    ),
-    dsl::VBox(),
-    dsl::HBox(20).flex(0)(
-      dsl::Image().source(combine(links.recording, appearance().dark, [](const int recording, const bool dark) {
-        if (recording == 1) {
-          return image(dark ? "icons/cameraDark" : "icons/camera");
-        }
-        return image("icons/camera", dark ? style::kSecondaryDark : style::kSecondary);
-      })).fixed_size(42, 42).vcenter(),
-      dsl::HBox(9).flex(0)(
-        label(network, 24, style::kInk, style::kInkDark, true).font(desktop_font(24, true, true)).min_width(30),
-        dsl::HBox(2 * unit).fixed_size(40, 40).vcenter().padding(Insets(unit, 0, unit, 3 * unit))(
-          bar(1, 6), bar(2, 10), bar(3, 14), bar(4, 19)
-        )
-      ),
-      tap([] { shell().open(Sheet::Wifi); },
+      dsl::VBox(),
+      dsl::HBox(20).flex(0)(
+        dsl::Image()
+          .source(combine(
+            links.recording,
+            appearance().dark,
+            [](const int recording, const bool dark) {
+              if (recording == 1) {
+                return image(dark ? "icons/cameraDark" : "icons/camera");
+              }
+              return image("icons/camera", dark ? style::kSecondaryDark : style::kSecondary);
+            }
+          ))
+          .fixed_size(42, 42)
+          .vcenter(),
+        dsl::HBox(9).flex(0)(
+          label(network, 24, style::kInk, style::kInkDark, true)
+            .font(desktop_font(24, true, true))
+            .min_width(30),
+          dsl::HBox(2 * unit).fixed_size(40, 40).vcenter().padding(Insets(unit, 0, unit, 3 * unit))(
+            bar(1, 6), bar(2, 10), bar(3, 14), bar(4, 19)
+          )
+        ),
+        tap(
+          [] {
+            shell().open(Sheet::Wifi);
+          },
           symbol("wifi").opacity(connection_opacity(links.wifi)).center(),
           kIconFeedbackRadius,
-          kIconFeedbackInset)
-        .fixed_size(88, 88).margin(Insets(-23, 0)).vcenter(),
-      symbol("bluetooth").opacity(connection_opacity(links.bluetooth)),
-      tap([] { shell().open(Sheet::Notifications); },
+          kIconFeedbackInset
+        )
+          .fixed_size(88, 88)
+          .margin(Insets(-23, 0))
+          .vcenter(),
+        symbol("bluetooth").opacity(connection_opacity(links.bluetooth)),
+        tap(
+          [] {
+            shell().open(Sheet::Notifications);
+          },
           symbol("bell").center(),
           kIconFeedbackRadius,
-          kIconFeedbackInset)
-        .fixed_size(88, 88).margin(Insets(-23, 0)).vcenter(),
-      dsl::Border().background(style::rule()).fixed_size(2, 36).vcenter(),
-      std::move(clock)
+          kIconFeedbackInset
+        )
+          .fixed_size(88, 88)
+          .margin(Insets(-23, 0))
+          .vcenter(),
+        dsl::Border().background(style::rule()).fixed_size(2, 36).vcenter(),
+        std::move(clock)
+      )
     )
-  ).mount(this);
+    .mount(this);
 }
 
 #ifdef _WIN32

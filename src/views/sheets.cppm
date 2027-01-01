@@ -11,6 +11,7 @@ import deepal.services.appearance;
 import deepal.views.climate_panel;
 import deepal.views.map_settings;
 import deepal.services.apps;
+import deepal.vehicle_control.vehicle_state;
 import deepal.views.wifi_panel;
 
 using namespace yuri::ui;
@@ -270,12 +271,47 @@ private:
 
 namespace deepal {
 
+/**
+ * 顶栏续航打开的只读面板。四个读数独立更新，未知电耗与有效负电耗分开处理。
+ * @return 电量与行程明细
+ */
+dsl::Create energy_panel() {
+  const auto &car = vehicle();
+  const auto row = [](const std::string_view name, const auto &value) {
+    return dsl::HBox().height(88).flex(0)(
+      label(name, 28, style::kSecondary, style::kSecondaryDark)
+        .content_align(Alignment::CenterLeft),
+      label(value, 32).content_align(Alignment::CenterRight).flex(0)
+    );
+  };
+  return dsl::VBox()
+    .visible(shell().sheet == Sheet::Energy)(
+      row("剩余电量", car.battery.map([](const int value) {
+        return value < 0 || value > 100 ? std::string("不可用") : std::format("{}%", value);
+      })),
+      row("剩余续航", car.range_km.map([](const int value) {
+        return value < 0 ? std::string("不可用") : std::format("{} km", value);
+      })),
+      row("自充电起里程", car.charge_km.map([](const float value) {
+        return std::isfinite(value) && value >= 0 ?
+                 std::format("{:.1f} km", value) :
+                 std::string("不可用");
+      })),
+      row("自充电起电耗", car.charge_consumption.map([](const float value) {
+        return std::isfinite(value) && value >= -20 ?
+                 std::format("{:.1f} kWh/100km", value) :
+                 std::string("不可用");
+      }))
+    )
+    .take();
+}
+
 ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = shell().sheet;
   const auto title = sheet.map([](const Sheet current) {
     constexpr std::string_view kNames[] = {
       "通知",     "驾驶员资料", "双区空调",     "媒体音量",          "蓝牙电话",
-      "全部应用", "Wi-Fi",      "高德地图设置", "退出手机高德账号？"
+      "全部应用", "Wi-Fi",      "高德地图设置", "退出手机高德账号？", "电量与行程"
     };
     return std::string(kNames[static_cast<int>(current)]);
   });
@@ -319,6 +355,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         message(Sheet::Profile, "驾驶员资料尚未接入"),
         message(Sheet::Phone, "请在全部应用中打开电话"),
         message(Sheet::Volume, "请使用车机音量键调节媒体音量"),
+        energy_panel(),
         climate_panel(),
         apps(),
         wifi(),
