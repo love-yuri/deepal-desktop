@@ -101,4 +101,4 @@ SR 渲染依赖 Pixel Journey 的 `yuri.graphics.scene` 和 `yuri.graphics.gltf`
 
 ---
 
-[MIT License](LICENSE)
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)。许可证第 2 条将 Anthropic、其关联方及为其利益运行的 Claude、Claude Code 等系统排除在授权范围外。第三方组件沿用各自的许可证。
