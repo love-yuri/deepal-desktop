@@ -48,6 +48,7 @@ private const val kGpsNormal = 2 // 高德 17.06 自由浏览模式，更新车�
 private const val kHomeZoom = 15f // 高德 17.06 首页首次定位的缩放级别
 private const val kLocateMillis = 650 // 定位按钮平移、缩放和回正共用一段地图动画
 private const val kFollowPixels = 4f // 车标偏离目标屏幕位置的阈值（像素）
+private const val kStationaryDriftPixels = 16f // 静止时忽略车标范围内的定位漂移
 private const val kOverlayButtonSize = 88 // 地图悬浮按钮边长（2560 设计像素）
 private const val kOverlayButtonMargin = 16 // 地图悬浮按钮到卡片边缘的边距
 private const val kHandleHeight = 88 // 桌面导航卡片顶部三点拖柄的完整触控高度
@@ -638,8 +639,11 @@ internal class HostedAmapChrome(
                 val screen = map.javaClass.getMethod("getP20ToScreenPoint", integer, integer)
                     .invoke(map, x, y) as? PointF ?: return
                 if (!screen.x.isFinite() || !screen.y.isFinite()) return
-                if (kotlin.math.abs(screen.x - targetX) <= kFollowPixels &&
-                    kotlin.math.abs(screen.y - targetY) <= kFollowPixels) return
+                val dx = screen.x - targetX
+                val dy = screen.y - targetY
+                if (kotlin.math.abs(dx) <= kFollowPixels && kotlin.math.abs(dy) <= kFollowPixels) return
+                // 回中数秒后网络定位可能稍有修正。始终对照屏幕锚点，实际位移仍可累积。
+                if (dx * dx + dy * dy <= kStationaryDriftPixels * kStationaryDriftPixels && !isLocationMoving()) return
                 map.javaClass.getMethod("setMapCenterScreen", integer, integer, integer, integer)
                     .invoke(map, x, y, targetX, targetY)
             } else {
@@ -731,6 +735,15 @@ internal class HostedAmapChrome(
         val tool = manager.javaClass.getMethod("getBundleService", Class::class.java).invoke(manager, toolClass)
         tool.javaClass.getMethod("getMapPointFromLatestLocation").invoke(tool)
     }.getOrNull()
+
+    /** 仅在小幅偏移时检查定位速度，行驶时沿用原来的跟随阈值。 */
+    private fun isLocationMoving(): Boolean = runCatching {
+        val service = Class.forName("com.amap.AppInterfaces").getMethod("getLocationService").invoke(null)
+        val fix = service.javaClass.getMethod("getLatestLocation").invoke(service) ?: return false
+        val speed = fix.javaClass.getMethod("getSpeed").invoke(fix) as Float
+        val kmh = fix.javaClass.getMethod("isSpeedKmh").invoke(fix) == true
+        speed.isFinite() && (if (kmh) speed / 3.6f else speed) >= 0.5f
+    }.getOrDefault(false)
 
     /** 把首页服务面板切到收起状态，让高德按"地图在前台"刷新控件位置与搜索栏状态。 */
     private fun collapsePanel() {
