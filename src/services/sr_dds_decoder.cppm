@@ -205,9 +205,13 @@ void polyline(Span data, Decoded &out, bool track, LineIndex &index) {
         m.width = .4f;
         break;
       case 12:
+        m.kind = Mark::guardrail;
+        m.ink = Ink::grey;
+        m.width = .08f;
+        break;
       case 13:
       case 14:
-        m.kind = Mark::curb;
+        m.kind = type == 13 ? Mark::curb : Mark::wall;
         m.ink = Ink::grey;
         m.width = .19f;
         break;

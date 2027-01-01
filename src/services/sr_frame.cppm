@@ -93,7 +93,9 @@ enum class Mark : std::uint8_t {
   path,
   double_dashed,
   dashed_solid,
-  solid_dashed
+  solid_dashed,
+  guardrail,
+  wall
 };
 
 enum class Ink : std::uint8_t { white, yellow, blue, red, grey, green, white_yellow };

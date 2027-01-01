@@ -36,7 +36,9 @@ inline SceneFrame queue_scene(const Time t) {
         4.5f }
     );
   }
-  f.markings.push_back({ Mark::curb, Ink::grey, .19f, { { -2.18f, 0, 38 }, { -2.18f, 0, -31 } } });
+  f.markings.push_back(
+    { Mark::guardrail, Ink::grey, .08f, { { -2.18f, 0, 38 }, { -2.18f, 0, -26 }, { -4, 0, -28 } } }
+  );
   const auto put =
     [&](
       const Kind kind,

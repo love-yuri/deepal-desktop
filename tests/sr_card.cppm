@@ -7,6 +7,7 @@ import deepal.views.vehicle;
 import deepal.views.sr_framing;
 import deepal.views.sr_camera;
 import deepal.views.sr_scene;
+import deepal.views.sr_road;
 import deepal.views.status_bar;
 import deepal.views.sheets;
 import deepal.app.shell_state;
@@ -85,6 +86,57 @@ bool has_valid_vehicles() {
          && side.targets[0].position->z == kOrigin && side.targets[0].length == 12
          && side.targets[0].width == 2.5f && side.targets[1].position->x == 3
          && side.targets[1].position->z == 0;
+}
+
+/**
+ * 从道路原报文检查护栏和车辆共用原点，坏点不能被横杆跨接。
+ * @return 道路边缘、护栏、路沿和墙的分类与三维提交均正确
+ */
+bool has_valid_boundaries() {
+  namespace sc = yuri::graphics::scene;
+  constexpr sr::Mark kTypes[] {
+    sr::Mark::solid, sr::Mark::guardrail, sr::Mark::curb, sr::Mark::wall
+  };
+  for (std::uint8_t type = 11; type <= 14; ++type) {
+    // 横向两段，第一段从左侧 2 米到 4 米，第二段从 8 米到 10 米。纵距均省略。
+    sr::Bytes road { 10, 50, 10, 48, 16, type };
+    for (const double left : { 2., 4., 8., 10. }) {
+      if (left == 8.) {
+        road.insert(road.end(), { 10, 0 }); // 空 PointM 断开两段
+      }
+      road.insert(road.end(), { 10, 9, 9 }); // PointM.pos_y 为小端 double
+      road.append_range(std::bit_cast<std::array<std::uint8_t, 8>>(left));
+    }
+    const auto data = sr::decode(
+      { .stream = sr::Stream::road, .encoding = sr::Encoding::protobuf, .body = std::move(road) }
+    );
+    const auto &marks = data.frame.markings;
+    if (marks.size() != 2 || !std::ranges::all_of(marks, [&](const sr::Marking &m) {
+          return m.kind == kTypes[type - 11] && m.points.size() == 2 && m.points[0].z == 1.385f;
+        })) {
+      return false;
+    }
+    sc::Frame frame;
+    sr::draw_road(frame, data.frame, false);
+    int beams = 0, posts = 0;
+    for (const auto &group : frame.groups) {
+      for (const auto &part : group.instances) {
+        if (part.axis_z.w != 1.385f) {
+          continue;
+        }
+        if (part.axis_x.w < -4 && part.axis_x.w > -8) {
+          return false;
+        }
+        beams += std::abs(part.axis_z.x) == 2;
+        posts += part.axis_y.y == 1;
+      }
+    }
+    const int expected = type == 12 ? 4 : 0;
+    if (beams != expected || posts != expected) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -329,6 +381,9 @@ int check_sr(const std::filesystem::path &directory) {
   }
   if (!has_valid_vehicles()) {
     return 12;
+  }
+  if (!has_valid_boundaries()) {
+    return 16;
   }
   std::filesystem::create_directories(directory);
   appearance().reduce_motion = true;

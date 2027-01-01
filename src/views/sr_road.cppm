@@ -24,6 +24,22 @@ class Builder {
   std::shared_ptr<sc::Mesh> solid_ = std::make_shared<sc::Mesh>();
   std::shared_ptr<sc::Mesh> path_ = std::make_shared<sc::Mesh>();
   static constexpr std::size_t budget = 240000;
+  std::size_t rail_parts_ = 0; // 护栏单独限额，不占用车道线的顶点预算
+
+  /**
+   * 构造横杆和立柱共用的单位方材，顶面和侧面分别着色。
+   * @return 以几何中心为原点的网格
+   */
+  static sc::MeshPtr rail_mesh();
+
+  /**
+   * 沿一段连续的实测折线放置横杆、主立柱和细栏杆。
+   * @param dest 接收实例的场景
+   * @param points 已分段去重的护栏脚点
+   * @param width 主立柱宽度，单位为米
+   * @param dark 是否使用夜间配色
+   */
+  void guardrail(sc::Frame &dest, std::span<const Point> points, float width, bool dark);
 
   static void quad(
     sc::Mesh &m,
@@ -62,8 +78,8 @@ class Builder {
     const Point xa = la * (width * .5f), xb = lb * (width * .5f);
     const auto ink = mark.ink == Ink::white_yellow && offset > 0 ? Ink::yellow : mark.ink;
     auto col = color(ink);
-    if (mark.kind == Mark::curb) {
-      const Point h { 0, .135f, 0 };
+    if (mark.kind == Mark::curb || mark.kind == Mark::wall) {
+      const Point h { 0, mark.kind == Mark::wall ? .9f : .135f, 0 };
       quad(*solid_, a - xa + h, a + xa + h, b + xb + h, b - xb + h, col);
       col.x *= .55f;
       col.y *= .55f;
@@ -118,8 +134,10 @@ class Builder {
                       || mark.kind == Mark::solid_dashed;
     const bool patterned = mark.kind == Mark::dashed || mark.kind == Mark::zebra || pair;
     const float period = mark.dash + mark.gap;
-    if (patterned
-        && (!(mark.dash >= .04f && mark.gap >= .04f && period <= 1000.f) || !std::isfinite(mark.phase))) {
+    if (
+      patterned
+      && (!(mark.dash >= .04f && mark.gap >= .04f && period <= 1000.f) || !std::isfinite(mark.phase))
+    ) {
       return;
     }
     float phase = patterned ? std::fmod(mark.phase, period) : 0;
@@ -259,22 +277,98 @@ public:
         crossing(mark);
         continue;
       }
-      piece.clear();
+      const auto flush = [&] {
+        if (mark.kind == Mark::guardrail) {
+          guardrail(dest, piece, mark.width, dark);
+        } else {
+          stroke(mark, piece);
+        }
+        piece.clear();
+      };
       for (auto pt : mark.points) {
         if (!valid(pt)) {
-          stroke(mark, piece);
-          piece.clear();
+          flush();
         } else if (piece.empty() || sc::length(pt - piece.back()) > .0001f) {
           piece.push_back(pt);
         }
       }
-      stroke(mark, piece);
+      flush();
     }
     dest.add(solid_);
     path_->transparent = true;
     dest.add(path_, {}, 10000);
   }
 };
+
+sc::MeshPtr Builder::rail_mesh() {
+  auto mesh = std::make_shared<sc::Mesh>();
+  constexpr Point a { -.5f, -.5f, -.5f }, b { .5f, -.5f, -.5f };
+  constexpr Point c { .5f, -.5f, .5f }, d { -.5f, -.5f, .5f }, up { 0, 1, 0 };
+  quad(*mesh, a + up, d + up, c + up, b + up, sc::rgba(0xffffff));
+  quad(*mesh, a, b, c, d, sc::rgba(0x62728d));
+  quad(*mesh, a, a + up, b + up, b, sc::rgba(0x90a0b8));
+  quad(*mesh, c, c + up, d + up, d, sc::rgba(0x90a0b8));
+  quad(*mesh, b, b + up, c + up, c, sc::rgba(0x71829e));
+  quad(*mesh, d, d + up, a + up, a, sc::rgba(0x71829e));
+  return mesh;
+}
+
+void Builder::guardrail(
+  sc::Frame &dest,
+  const std::span<const Point> points,
+  const float width,
+  const bool dark
+) {
+  constexpr std::size_t kMaxParts = 4096;
+  constexpr float kSpacing = .24f;
+  if (points.size() < 2 || !(width > 0 && width <= 1) || rail_parts_ >= kMaxParts) {
+    return;
+  }
+  static const auto kRail = rail_mesh();
+  const auto add =
+    [&](const Point center, const Point across, const float height, const Point along) {
+      if (rail_parts_ < kMaxParts) {
+        auto part = sc::Instance::basis(center, across, { 0, height, 0 }, along);
+        part.tint = sc::rgba(dark ? 0xb8cdea : 0xf1f7ff);
+        dest.add(kRail, part);
+        ++rail_parts_;
+      }
+    };
+  const auto post = [&](const Point base, const bool main) {
+    const float w = main ? width : width * .45f;
+    add(base + Point { 0, .5f, 0 }, { w, 0, 0 }, main ? 1.f : .64f, { 0, 0, w });
+    if (main) {
+      add(base + Point { 0, .035f, 0 }, { .18f, 0, 0 }, .07f, { 0, 0, .18f });
+    }
+  };
+  // 沿整条折线累计间距，避免密集采样时每个测点都生成一根立柱。
+  post(points.front(), true);
+  float next = kSpacing;
+  unsigned index = 1;
+  for (std::size_t i = 1; i < points.size() && rail_parts_ < kMaxParts; ++i) {
+    const auto a = points[i - 1], b = points[i], axis = b - a;
+    const auto len = sc::length(axis);
+    const auto side = lateral(axis) * width;
+    for (const float y : { .18f, .82f }) {
+      add((a + b) * .5f + Point { 0, y, 0 }, side, .065f, axis);
+    }
+    while (next < len && rail_parts_ < kMaxParts) {
+      const auto base = a + axis * (next / len);
+      const bool main = index % 10 == 0;
+      // 远处只保留主柱，细杆投影不足一像素时容易闪烁。
+      if (
+        (main || sc::length(base - dest.camera.eye) < 38.f)
+        && (i + 1 < points.size() || len - next > width)
+      ) {
+        post(base, main);
+      }
+      ++index;
+      next += kSpacing;
+    }
+    next -= len;
+  }
+  post(points.back(), true);
+}
 
 } // namespace deepal::sr::road
 
