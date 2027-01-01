@@ -8,6 +8,7 @@ internal class DriveBundle {
         const val kName = "amap_bundle_drive"
         const val kPage = "path://$kName/src/car/trip_navi_page/"
         val scripts = mapOf(
+            "Utils/TripNaviMapUtil.js" to "static beginBrowse(",
             "Utils/TripNaviViewSizeConfigUtil.js" to "static getHeaderLeft(",
             "Utils/TripNaviWidgetVisibleUtil.js" to "moreBtn:!1,tmcLightBar:!1,ipSkin:!1",
             "Components/navi_pro_view/slide/bottom/eta/TripNaviBottomBarEta.jsx.js" to "deepal.desktop.energy",

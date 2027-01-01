@@ -51,7 +51,7 @@ private const val kAmapReadyWaits = 80      // 超时后撤下托管状态，按
 internal interface HostedMapStartup {
     fun startMap()
     fun pinNavigation()
-    fun observeRoute(): AutoCloseable
+    fun observeNavigation(): AutoCloseable
 }
 
 /**

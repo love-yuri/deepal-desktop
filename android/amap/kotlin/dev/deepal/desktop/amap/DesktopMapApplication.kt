@@ -21,7 +21,15 @@ internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
 
     override fun pinNavigation() = HostedAjx.pinNavigation()
 
-    override fun observeRoute(): AutoCloseable = GuideRouteObserver()
+    override fun observeNavigation(): AutoCloseable {
+        val route = GuideRouteObserver()
+        val zoom = runCatching { FollowZoom() }
+            .onFailure { Log.w("DesktopMapApp", "跟车缩放监听不可用", it) }.getOrNull()
+        return AutoCloseable {
+            zoom?.close()
+            route.close()
+        }
+    }
 
     override fun onCreate() {
         pending = true

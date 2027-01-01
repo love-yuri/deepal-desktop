@@ -187,7 +187,7 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
 
     private val main = Handler(Looper.getMainLooper())
     private val laneCamera = HostedLaneCamera(activity)
-    private var routeObserver: AutoCloseable? = null
+    private var navigationObserver: AutoCloseable? = null
     private var attached = false // 已接管托管 Activity
     private var navigating = false // 栈顶是高德导航页
     private var pending: Triple<Double, Double, String>? = null // 等待发起的导航（终点经纬度与名称）
@@ -211,9 +211,9 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
         attached = true
         laneCamera.attach()
         (activity.application as? HostedMapStartup)?.pinNavigation()
-        if (routeObserver == null) {
-            routeObserver = runCatching { (activity.application as? HostedMapStartup)?.observeRoute() }
-                .onFailure { Log.w(kNaviTag, "高德路线观察不可用", it) }.getOrNull()
+        if (navigationObserver == null) {
+            navigationObserver = runCatching { (activity.application as? HostedMapStartup)?.observeNavigation() }
+                .onFailure { Log.w(kNaviTag, "高德导航监听不可用", it) }.getOrNull()
         }
         main.removeCallbacks(poll)
         main.postDelayed(poll, kPollMillis)
@@ -223,8 +223,8 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
     fun detach() {
         attached = false
         laneCamera.detach()
-        routeObserver?.close()
-        routeObserver = null
+        navigationObserver?.close()
+        navigationObserver = null
         main.removeCallbacksAndMessages(null)
         pending = null
         navigating = false
