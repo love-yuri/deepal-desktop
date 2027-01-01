@@ -14,7 +14,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 
 /**
  * 高德的 3D 车头朝上模式仍会提前向弯心转动相机。车道级独立读取 LaneVisionConfig，
- * 因此只在桌面副本里取消预转，保留引擎按车向旋转地图和动态调整缩放、俯仰的能力。
+ * 因此只在桌面副本里取消预转和横向偏移，保留引擎按车向旋转地图和动态调整缩放、俯仰的能力。
  */
 internal class HostedLaneCamera(context: Context) {
     private companion object {
@@ -106,7 +106,10 @@ internal class HostedLaneCamera(context: Context) {
             if (key.startsWith("bike_")) continue
             when (val value = profile.get(key)) {
                 is JSONObject -> alignCamera(value)
-                is Number -> if (key == "maxCurveAngle" || key == "cameraMoveAngle") profile.put(key, 0)
+                // 接近路口时引擎还会按 centerRatioMax 横移投影中心，与弯道预转相互独立。
+                is Number -> when (key) {
+                    "maxCurveAngle", "cameraMoveAngle", "centerRatioMax" -> profile.put(key, 0)
+                }
             }
         }
     }
