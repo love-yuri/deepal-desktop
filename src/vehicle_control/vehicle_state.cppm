@@ -48,31 +48,21 @@ namespace deepal {
 
 std::string_view gear_label(const Gear gear) {
   switch (gear) {
-    case Gear::Park:
-      return "P";
-    case Gear::Reverse:
-      return "R";
-    case Gear::Neutral:
-      return "N";
-    case Gear::Drive:
-      return "D";
-    default:
-      return "";
+    case Gear::Park: return "P";
+    case Gear::Reverse: return "R";
+    case Gear::Neutral: return "N";
+    case Gear::Drive: return "D";
+    default: return "";
   }
 }
 
 Gear gear_from_code(const int code) {
   switch (code) {
-    case 4:
-      return Gear::Park;
-    case 2:
-      return Gear::Reverse;
-    case 1:
-      return Gear::Neutral;
-    case 8:
-      return Gear::Drive;
-    default:
-      return Gear::Unknown;
+    case 4: return Gear::Park;
+    case 2: return Gear::Reverse;
+    case 1: return Gear::Neutral;
+    case 8: return Gear::Drive;
+    default: return Gear::Unknown;
   }
 }
 

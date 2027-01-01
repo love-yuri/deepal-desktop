@@ -70,9 +70,9 @@ private:
   /** 切换到下一组演示：无指示、仅智驾、左转闪烁且智驾激活、仅智驾、双闪。 */
   void preview_next();
 
-  int preview_stage_ = 0;                  // 当前演示组
-  bool preview_lit_ = false;               // 模拟仪表闪烁的点亮半周
-  Scheduler::Handle preview_blink_;        // 模拟仪表状态码的周期跳变
+  int preview_stage_ = 0;           // 当前演示组
+  bool preview_lit_ = false;        // 模拟仪表闪烁的点亮半周
+  Scheduler::Handle preview_blink_; // 模拟仪表状态码的周期跳变
 #endif
 };
 
@@ -80,9 +80,11 @@ private:
 
 namespace deepal {
 
-StatusBar::StatusBar(Widget *parent) : Widget(parent)
+StatusBar::StatusBar(Widget *parent) :
+  Widget(parent)
 #ifdef __ANDROID__
-  , time_(local_time())
+  ,
+  time_(local_time())
 #endif
 {
 #ifdef __ANDROID__
@@ -102,7 +104,8 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
     return std::clamp(battery, 0, 100) / 100.f;
   });
   // 选中挡位用专属语义色和胶囊底，未选中保持次文字色；不只用颜色区分状态。
-  const auto gear_tone = [](const Gear gear) -> std::pair<yuri::graphics::Color, yuri::graphics::Color> {
+  const auto gear_tone =
+    [](const Gear gear) -> std::pair<yuri::graphics::Color, yuri::graphics::Color> {
     if (gear == Gear::Park) {
       return std::pair { 0xffa61e33u, 0xffff7187u }; // 驻车：红，日间 6.13:1 / 夜间 6.81:1
     }
@@ -112,25 +115,27 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
     if (gear == Gear::Neutral) {
       return std::pair { 0xff104ea6u, 0xff9bceffu }; // 空挡：蓝，6.58:1 / 10.83:1
     }
-    return std::pair { 0xff005e3eu, 0xff56e5acu };   // 前进：绿，6.56:1 / 11.29:1
+    return std::pair { 0xff005e3eu, 0xff56e5acu }; // 前进：绿，6.56:1 / 11.29:1
   };
   const auto gear = [&gear_tone, &car](const Gear name) {
     const auto [day, night] = gear_tone(name);
     const auto selected = car.gear.map([name](const Gear value) {
       return value == name;
     });
-    const auto ink = combine(car.gear, appearance().dark, [name, day, night](const Gear value, const bool dark) {
-      if (value == name) {
-        return dark ? night : day;
-      }
-      return dark ? style::kSecondaryDark : style::kSecondary;
-    });
-    const auto pill = combine(car.gear, appearance().dark, [name, day, night](const Gear value, const bool dark) {
-      if (value != name) {
-        return static_cast<yuri::graphics::Color>(0);
-      }
-      return yuri::graphics::with_alpha(dark ? night : day, dark ? 0x29 : 0x1f);
-    });
+    const auto ink =
+      combine(car.gear, appearance().dark, [name, day, night](const Gear value, const bool dark) {
+        if (value == name) {
+          return dark ? night : day;
+        }
+        return dark ? style::kSecondaryDark : style::kSecondary;
+      });
+    const auto pill =
+      combine(car.gear, appearance().dark, [name, day, night](const Gear value, const bool dark) {
+        if (value != name) {
+          return static_cast<yuri::graphics::Color>(0);
+        }
+        return yuri::graphics::with_alpha(dark ? night : day, dark ? 0x29 : 0x1f);
+      });
     return dsl::Layers().fixed_size(50, 64).flex(0).vcenter()(
       dsl::Border().background(pill).radius(18).fixed_size(50, 56).center().visible(selected),
       label_colored(gear_label(name), 36, ink, true).visible(selected),
@@ -138,19 +143,27 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
     );
   };
   const auto lamp = combine(car.lamps, appearance().dark, [](const int lamps, const bool dark) {
-    const auto color = lamps == 1 ? (dark ? 0xff56e5acu : 0xff008463u) : (dark ? 0xffc6d1dfu : 0xff475364u);
+    const auto color =
+      lamps == 1 ? (dark ? 0xff56e5acu : 0xff008463u) : (dark ? 0xffc6d1dfu : 0xff475364u);
     return image("icons/lamps", lamps < 0 ? color & 0x66ffffffu : color);
   });
   const auto drive_badge = combine(
     drive_assist().smart_mode,
-    combine(drive_assist().smart_tone, appearance().dark, [](const int tone, const bool dark) {
-      return std::pair { tone, dark };
-    }),
+    combine(
+      drive_assist().smart_tone,
+      appearance().dark,
+      [](const int tone, const bool dark) {
+        return std::pair { tone, dark };
+      }
+    ),
     [](const int mode, const std::pair<int, bool> &state) {
       const auto [tone, dark] = state;
       if (mode >= 1 && mode <= 3 && tone >= 1 && tone <= 2) {
-        const auto ink = tone == 2 ? (dark ? 0xffffb454u : 0xff8c4500u) : (dark ? 0xff56e5acu : 0xff005e3eu);
-        const auto label = mode == 1 ? std::string("ACC") : mode == 2 ? std::string("IACC") : std::string("NCA");
+        const auto ink =
+          tone == 2 ? (dark ? 0xffffb454u : 0xff8c4500u) : (dark ? 0xff56e5acu : 0xff005e3eu);
+        const auto label = mode == 1 ? std::string("ACC") :
+                           mode == 2 ? std::string("IACC") :
+                                       std::string("NCA");
         return DriveBadgeStyle { label, ink, yuri::graphics::with_alpha(ink, dark ? 0x29 : 0x1f) };
       }
       return DriveBadgeStyle {};
@@ -159,9 +172,15 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
   const auto show_drive = drive_badge.map([](const DriveBadgeStyle &badge) {
     return !badge.label.empty();
   });
-  const auto drive_label = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.label; });
-  const auto drive_ink = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.ink; });
-  const auto drive_pill = drive_badge.map([](const DriveBadgeStyle &badge) { return badge.pill; });
+  const auto drive_label = drive_badge.map([](const DriveBadgeStyle &badge) {
+    return badge.label;
+  });
+  const auto drive_ink = drive_badge.map([](const DriveBadgeStyle &badge) {
+    return badge.ink;
+  });
+  const auto drive_pill = drive_badge.map([](const DriveBadgeStyle &badge) {
+    return badge.pill;
+  });
   const auto drive_icon = drive_badge.map([](const DriveBadgeStyle &badge) {
     return image("icons/driveAssist", badge.ink);
   });
@@ -194,7 +213,8 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
     dsl::HBox(10).hcenter().height(40).flex(0)(
       icon("engine", 32, style::kSecondary, style::kSecondaryDark).vcenter(),
       dsl::HBox(6).flex(0)(
-        label(range, style::kBody, style::kInk, style::kInkDark, true).font(desktop_font(style::kBody, true, true)),
+        label(range, style::kBody, style::kInk, style::kInkDark, true)
+          .font(desktop_font(style::kBody, true, true)),
         label("km", 24, style::kSecondary, style::kSecondaryDark).margin(Insets(0, 6, 0, 0))
       )
     ),
@@ -214,18 +234,32 @@ StatusBar::StatusBar(Widget *parent) : Widget(parent)
   // 信号图标使用 24 单位视口，四根信号柱从 6 递增至 19。
   constexpr float unit = 40.f / 24.f;
   const auto bar = [this, &links](const int index, const float height) {
-    const auto fill = combine(links.bars, appearance().dark, [index](const int bars, const bool dark) {
-      const auto ink = dark ? style::kInkDark : style::kInk;
-      return bars >= index ? ink : ink & 0x66ffffffu;
-    });
-    return dsl::Border().background(fill).fixed_size(4 * unit, height * unit).valignment(layout::VerticalAlignment::Bottom);
+    const auto fill =
+      combine(links.bars, appearance().dark, [index](const int bars, const bool dark) {
+        const auto ink = dark ? style::kInkDark : style::kInk;
+        return bars >= index ? ink : ink & 0x66ffffffu;
+      });
+    return dsl::Border()
+      .background(fill)
+      .fixed_size(4 * unit, height * unit)
+      .valignment(layout::VerticalAlignment::Bottom);
   };
   // 左侧是个人与车辆状态，右侧是记录仪、连接与时间天气；中间只留空白分组。
   auto clock = dsl::HBox(32).flex(0).vcenter()(
 #ifdef __ANDROID__
-    label(time_, 37.6f, style::kInk, style::kInkDark, true).font(desktop_font(37.6f, true, true)).fixed_size(120, 88).vcenter(),
+    label(time_, 37.6f, style::kInk, style::kInkDark, true)
+      .font(desktop_font(37.6f, true, true))
+      .fixed_size(120, 88)
+      .vcenter(),
 #else
-    tap([] { appearance().toggle_theme(); }, label(time_, 37.6f, style::kInk, style::kInkDark, true)).fixed_size(120, 88).vcenter(),
+    tap(
+      [] {
+        appearance().toggle_theme();
+      },
+      label(time_, 37.6f, style::kInk, style::kInkDark, true)
+    )
+      .fixed_size(120, 88)
+      .vcenter(),
 #endif
     dsl::HBox(14).flex(0)(
 #ifdef __ANDROID__

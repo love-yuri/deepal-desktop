@@ -523,8 +523,10 @@ void tips(Span data, Decoded &out, const Calibration &calibration) {
       });
     }
   });
-  if (out.limit_candidate && out.limit_status && calibration.limit_to_kmh
-      && out.limit_status == calibration.valid_limit_status) {
+  if (
+    out.limit_candidate && out.limit_status && calibration.limit_to_kmh
+    && out.limit_status == calibration.valid_limit_status
+  ) {
     const float limit = *out.limit_candidate * *calibration.limit_to_kmh;
     if (limit >= 1 && limit <= 400) {
       out.frame.limit_kmh = unsigned(std::lround(limit));

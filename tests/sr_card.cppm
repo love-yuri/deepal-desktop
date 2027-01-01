@@ -176,10 +176,10 @@ bool check_energy(const std::filesystem::path &directory) {
     }
     ui::advance(host);
     const auto image = ui::capture(host, dark ? 0xff121720 : 0xffe5ebf3);
-    if (!image
-        || !image->save_png(
-          (directory / (dark ? "energy-dark.png" : "energy-light.png")).string()
-        )) {
+    if (
+      !image
+      || !image->save_png((directory / (dark ? "energy-dark.png" : "energy-light.png")).string())
+    ) {
       return false;
     }
   }

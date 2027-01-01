@@ -45,8 +45,18 @@ enum class Channel : int {
 };
 enum class AppearanceKey : int { Flags = 1 };
 enum class VehicleKey : int {
-  Speed = 1, Gear = 2, CurrentGear = 3, RangeKm = 4, Battery = 5,
-  ChargeKm = 6, ChargeConsumption = 7, Lamps = 8, Outside = 9, TurnLeft = 10, TurnRight = 11, Brake = 12,
+  Speed = 1,
+  Gear = 2,
+  CurrentGear = 3,
+  RangeKm = 4,
+  Battery = 5,
+  ChargeKm = 6,
+  ChargeConsumption = 7,
+  Lamps = 8,
+  Outside = 9,
+  TurnLeft = 10,
+  TurnRight = 11,
+  Brake = 12,
 };
 enum class DriveAssistKey : int {
   AccWorkMode = 1,
@@ -219,14 +229,11 @@ void publish_int(const int channel, const int key, const int value) {
         case VehicleKey::Brake:
           vehicle().brake = value;
           break;
-        case VehicleKey::TurnLeft:
-          vehicle().turn_left = value;
-          break;
-        case VehicleKey::TurnRight:
-          vehicle().turn_right = value;
-          break;
+        case VehicleKey::TurnLeft: vehicle().turn_left = value; break;
+        case VehicleKey::TurnRight: vehicle().turn_right = value; break;
         case VehicleKey::Outside:
-          vehicle().outside = value == kOutsideUnknown ? std::optional<int> {} : std::optional<int> { value };
+          vehicle().outside =
+            value == kOutsideUnknown ? std::optional<int> {} : std::optional<int> { value };
           break;
         default:
           break;
