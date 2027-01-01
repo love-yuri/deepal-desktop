@@ -495,6 +495,8 @@ internal class HostedCard(
     /** 高德在独立的 Activity 中绘制，日夜仍以桌面配置为准。 */
     fun syncAppearance() {
         if (activity == null || closing) return
+        // Android 切日夜或调整字号时会重新填充 DisplayMetrics。先恢复托管密度再通知 AJX 排版。
+        density?.apply()
         val config = desktop.resources.configuration
         HostedNavi.syncAppearance(config, notifyPage = live)
         chrome?.onAppearanceChanged(Appearance.isDark(config))
