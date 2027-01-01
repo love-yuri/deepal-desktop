@@ -37,11 +37,21 @@ else()
   add_executable(${PROJECT_NAME} src/main.cpp)
 endif()
 
-# SR 预览场景和离屏验收仅用于 Windows，车机只使用实际感知数据。
 if(WIN32)
+  enable_language(RC)
+  target_sources(${PROJECT_NAME} PRIVATE windows/desktop.rc)
+  target_include_directories(${PROJECT_NAME} PRIVATE
+    "$<$<COMPILE_LANGUAGE:RC>:${CMAKE_CURRENT_SOURCE_DIR}/windows>"
+  )
+  set_source_files_properties(windows/desktop.rc PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/desktop.ico"
+  )
+  list(APPEND DEEPAL_CXX_MODULES windows/window_icon.cppm)
+
+  # SR 预览场景和离屏验收仅用于 Windows，车机只使用实际感知数据。
   list(APPEND DEEPAL_CXX_MODULES tests/sr_card.cppm)
   if(MSVC)
-    target_compile_options(${PROJECT_NAME} PRIVATE /EHsc)
+    target_compile_options(${PROJECT_NAME} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/EHsc>")
   endif()
 else()
   list(REMOVE_ITEM DEEPAL_CXX_MODULES "${CMAKE_CURRENT_SOURCE_DIR}/src/services/sr_preview.cppm")

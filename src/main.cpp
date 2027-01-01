@@ -2,6 +2,7 @@ import std;
 import yuri.application;
 #ifdef _WIN32
 import deepal.tests.sr_card;
+import deepal.windows.window_icon;
 #endif
 import deepal.app.services;
 import deepal.views.main_window;
@@ -20,6 +21,9 @@ int main() {
   yuri::Application::create(
     [](const yuri::Application &app) {
       deepal::MainWindow window;
+#ifdef _WIN32
+      deepal::set_window_icon(window.native_window().native_handle());
+#endif
       window.show();
       app.run();
     },
