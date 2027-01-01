@@ -2,6 +2,64 @@ package dev.deepal.desktop.vehicle
 
 import dev.deepal.desktop.hvac.L06Hvac
 
+/**
+ * SystemUI 的 CarClusterManagerImpl.getLimitValue 按大端子类型分发。
+ * 车机只在变化时推送，类型 4 的超速提醒与其它子类型不能覆盖已经收到的两项速度。
+ */
+internal class ClusterSpeeds {
+    private var limit = -1
+    private var normal: Boolean? = null
+    private var camera: Boolean? = null
+    private var cancelled = false
+    private var uncertain = false
+    var cruiseKph = -1
+        private set
+
+    /** -1 未收到仪表数据，0 明确不显示，正数为道路限速。 */
+    val limitKph: Int get() = when {
+        cancelled || uncertain -> 0
+        normal == true || camera == true -> limit
+        normal == false || camera == false -> 0
+        else -> limit
+    }
+
+    /**
+     * 区域 60 的每个事件只改变一个图标，与 SystemUI WarnLightUtils 按索引更新一致。
+     * 例如冷启动读到 48 只代表“不确定”图标熄灭，此时仍应显示 IVS 回报的限速。
+     */
+    fun icon(value: Int?) {
+        if (value == null) {
+            normal = null
+            camera = null
+            cancelled = false
+            uncertain = false
+            return
+        }
+        when (value) {
+            0, 1, 2 -> normal = value != 0
+            16, 17, 18 -> cancelled = value != 16
+            32, 33, 34 -> camera = value != 32
+            48, 49, 50 -> uncertain = value != 48
+        }
+    }
+
+    /** 通道断开时清空读数。短包和其它类型不改变已有值。 */
+    fun update(data: ByteArray?) {
+        if (data == null) {
+            limit = -1
+            cruiseKph = -1
+            return
+        }
+        if (data.size < 5) return
+        fun byte(i: Int) = data[i].toInt() and 0xff
+        fun word(i: Int) = (byte(i) shl 8) or byte(i + 1)
+        when (word(0)) {
+            0 -> limit = (byte(4) * 5).takeIf { it in 1..400 } ?: 0
+            1 -> if (data.size >= 6) cruiseKph = word(4).takeIf { it in 1..254 } ?: -1
+        }
+    }
+}
+
 /** C518 原厂信号的纯函数解码；不访问 Android 服务，可以在 JVM 里回归。 */
 internal object L06Signals {
     /** 按原厂顺序读出八项空调的界面值。 */

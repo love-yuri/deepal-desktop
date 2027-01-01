@@ -50,6 +50,9 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private var currentGear = -1
     private var turnLeft = -1 // 顶栏转向灯：-1 未知，0 关闭，1 点亮
     private var turnRight = -1
+    private var brakeSwitch: Int? = null
+    private var brakeControl: Int? = null
+    private var publishedBrake = -1
     private var accLight: Int? = null // 仪表 ACC 指示灯原值，null 未知
     private var iaccLight: Int? = null // 仪表 IACC 指示灯原值
     private var ncaLight: Int? = null // 仪表 NCA 指示灯原值
@@ -57,6 +60,9 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private var publishedTurnRight = -1
     private var publishedSmartMode = -1
     private var publishedSmartTone = 0
+    private val clusterSpeeds = ClusterSpeeds()
+    private var publishedLimit = -1
+    private var publishedCruise = -1
     private var poll: Task? = null
     @Volatile var started = true
 
@@ -135,6 +141,23 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
 
     private fun publishCluster(force: Boolean = false) {
         if (!started) return
+        if (force || publishedLimit != clusterSpeeds.limitKph) {
+            publishedLimit = clusterSpeeds.limitKph
+            Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.SPEED_LIMIT_KPH, publishedLimit)
+        }
+        if (force || publishedCruise != clusterSpeeds.cruiseKph) {
+            publishedCruise = clusterSpeeds.cruiseKph
+            Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.CRUISE_KPH, publishedCruise)
+        }
+        val brake = when {
+            brakeSwitch == 1 || brakeControl == 1 || brakeControl == 101 -> 1
+            brakeSwitch == 0 || brakeControl == 0 -> 0
+            else -> -1
+        }
+        if (force || brake != publishedBrake) {
+            publishedBrake = brake
+            Native.publishInt(Channel.VEHICLE, VehicleKey.BRAKE, brake)
+        }
         if (force || turnLeft != publishedTurnLeft) {
             publishedTurnLeft = turnLeft
             Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_LEFT, turnLeft)
@@ -249,12 +272,25 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
                     ?.takeIf { it.isFinite() && it in -80f..90f }?.roundToInt()
                 publishPeriodic()
             }
+            VehicleIds.DRV_FUNCTION_INFO -> if (area == 6 || area == 0 && value == null) {
+                brakeSwitch = (value as? Number)?.toInt()
+                publishCluster()
+            }
+            VehicleIds.DRIVE_COMMON_CTRL -> if (area == 2 || area == 0 && value == null) {
+                brakeControl = (value as? Number)?.toInt()
+                publishCluster()
+            }
+            VehicleIds.IVS_INFO_CHANNEL -> {
+                clusterSpeeds.update(value as? ByteArray)
+                Log.i(TAG, "IVS_INFO_CHANNEL 限速=${clusterSpeeds.limitKph} 巡航=${clusterSpeeds.cruiseKph}")
+                publishCluster()
+            }
             VehicleIds.CLUSTER_WARN_ICON_INFO -> onCluster(area, value)
             else -> assist(id, value)
         }
     }
 
-    /** 仪表警告图标：转向灯与 ACC/IACC/NCA 指示灯，其余区域不参与顶栏显示。 */
+    /** 仪表警告图标控制转向灯、智驾提示和数字限速的显示。 */
     private fun onCluster(area: Int, value: Any?) {
         when {
             value == null && area == 0 -> {
@@ -264,6 +300,11 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
                 accLight = null
                 iaccLight = null
                 ncaLight = null
+                clusterSpeeds.icon(null)
+            }
+            area == VehicleIds.CLUSTER_SPEED_LIMIT -> {
+                clusterSpeeds.icon(value as? Int)
+                Log.i(TAG, "仪表限速图标=$value 限速=${clusterSpeeds.limitKph}")
             }
             area == VehicleIds.CLUSTER_TURN_LEFT -> turnLeft = L06Signals.turnSignal(value) ?: -1
             area == VehicleIds.CLUSTER_TURN_RIGHT -> turnRight = L06Signals.turnSignal(value) ?: -1
@@ -316,6 +357,11 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private fun carIds(): Set<Int> = buildSet {
         add(VehicleIds.CLUSTER_SPEED)
         add(VehicleIds.CLUSTER_WARN_ICON_INFO)
+        if (Build.MODEL == "C518") {
+            add(VehicleIds.IVS_INFO_CHANNEL)
+            add(VehicleIds.DRV_FUNCTION_INFO)
+            add(VehicleIds.DRIVE_COMMON_CTRL)
+        }
         add(VehicleIds.CURRENT_GEAR)
         if (virtual == null) {
             add(VehicleIds.GEAR_SELECTION)
@@ -392,6 +438,8 @@ internal object VehicleService {
         for (key in 1..VehicleIds.driveAssist.size) Native.publishInt(Channel.DRIVE_ASSIST, key, -1)
         Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.SMART_MODE, -1)
         Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.SMART_TONE, 0)
+        Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.SPEED_LIMIT_KPH, -1)
+        Native.publishInt(Channel.DRIVE_ASSIST, DriveAssistKey.CRUISE_KPH, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.SPEED, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.GEAR, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.CURRENT_GEAR, -1)
@@ -403,5 +451,6 @@ internal object VehicleService {
         Native.publishInt(Channel.VEHICLE, VehicleKey.OUTSIDE, kOutsideUnknown)
         Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_LEFT, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_RIGHT, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.BRAKE, -1)
     }
 }

@@ -46,12 +46,22 @@ enum class Channel : int {
 enum class AppearanceKey : int { Flags = 1 };
 enum class VehicleKey : int {
   Speed = 1, Gear = 2, CurrentGear = 3, RangeKm = 4, Battery = 5,
-  ChargeKm = 6, ChargeConsumption = 7, Lamps = 8, Outside = 9, TurnLeft = 10, TurnRight = 11,
+  ChargeKm = 6, ChargeConsumption = 7, Lamps = 8, Outside = 9, TurnLeft = 10, TurnRight = 11, Brake = 12,
 };
 enum class DriveAssistKey : int {
-  AccWorkMode = 1, IaccWorkMode = 2, AccIacchwaMode = 3, AdsStatusInfo = 4, DriveAssistFeedback = 5,
-  CruiseIndicate = 6, TargetCruiseSpeed = 7, AdsAutoDriveState = 8, AdsNdaStatus = 9,
-  SmartMode = 10, SmartTone = 11,
+  AccWorkMode = 1,
+  IaccWorkMode = 2,
+  AccIacchwaMode = 3,
+  AdsStatusInfo = 4,
+  DriveAssistFeedback = 5,
+  CruiseIndicate = 6,
+  TargetCruiseSpeed = 7,
+  AdsAutoDriveState = 8,
+  AdsNdaStatus = 9,
+  SmartMode = 10,
+  SmartTone = 11,
+  SpeedLimitKph = 12,
+  CruiseKph = 13,
 };
 enum class HvacKey : int { Round = 1, Diagnostic = 2, ErrorTarget = 16, ErrorMessage = 17 };
 enum class MediaKey : int { Session = 1, Artwork = 2 };
@@ -206,6 +216,9 @@ void publish_int(const int channel, const int key, const int value) {
         case VehicleKey::Lamps:
           vehicle().lamps = value;
           break;
+        case VehicleKey::Brake:
+          vehicle().brake = value;
+          break;
         case VehicleKey::TurnLeft:
           vehicle().turn_left = value;
           break;
@@ -254,6 +267,8 @@ void publish_int(const int channel, const int key, const int value) {
         case DriveAssistKey::SmartTone:
           drive_assist().smart_tone = value;
           break;
+        case DriveAssistKey::SpeedLimitKph: drive_assist().speed_limit_kph = value; break;
+        case DriveAssistKey::CruiseKph: drive_assist().cruise_kph = value; break;
       }
       break;
     case Channel::Card:

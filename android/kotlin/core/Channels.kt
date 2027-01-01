@@ -34,9 +34,10 @@ internal object VehicleKey {
     const val OUTSIDE = 9
     const val TURN_LEFT = 10
     const val TURN_RIGHT = 11
+    const val BRAKE = 12
 }
 
-/** 智驾与巡航属性，前九项与原厂属性清单一一对应，后两项为仪表图标解码状态。 */
+/** 前九项与原厂属性清单一一对应，后续为仪表图标与 IVS 读数。 */
 internal object DriveAssistKey {
     const val ACC_WORK_MODE = 1
     const val IACC_WORK_MODE = 2
@@ -49,6 +50,8 @@ internal object DriveAssistKey {
     const val ADS_NDA_STATUS = 9
     const val SMART_MODE = 10
     const val SMART_TONE = 11
+    const val SPEED_LIMIT_KPH = 12
+    const val CRUISE_KPH = 13
 }
 
 internal object HvacKey {

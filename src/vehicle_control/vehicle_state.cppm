@@ -31,6 +31,7 @@ public:
   Property<float> charge_km { -1.f };                 // 自充电起里程，km
   Property<float> charge_consumption { -1000.f };     // 自充电起平均电耗，kWh/100km，允许负值，-1000 表示未上报
   Property<int> lamps { -1 };                         // 前大灯：1 开启，0 关闭，-1 未知
+  Property<int> brake { -1 }; // 制动灯，-1 表示没有有效读数
   Property<int> turn_left { -1 };                     // 左转向灯：1 开启，0 关闭，-1 未知
   Property<int> turn_right { -1 };                    // 右转向灯：1 开启，0 关闭，-1 未知
   Property<std::optional<int>> outside { std::nullopt }; // 车外摄氏温度，允许负值
@@ -89,6 +90,7 @@ VehicleStateService::VehicleStateService() {
   charge_consumption = 12.8f;
   gear = Gear::Park;
   lamps = 1;
+  brake = 0;
   turn_left = 0;
   turn_right = 0;
   outside = 26;

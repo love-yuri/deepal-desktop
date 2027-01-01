@@ -12,6 +12,10 @@ internal object VehicleIds {
     const val CLUSTER_SPEED = 557855977
     /** ID_IP_CLUSTER_WARN_ICON_INFO：仪表警告图标，按区域返回状态码，和 SystemUI ClusterView 同源。 */
     const val CLUSTER_WARN_ICON_INFO = 692073946
+    const val IVS_INFO_CHANNEL = 561002237 // 0x217036fd，原厂仪表的限速、巡航和超速提醒共用
+    const val CLUSTER_SPEED_LIMIT = 60 // 仪表图标区域，决定是否显示数字限速
+    const val DRV_FUNCTION_INFO = 692073669 // 区域 6 为制动开关
+    const val DRIVE_COMMON_CTRL = 692073677 // 区域 2 为行车制动
     const val CLUSTER_TURN_LEFT = 30 // 左转向灯：0 关闭，1 点亮
     const val CLUSTER_TURN_RIGHT = 31 // 右转向灯：0 关闭，1 点亮
     const val CLUSTER_ACC_LIGHT = 64 // ACC 指示灯状态码
@@ -57,6 +61,7 @@ internal object VehicleIds {
         ?: when (id) {
             CLUSTER_SPEED -> "IP_CLUSTER_SPEED"
             CLUSTER_WARN_ICON_INFO -> "IP_CLUSTER_WARN_ICON_INFO"
+            IVS_INFO_CHANNEL -> "IVS_INFO_CHANNEL"
             GEAR_SELECTION -> "GEAR_SELECTION"
             CURRENT_GEAR -> "CURRENT_GEAR"
             else -> "property#$id"

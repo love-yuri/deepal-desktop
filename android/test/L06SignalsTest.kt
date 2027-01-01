@@ -1,5 +1,6 @@
 package dev.deepal.desktop
 import dev.deepal.desktop.vehicle.L06Signals
+import dev.deepal.desktop.vehicle.ClusterSpeeds
 
 /** 纯 JVM 解码回归。断言区域独立、未知值不当成关闭或录像中。 */
 fun main() {
@@ -42,6 +43,57 @@ fun main() {
     check(L06Signals.smartDrive(17, null, null) == (0 to 0))
     check(L06Signals.smartDrive(null, null, 33) == (0 to 0))
     check(L06Signals.smartDrive(34, null, 18) == (3 to 1))
+
+    val ivs = ClusterSpeeds()
+    check(ivs.limitKph == -1 && ivs.cruiseKph == -1)
+    // C518 驻车实测报文。巡航、超速提醒、未知类型和截断的报文都不能冲掉道路限速。
+    ivs.icon(48)
+    ivs.update(byteArrayOf(0, 0, 0, 1, 6))
+    check(ivs.limitKph == 30)
+    ivs.icon(16)
+    ivs.icon(48)
+    check(ivs.limitKph == 30)
+    ivs.update(byteArrayOf(0, 1, 0, 2, 0, 75))
+    ivs.update(byteArrayOf(0, 4, 0, 1, 1))
+    ivs.update(byteArrayOf(1, 0, 0, 1, 20))
+    ivs.update(byteArrayOf(0, 0, 0, 1))
+    ivs.update(byteArrayOf(0, 1, 0, 2, 0))
+    check(ivs.limitKph == 30 && ivs.cruiseKph == 75)
+    ivs.icon(1)
+    ivs.icon(32)
+    ivs.icon(48)
+    check(ivs.limitKph == 30)
+    ivs.icon(33)
+    ivs.icon(0)
+    check(ivs.limitKph == 30)
+    ivs.icon(32)
+    check(ivs.limitKph == 0)
+    ivs.icon(2)
+    for (icon in listOf(17, 18, 49, 50)) {
+        ivs.icon(icon)
+        check(ivs.limitKph == 0 && ivs.cruiseKph == 75)
+    }
+    ivs.icon(16)
+    ivs.update(byteArrayOf(0, 0, 0, 1, 24))
+    check(ivs.limitKph == 0)
+    for (icon in listOf(48, 1, 2, 33, 34, -1)) {
+        ivs.icon(icon)
+        check(ivs.limitKph == 120)
+    }
+    ivs.update(byteArrayOf(0, 1, 0, 2, 0, -56))
+    check(ivs.cruiseKph == 200 && ivs.limitKph == 120)
+    ivs.update(byteArrayOf(0, 1, 0, 2, 1, 30))
+    check(ivs.cruiseKph == -1 && ivs.limitKph == 120)
+    ivs.update(byteArrayOf(0, 0, 0, 1, -1))
+    check(ivs.limitKph == 0)
+    ivs.update(byteArrayOf(0, 0, 0, 1, 0))
+    check(ivs.limitKph == 0)
+    ivs.update(null)
+    ivs.icon(null)
+    check(ivs.limitKph == -1 && ivs.cruiseKph == -1)
+    ivs.update(byteArrayOf(0, 0, 0, 1, 8))
+    ivs.icon(48)
+    check(ivs.limitKph == 40)
 
     check(L06Signals.chargeKm(12345) == 12.3f && L06Signals.chargeKm(0) == 0f)
     check(L06Signals.chargeKm(-1) == null && L06Signals.chargeKm(null) == null)
