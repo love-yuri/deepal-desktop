@@ -237,11 +237,11 @@ inline auto panel_entry(
 /** 圆形图标按钮：可见底片小于触控范围，用于浮层关闭和设置页返回。 */
 inline auto circle_button(std::string_view symbol, std::function<void()> click) {
   return tap(
-    std::move(click),
-    dsl::Border().fixed_size(72, 72).center().radius(36).background(style::fill())(
-      icon(symbol, 38, style::kInk, style::kInkDark).center()
-    ),
-    44.f
+           std::move(click),
+           dsl::Border().fixed_size(72, 72).center().radius(36).background(style::fill())(
+             icon(symbol, 38, style::kInk, style::kInkDark).center()
+           ),
+           44.f
   )
     .fixed_size(style::kHit, style::kHit);
 }

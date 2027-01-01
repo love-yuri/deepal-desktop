@@ -135,7 +135,13 @@ void MainWindow::on_frame_presented() {
 }
 
 // 车机上主窗口半透明：托管卡片由 GL 擦成透明，画面由系统把下层窗口合成上来。
-MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop", yuri::ui::WindowHints { .transparent = true }) {
+MainWindow::MainWindow() :
+  Window(
+    kDesignWidth,
+    kDesignHeight,
+    "deepal-desktop",
+    yuri::ui::WindowHints { .transparent = true }
+  ) {
 #else
 MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop") {
 #endif
