@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "author": "deepal-navigation",
+  "generator": "tools/generate_sr_models.py",
+  "files": [
+    {
+      "path": "models/box_truck_0.glb",
+      "license": "original",
+      "sha256": "d34c23a892eb7c02cb4d153236d6af5201cea4ee311cee323a3d2689b1f44d13"
+    },
+    {
+      "path": "models/box_truck_1.glb",
+      "license": "original",
+      "sha256": "2887d58152388681bc5cedcd7aea7d3782006a1216cd7e64d7aaa510e7abeed1"
+    },
+    {
+      "path": "models/box_truck_2.glb",
+      "license": "original",
+      "sha256": "603321b17d92bd450a4aa7e25a54f1d93df03625618d0cd045ed8f37213bac22"
+    },
+    {
+      "path": "models/cone_0.glb",
+      "license": "original",
+      "sha256": "80a4cd78875865865e20717da9581284a70e2ed02a3dfc54f70e99cc4cb84306"
+    },
+    {
+      "path": "models/cone_1.glb",
+      "license": "original",
+      "sha256": "23bcfd157b7d5423d2bafd637c7f24cfe9a56a81e7800241c2b1a94e3848eb87"
+    },
+    {
+      "path": "models/cone_2.glb",
+      "license": "original",
+      "sha256": "1cd9af65ead3a4a4c4370bfcd21440d391c1858c4a6c93297df9db9bc35d5587"
+    },
+    {
+      "path": "models/ego_0.glb",
+      "license": "oem-research",
+      "source": "原厂导航.apk / assets/yoo/CarResources / Assets/AssetBundles/CIIA/CarResources/zhuche.prefab (C518-4W / 深蓝L06)",
+      "generator": "tools/extract_ego_glb.py",
+      "sha256": "5d226f59b6feb06c54d34b97f596fcea4f9100c2b178758a25ff723b98b05310"
+    },
+    {
+      "path": "models/person_0.glb",
+      "license": "original",
+      "sha256": "5c064e8557aab692911e3e73bf713d1b0b8e57908820e29ef217c754a73d59e4"
+    },
+    {
+      "path": "models/person_1.glb",
+      "license": "original",
+      "sha256": "0fff7420c7d08e8be4a780739810da4655409a20d6796ad60aa660ebbad23aea"
+    },
+    {
+      "path": "models/person_2.glb",
+      "license": "original",
+      "sha256": "23c05e5bfa19fdf3db9fadf3395e8eec75b1f764a5949a29e6bd3248c5472a6f"
+    },
+    {
+      "path": "models/rider_0.glb",
+      "license": "original",
+      "sha256": "aa6c86b1969a70ce57feb1e7f34aefe6eab75ac18ff51dc088ffe6c2014c7aa9"
+    },
+    {
+      "path": "models/rider_1.glb",
+      "license": "original",
+      "sha256": "9d909b1ea0b5318f2ffef0c9239490fabf62b5b756992afa443103334c73f56b"
+    },
+    {
+      "path": "models/rider_2.glb",
+      "license": "original",
+      "sha256": "91bf5c05700538fc9ae456a612a068398dae038dd174a85786b062b8390c1466"
+    },
+    {
+      "path": "models/sedan_0.glb",
+      "license": "original",
+      "sha256": "be97d6361235291c1fe1a3f87442f82aabc5264cf3b9419ef38cf1a507010fbf"
+    },
+    {
+      "path": "models/sedan_1.glb",
+      "license": "original",
+      "sha256": "e122d382005bbbee73376f61f2a9f33b94fc9178fcc94cc52f1abc4a978a823e"
+    },
+    {
+      "path": "models/sedan_2.glb",
+      "license": "original",
+      "sha256": "a9bd68d49d6d96098165808bff34afe9abb65e449dbe679c9f92f3fc9dbaee77"
+    },
+    {
+      "path": "models/semi_0.glb",
+      "license": "original",
+      "sha256": "20b44223439e8eb865ac4503515b7386a8b40a9d85145f1db30a6357a1f00a1e"
+    },
+    {
+      "path": "models/semi_1.glb",
+      "license": "original",
+      "sha256": "9f35c4e8e9850c6aec5a6cc4f6490eab1acdf4fc9ed78edaf908e4bcf7436478"
+    },
+    {
+      "path": "models/semi_2.glb",
+      "license": "original",
+      "sha256": "565885f379603f4b7ccc0227159678c326e22971e02a7e8abde58e65ce06e001"
+    },
+    {
+      "path": "models/suv_0.glb",
+      "license": "original",
+      "sha256": "8cf320e077a7ec433350a4b777799afa7a14363cf8a7e4b3a078fc149dc4e618"
+    },
+    {
+      "path": "models/suv_1.glb",
+      "license": "original",
+      "sha256": "ed0047f4db9c8ab3f1d4ac637a5adb710a0da932278e52e4cc687f87c5f85a95"
+    },
+    {
+      "path": "models/suv_2.glb",
+      "license": "original",
+      "sha256": "d93c3e887d1bacd054975960938b9b8024b3d1263544f92e56bce672e08a3186"
+    },
+    {
+      "path": "models/truck_0.glb",
+      "license": "original",
+      "sha256": "3ae182223a4a60f1e28e48b56a7d4c66c6c6c1aa699a50bff537d62222e25b13"
+    },
+    {
+      "path": "models/truck_1.glb",
+      "license": "original",
+      "sha256": "30374853e5fdb9eba71b5816a8874504168d8a88e28d19aabf32f4d3afabbe9a"
+    },
+    {
+      "path": "models/truck_2.glb",
+      "license": "original",
+      "sha256": "578794a5fe6423b75700fa300743a492ea151f7f7cb48eec156e5d08e2693c7e"
+    },
+    {
+      "path": "models/two_wheeler_0.glb",
+      "license": "original",
+      "sha256": "598116f701732a4fc0d654500bd710187c43ee691f5846ff35d75606439f22af"
+    },
+    {
+      "path": "models/two_wheeler_1.glb",
+      "license": "original",
+      "sha256": "0abd248284496054848b5c99ea7f1150cb1dc45976299e397f2f3ca662df7b48"
+    },
+    {
+      "path": "models/two_wheeler_2.glb",
+      "license": "original",
+      "sha256": "b41753023ec0fd5f7e16ca3e1d3ba8399c69be26aaaafa823b96d36fe1782abd"
+    },
+    {
+      "path": "models/van_0.glb",
+      "license": "original",
+      "sha256": "cf4e0ae30779052191ba804de71a06d923de70915abf9def8eee141a6e1ef638"
+    },
+    {
+      "path": "models/van_1.glb",
+      "license": "original",
+      "sha256": "37db86fe9e4f8864b273061aa0a2c185aef7d804c452e8ef88a2fb5af90f0c34"
+    },
+    {
+      "path": "models/van_2.glb",
+      "license": "original",
+      "sha256": "f5281e1c81c10750908a755b25d7c273a46e44e494297c6ebdbb54503b5d84a3"
+    }
+  ]
+}

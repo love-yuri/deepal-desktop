@@ -38,11 +38,6 @@ public:
 
   /** 初始化车辆状态，Windows 预览使用模拟数据。 */
   VehicleStateService();
-
-#ifdef _WIN32
-  /** 切换演示大灯并返回新状态。 */
-  bool toggle_lamps();
-#endif
 };
 
 VehicleStateService &vehicle();
@@ -96,13 +91,6 @@ VehicleStateService::VehicleStateService() {
   outside = 26;
 #endif
 }
-
-#ifdef _WIN32
-bool VehicleStateService::toggle_lamps() {
-  lamps = lamps.get() == 1 ? 0 : 1;
-  return lamps.get() != 0;
-}
-#endif
 
 VehicleStateService &vehicle() {
   return *yuri::injector->get_required_service<VehicleStateService>();

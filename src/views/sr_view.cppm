@@ -1,0 +1,357 @@
+export module deepal.views.sr_view;
+
+import std;
+import yuri.core;
+import yuri.ui;
+import yuri.graphics;
+import deepal.controls;
+import deepal.app.scheduler;
+import deepal.services.appearance;
+import deepal.services.display_card;
+import deepal.services.sr_feed;
+import deepal.views.sr_framing;
+import deepal.vehicle_control.vehicle_state;
+import deepal.vehicle_control.drive_assist;
+import deepal.services.sr_frame;
+import deepal.views.sr_camera;
+import deepal.views.sr_scene;
+
+using namespace yuri::ui;
+using yuri::graphics::Rect;
+namespace gfx = yuri::graphics;
+
+export namespace deepal {
+
+/** 车辆卡片的三维视口。与地图使用同一个窗口和绘制队列。 */
+class SrView final : public MouseWidget {
+public:
+  /**
+   * 初始化场景渲染参数。
+   * @param parent 车辆卡片内容层
+   */
+  explicit SrView(Widget *parent);
+
+  /** 移除场景手势监听。 */
+  ~SrView() override;
+
+  /**
+   * 按实际可见区域提交三维场景。
+   * @param canvas 桌面画布
+   */
+  void paint(gfx::Canvas *canvas) override;
+
+protected:
+  /**
+   * 在三点拖柄下方开始环绕。
+   * @param button 按键
+   * @param x 横坐标
+   * @param y 纵坐标
+   * @return 是否接管触摸
+   */
+  bool on_mouse_press(MouseButton button, float x, float y) override;
+
+  /**
+   * 以实际宽高换算相机转角。
+   * @param x 横坐标
+   * @param y 纵坐标
+   * @return 是否正在拖动
+   */
+  bool on_mouse_move(float x, float y) override;
+
+  /**
+   * 松开后恢复桌面的指针路由。
+   * @param button 按键
+   * @param x 横坐标
+   * @param y 纵坐标
+   * @return 是否已处理
+   */
+  bool on_mouse_release(MouseButton button, float x, float y) override;
+
+  /**
+   * 取消手势时清除惯性。
+   * @param button 被取消的按键
+   */
+  void on_mouse_cancel(MouseButton button) override;
+
+  /**
+   * Windows 滚轮缩放。
+   * @param dx 水平滚动量
+   * @param dy 垂直滚动量
+   * @return 是否已处理
+   */
+  bool on_mouse_wheel(float dx, float dy) override;
+
+private:
+  /**
+   * 更新镜头距离。
+   * @param ratio 相对上一帧的缩放倍数
+   */
+  void zoom(float ratio);
+
+  /**
+   * 绘制车速、独立上报的限速和智驾设定速度。
+   * @param canvas 桌面画布
+   * @param sample 当前场景
+   */
+  void indicators(gfx::Canvas *canvas, const SrSample &sample);
+
+  SrFraming framing_;                             // 仪表订阅与停车、行驶、等灯的取景状态
+  SrFeed feed_;                                   // 车端只读场景
+  sr::SceneRenderer renderer_ { "resources/sr" }; // 按需加载并保留模型
+  sr::Orbit orbit_;                               // 用户偏移独立于分屏镜头参数
+  sr::Time last_tap_ = 0;                         // 双击时回正镜头
+  float tap_x_ = 0, tap_y_ = 0;                   // 第二次抬起应在第一次附近
+  sr::Time last_ = 0;                             // 上一帧单调微秒
+  float x0_ = 0, y0_ = 0;                         // 上一次拖动位置
+  float span_ = 0;                                // 双指间距，零表示单指
+  bool failed_ = false;                           // 本次运行的模型加载是否失败
+  Scheduler::Handle refresh_;                     // 只有实际绘制后才预约下一帧
+};
+
+} // namespace deepal
+
+namespace deepal {
+
+SrView::SrView(Widget *parent) : MouseWidget(parent) {
+  const auto refresh = [this](const int) {
+    request_repaint();
+  };
+  // 和原左卡共用仪表事件，车速更新不等待 DDS 新帧。
+  bind(vehicle().speed_kph, refresh);
+  bind(vehicle().gear, [this](const Gear) {
+    request_repaint();
+  });
+  bind(vehicle().brake, refresh);
+  bind(drive_assist().smart_mode, refresh);
+  bind(drive_assist().smart_tone, refresh);
+  bind(drive_assist().speed_limit_kph, refresh);
+  bind(drive_assist().cruise_kph, refresh);
+#ifdef __ANDROID__
+  renderer_.samples = 2;
+#endif
+}
+
+SrView::~SrView() {
+#ifdef __ANDROID__
+  set_scene_pinch({});
+#endif
+}
+
+void SrView::indicators(gfx::Canvas *const canvas, const SrSample &sample) {
+  const bool dark = appearance().dark.get();
+  const auto shade = dark ? 0xcc172137u : 0xc9dbeaffu;
+  const auto ink = dark ? 0xfff4f7ffu : 0xff101c32u;
+  gfx::Paint paint;
+  paint.set_color(shade);
+  canvas->draw_rect(Rect::make_wh(width(), 244), paint);
+  canvas->draw_image_rect(
+    components::vertical_gradient(shade, shade & 0x00ffffffu), Rect::make_xywh(0, 244, width(), 162)
+  );
+  constexpr float y = 136;
+  const auto cx = width() * .5f;
+  const float scale = std::clamp(appearance().text_scale.get(), 1.f, 1.2f);
+  const auto text =
+    [&](
+      std::string_view value,
+      const float x,
+      const float center,
+      const float size,
+      const gfx::Color color,
+      const bool bold = false,
+      const bool latin = true
+    ) {
+      const auto font = desktop_font(size, bold, latin);
+      if (const auto blob = gfx::TextBlob::make(value, font)) {
+        const auto bounds = gfx::text_bounds(font, value);
+        paint.set_color(color);
+        canvas->draw_text_blob(
+          blob, x - blob->advance() * .5f, center - (bounds.top + bounds.bottom) * .5f, paint
+        );
+      }
+    };
+  const auto ring = [&](const float x, const int value) {
+    gfx::Paint stroke;
+    stroke.set_style(gfx::PaintStyle::Stroke);
+    stroke.set_stroke_width(4);
+    stroke.set_color(dark ? 0xffb3c9e6u : 0xff415774u);
+    canvas->draw_circle(x, y, 45, stroke);
+    text(std::to_string(value), x, y, value < 100 ? 40 : 36, ink, true);
+  };
+  const auto speed = framing_.speed();
+  text(speed >= 0 ? std::to_string(speed) : "--", cx, y, 100, ink);
+  text("km/h", cx, y + 80, 32 * scale, dark ? 0xffd6e4f8u : 0xff334764u);
+  const auto &assist = drive_assist();
+  const int target = assist.cruise_kph.get();
+  const int mode = assist.smart_mode.get();
+  // 取消接管后属性可能仍保留上一次设定。只在仪表确认激活时使用本车的设定值。
+  if (mode >= 1 && mode <= 3 && assist.smart_tone.get() == 1 && target > 0 && target < 255) {
+    ring(cx + 180, target);
+  }
+  // 仪表限速独立于场景刷新。只有仪表没有读数时才回退到已校验的感知值。
+  const auto limit = assist.speed_limit_kph.get();
+  if (limit > 0 && limit <= 400) {
+    ring(cx - 180, limit);
+  } else if (limit < 0 && sample.available && !failed_) {
+    const auto detected = sample.frame.limit_kmh.value_or(0);
+    if (detected > 0 && detected <= 400) {
+      ring(cx - 180, static_cast<int>(detected));
+    }
+  }
+  if (!sample.available || failed_) {
+    text(failed_ ? "场景不可用" : "感知数据不可用", cx, y + 154, 26 * scale, ink, false, false);
+  }
+}
+
+void SrView::paint(gfx::Canvas *const canvas) {
+  if (width() < 2 || height() < 2) {
+    return;
+  }
+  const auto now = sr::now_us();
+  const float dt = std::clamp(float(now - last_) * 1e-6f, 0.f, .1f);
+  last_ = now;
+  auto sample = feed_.sample(now);
+  auto &frame = sample.frame;
+  const auto &state = vehicle();
+  const bool red = std::ranges::contains(frame.signals, sr::Signal::red);
+  framing_.update(state.gear.get(), state.speed_kph.get(), state.brake.get() == 1, red, now);
+  const auto speed = framing_.speed();
+  frame.ego.speed_mps = speed >= 0 ? std::optional<float>(speed / 3.6f) : std::nullopt;
+  if (state.brake.get() >= 0) {
+    frame.ego.brake = state.brake.get() == 1;
+  }
+  frame.ego.left = state.turn_left.get() == 1;
+  frame.ego.right = state.turn_right.get() == 1;
+  const bool dark = appearance().dark.get();
+  frame.night = dark;
+  const bool manual = orbit_.manual;
+  const auto lens = framing_.lens(width(), dt, manual, appearance().reduce_motion.get());
+  // 镜头避开上方车速区，车身下方不再预留操作栏。
+  const auto top = std::min(.45f, 328.f / height());
+  constexpr float bottom = .985f;
+  const auto camera = orbit_.step(
+    frame,
+    lens,
+    width() / height(),
+    dt,
+    { top, bottom, bottom, 0 },
+    appearance().reduce_motion.get(),
+    now
+  );
+  if (!failed_) {
+    try {
+      canvas->draw_scene(renderer_.make(frame, camera, width(), height(), dt, now), local_bounds());
+    } catch (const std::exception &) {
+      failed_ = true;
+    }
+  }
+  indicators(canvas, sample);
+  if (!failed_ && !refresh_.pending()) {
+    const bool moving = framing_.pending() || manual || std::abs(orbit_.yaw) > .0001f
+                        || std::abs(orbit_.pitch) > .0001f || std::abs(orbit_.zoom) > .0001f;
+#ifdef _WIN32
+    if (!moving) {
+      return;
+    }
+#endif
+    // 一次性预约使不可见的卡片自然停止刷新。
+    const auto interval = moving ? 16 : sample.available ? 33 : 200;
+    refresh_ = scheduler().after(std::chrono::milliseconds(interval), [this] {
+      refresh_.cancel();
+      request_repaint();
+    });
+  }
+}
+
+bool SrView::on_mouse_press(const MouseButton button, const float x, const float y) {
+  if (button != MouseButton::Left || y < 104 || failed_) {
+    return false;
+  }
+  x0_ = x;
+  y0_ = y;
+  grab_mouse();
+#ifdef __ANDROID__
+  set_scene_pinch([this](const float distance) {
+    if (distance < 6) {
+      return;
+    }
+    if (span_ >= 6) {
+      zoom(distance / span_);
+    } else {
+      orbit_.release(true);
+    }
+    span_ = distance;
+  });
+#endif
+  return true;
+}
+
+bool SrView::on_mouse_move(const float x, const float y) {
+  if (!has_mouse_grab() || span_ > 0) {
+    return false;
+  }
+  const float dx = x - x0_, dy = y - y0_;
+  if (!orbit_.dragging) {
+    if (std::hypot(dx, dy) < 6) {
+      return true;
+    }
+    last_tap_ = 0;
+    orbit_.begin();
+  }
+  orbit_.drag(dx, dy, width(), height());
+  x0_ = x;
+  y0_ = y;
+  request_repaint();
+  return true;
+}
+
+bool SrView::on_mouse_release(const MouseButton button, const float x, const float y) {
+  if (!has_mouse_grab() || button != MouseButton::Left) {
+    return false;
+  }
+#ifdef __ANDROID__
+  set_scene_pinch({});
+#endif
+  if (!orbit_.dragging && span_ == 0 && std::hypot(x - x0_, y - y0_) < 6) {
+    const auto now = sr::now_us();
+    if (last_tap_ && now - last_tap_ <= 350000 && std::hypot(x - tap_x_, y - tap_y_) <= 48) {
+      orbit_.reset();
+      last_tap_ = 0;
+      request_repaint();
+    } else {
+      last_tap_ = now;
+      tap_x_ = x;
+      tap_y_ = y;
+    }
+  }
+  span_ = 0;
+  orbit_.release(appearance().reduce_motion.get());
+  release_mouse();
+  return true;
+}
+
+void SrView::on_mouse_cancel(const MouseButton button) {
+  // 框架在发送取消通知之前已解除捕获，不能靠 has_mouse_grab() 判断是否清理。
+  if (button == MouseButton::Left) {
+#ifdef __ANDROID__
+    set_scene_pinch({});
+#endif
+    span_ = 0;
+    orbit_.release(true);
+  }
+}
+
+void SrView::zoom(const float ratio) {
+  last_tap_ = 0;
+  orbit_.magnify(ratio);
+  request_repaint();
+}
+
+bool SrView::on_mouse_wheel(const float, const float dy) {
+  if (dy == 0 || failed_) {
+    return false;
+  }
+  zoom(dy > 0 ? 1.12f : 1.f / 1.12f);
+  return true;
+}
+
+} // namespace deepal

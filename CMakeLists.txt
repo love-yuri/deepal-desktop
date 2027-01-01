@@ -37,6 +37,16 @@ else()
   add_executable(${PROJECT_NAME} src/main.cpp)
 endif()
 
+# SR 预览场景和离屏验收仅用于 Windows，车机只使用实际感知数据。
+if(WIN32)
+  list(APPEND DEEPAL_CXX_MODULES tests/sr_card.cppm)
+  if(MSVC)
+    target_compile_options(${PROJECT_NAME} PRIVATE /EHsc)
+  endif()
+else()
+  list(REMOVE_ITEM DEEPAL_CXX_MODULES "${CMAKE_CURRENT_SOURCE_DIR}/src/services/sr_preview.cppm")
+endif()
+
 # 配置模块支持
 target_sources(${PROJECT_NAME}
   PUBLIC

@@ -356,6 +356,11 @@ void StatusBar::preview_next() {
   const bool both = preview_stage_ == 4;
   drive_assist().smart_mode = assist ? 3 : 0;
   drive_assist().smart_tone = assist ? 1 : 0;
+  drive_assist().cruise_kph = assist ? 75 : -1;
+  // 沿用大灯的预览入口，不给车辆卡片另加机位按钮。
+  vehicle().gear = assist ? Gear::Drive : Gear::Park;
+  vehicle().brake = preview_stage_ == 3 ? 1 : 0;
+  vehicle().speed_kph = preview_stage_ == 1 || preview_stage_ == 2 ? 48 : 0;
   if (preview_stage_ != 2 && !both) {
     return;
   }

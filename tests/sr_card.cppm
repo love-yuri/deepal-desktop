@@ -1,0 +1,305 @@
+export module deepal.tests.sr_card;
+
+import std;
+import yuri.ui;
+import yuri.graphics;
+import deepal.views.vehicle;
+import deepal.views.sr_framing;
+import deepal.views.sr_camera;
+import deepal.views.status_bar;
+import deepal.views.sheets;
+import deepal.app.shell_state;
+import deepal.vehicle_control.drive_assist;
+import deepal.services.appearance;
+import deepal.vehicle_control.vehicle_state;
+import deepal.services.sr_frame;
+import deepal.services.sr_data_source;
+import deepal.services.sr_timeline;
+
+namespace ui = yuri::ui;
+
+namespace deepal::tests {
+
+/**
+ * 以单调钟验证停车抖动、起步、等灯、回正和异常读数，避免用真实等待模拟车速。
+ * @return 自动机位和仪表显示是否符合预期
+ */
+bool has_valid_framing() {
+  SrFraming view;
+  // 没有收到真实零速前，不能按 P 挡猜测速度。
+  view.update(Gear::Park, 1, false, false, 10);
+  if (view.speed() != 1) {
+    return false;
+  }
+  view.update(Gear::Park, 0, false, false, 100);
+  const auto parked = view.lens(744, .1f, false, true);
+  sr::Time now = 1000000;
+  for (const int kph : { 1, 1, 1, 2, 2, 1, 1, 0, 1 }) {
+    view.update(Gear::Park, kph, false, false, now);
+    if (view.speed() != 0 || view.mode() != SrMode::Park || parked.anchor < .67f) {
+      return false;
+    }
+    now += 600000;
+  }
+  // 同一订阅值，切 D 后立即显示 1。未知、倒挡、制动中缓行都不套驻车规则。
+  view.update(Gear::Drive, 1, true, false, now);
+  if (view.speed() != 1 || view.mode() != SrMode::Drive) {
+    return false;
+  }
+  view.update(Gear::Drive, 0, true, true, now);
+  view.update(Gear::Drive, 0, true, true, now + 500000);
+  if (view.mode() != SrMode::Wait) {
+    return false;
+  }
+  view.update(Gear::Drive, 1, false, false, now + 500001);
+  if (view.speed() != 1 || view.mode() != SrMode::Drive) {
+    return false;
+  }
+  view.update(Gear::Drive, 0, true, false, now + 600000);
+  view.update(Gear::Drive, 0, true, false, now + 1100000);
+  if (view.mode() != SrMode::Drive) {
+    return false;
+  }
+  view.update(Gear::Drive, 0, true, false, now + 1600000);
+  if (view.mode() != SrMode::Wait) {
+    return false;
+  }
+  view.update(Gear::Park, -1, false, false, now + 1700000);
+  if (view.speed() != -1) {
+    return false;
+  }
+  view.update(Gear::Park, 0, false, false, now + 1800000);
+  view.update(Gear::Reverse, 2, false, false, now + 1800001);
+  if (view.speed() != 2) {
+    return false;
+  }
+  const auto before = sr::now_us();
+  sr::Orbit orbit;
+  orbit.begin();
+  orbit.drag(180, -120, 744, 1184);
+  orbit.release(true);
+  orbit.step({}, parked, .63f, .1f, {}, true, before + 4999999);
+  if (!orbit.manual || orbit.yaw == 0) {
+    return false;
+  }
+  orbit.step({}, parked, .63f, .1f, {}, true, sr::now_us() + 5000000);
+  return !orbit.manual && orbit.yaw == 0 && orbit.pitch == 0;
+}
+
+/**
+ * 检查每路独立过期、空帧和恢复。
+ * @return 数据链路的时间边界是否正确
+ */
+bool has_valid_timeline() {
+  sr::Timeline timeline(sr::Stream::objects);
+  sr::SceneFrame frame;
+  frame.received_us = 100;
+  timeline.push(sr::Stream::objects, frame);
+  frame.received_us = 600000;
+  frame.signals = { sr::Signal::red };
+  timeline.push(sr::Stream::lights, frame);
+  const auto interrupted = timeline.state(1000101);
+  return timeline.state(1000100) == sr::Connection::running
+         && interrupted == sr::Connection::interrupted
+         && timeline.sample(1000101).signals.size() == 1 && timeline.sample(1600001).signals.empty()
+         && timeline.push(sr::Stream::objects, { .received_us = 2000000 })
+         && timeline.state(2000001) == sr::Connection::running;
+}
+
+/**
+ * 只比较三维场景中央区域，避免把车速变化误判成机位切换。
+ * @param image 车辆卡片截图
+ * @return 中央采样点的颜色
+ */
+std::vector<std::uint8_t> scene_pixels(const yuri::graphics::Image &image) {
+  std::vector<std::uint8_t> pixels;
+  const auto rgba = image.pixels();
+  for (int y = 390; y < 1080; y += 4) {
+    for (int x = image.width() / 2 - 200; x < image.width() / 2 + 200; x += 4) {
+      pixels.push_back(rgba[4 * (y * image.width() + x)]);
+    }
+  }
+  return pixels;
+}
+
+/**
+ * 采样仪表圆环，分别检查道路限速与巡航速度的显隐。
+ * @param image 当前车辆卡片
+ * @param offset 圆环中心相对卡片中心的偏移
+ * @return 区域内红色通道的采样
+ */
+std::vector<std::uint8_t> ring_pixels(const yuri::graphics::Image &image, const int offset) {
+  std::vector<std::uint8_t> result;
+  const auto rgba = image.pixels();
+  const int cx = image.width() / 2 + offset;
+  for (int y = 86; y < 186; y += 2) {
+    for (int x = cx - 50; x < cx + 50; x += 2) {
+      result.push_back(rgba[4 * (y * image.width() + x)]);
+    }
+  }
+  return result;
+}
+
+/**
+ * 通过顶栏触发电量面板，覆盖正常和缺失读数。
+ * @param directory 验收截图目录
+ * @return 面板是否按预期打开并可截图
+ */
+bool check_energy(const std::filesystem::path &directory) {
+  auto root = std::make_unique<ui::Widget>(nullptr);
+  ui::dsl::Layers()(
+    ui::dsl::Component<StatusBar>().height(94).valignment(ui::layout::VerticalAlignment::Top),
+    ui::dsl::Component<ControlSheets>().center().visible(shell().modal)
+  )
+    .mount(root.get());
+  ui::WindowBase host(std::move(root));
+  host.on_focus_changed(true);
+  host.on_resize(2560, 1440);
+  appearance().dark = false;
+  ui::advance(host);
+  if (!ui::capture(host, 0xffe5ebf3)) {
+    return false;
+  }
+  host.on_pointer_enter(452, 45);
+  host.on_pointer_button(ui::MouseButton::Left, true, 452, 45);
+  host.on_pointer_button(ui::MouseButton::Left, false, 452, 45);
+  if (!shell().modal.get() || shell().sheet.get() != Sheet::Energy) {
+    return false;
+  }
+  for (const bool dark : { false, true }) {
+    appearance().dark = dark;
+    if (dark) {
+      vehicle().battery = -1;
+      vehicle().range_km = -1;
+      vehicle().charge_km = -1.f;
+      vehicle().charge_consumption = -1000.f;
+    }
+    ui::advance(host);
+    const auto image = ui::capture(host, dark ? 0xff121720 : 0xffe5ebf3);
+    if (!image
+        || !image->save_png(
+          (directory / (dark ? "energy-dark.png" : "energy-light.png")).string()
+        )) {
+      return false;
+    }
+  }
+  return true;
+}
+
+} // namespace deepal::tests
+
+export namespace deepal::tests {
+
+/**
+ * 在真实控件树中沿用同一个车辆卡片，检查变宽、手势和仪表显隐，保存日夜截图。
+ * @param directory 本地验收输出目录
+ * @return 成功为零
+ */
+int check_sr(const std::filesystem::path &directory) {
+  if (!has_valid_timeline() || !has_valid_framing()) {
+    return 1;
+  }
+  std::filesystem::create_directories(directory);
+  appearance().reduce_motion = true;
+  ui::WindowBase host(std::make_unique<Vehicle>(nullptr));
+  host.on_focus_changed(true);
+  constexpr auto left = ui::MouseButton::Left;
+  for (const int width : { 744, 960, 1648, 1728, 2560 }) {
+    host.on_resize(width, 1184);
+    const auto cx = width * .5f;
+    for (const bool dark : { false, true }) {
+      appearance().dark = dark;
+      const auto capture = [&](const std::string_view name) {
+        ui::advance(host);
+        auto image = ui::capture(host, 0xff151a28);
+        const auto path =
+          directory / std::format("{}-{}-{}.png", width, dark ? "dark" : "light", name);
+        if (!image || !image->save_png(path.string())) {
+          throw std::runtime_error(path.string());
+        }
+        return image;
+      };
+      drive_assist().smart_mode = 0;
+      drive_assist().smart_tone = 0;
+      drive_assist().cruise_kph = 75;
+      drive_assist().speed_limit_kph = -1;
+      const auto normal = capture("default");
+      const auto pixels = scene_pixels(*normal);
+      if (std::ranges::max(pixels) < 128) {
+        return 2;
+      }
+      // 模拟仪表 30 覆盖场景的 80，或在感知完全断开时独立显示。取消后不能回填 80。
+      drive_assist().speed_limit_kph = 30;
+      const auto limit = ring_pixels(*capture("limit"), -180);
+      drive_assist().speed_limit_kph = 0;
+      const auto hidden = ring_pixels(*capture("no-limit"), -180);
+      const auto fallback = ring_pixels(*normal, -180);
+      const bool offline = std::getenv("DEEPAL_SR_UNAVAILABLE") != nullptr;
+      if (limit == hidden || limit == fallback || (fallback == hidden) != offline) {
+        return 11;
+      }
+      drive_assist().speed_limit_kph = -1;
+      drive_assist().smart_mode = 3;
+      drive_assist().smart_tone = 1;
+      if (ring_pixels(*normal, 180) == ring_pixels(*capture("assist"), 180)) {
+        return 3;
+      }
+      drive_assist().cruise_kph = -1;
+      if (ring_pixels(*normal, 180) != ring_pixels(*capture("invalid"), 180)) {
+        return 4;
+      }
+      vehicle().gear = Gear::Drive;
+      vehicle().speed_kph = 48;
+      const auto driving = scene_pixels(*capture("drive"));
+      if (driving == pixels) {
+        return 9;
+      }
+      vehicle().speed_kph = 120;
+      drive_assist().cruise_kph = 125;
+      capture("highway");
+      vehicle().speed_kph = 0;
+      drive_assist().smart_tone = 0;
+      if (width == 744 && !std::getenv("DEEPAL_SR_UNAVAILABLE")) {
+        vehicle().brake = 1;
+        capture("stopping");
+        std::this_thread::sleep_for(std::chrono::milliseconds(520));
+        const auto waiting = scene_pixels(*capture("wait"));
+        if (waiting == pixels || waiting == driving) {
+          return 10;
+        }
+      }
+      vehicle().brake = 0;
+      vehicle().gear = Gear::Park;
+      capture("park");
+
+      host.on_pointer_enter(cx, 480);
+      host.on_pointer_button(left, true, cx, 480);
+      host.on_pointer_motion(cx + 128, 318);
+      host.on_pointer_button(left, false, cx + 128, 318);
+      const auto drag = scene_pixels(*capture("drag"));
+      if (drag == pixels) {
+        return 5;
+      }
+      host.on_pointer_axis(cx, 480, 0, 1);
+      if (scene_pixels(*capture("zoom")) == drag) {
+        return 6;
+      }
+      for (int i = 0; i < 2; ++i) {
+        host.on_pointer_button(left, true, cx, 480);
+        host.on_pointer_button(left, false, cx, 480);
+      }
+      if (scene_pixels(*capture("reset")) != pixels) {
+        return 7;
+      }
+      host.on_pointer_leave();
+    }
+    std::cout << width << " px PASS\n";
+  }
+  if (!check_energy(directory)) {
+    return 8;
+  }
+  std::cout << "energy PASS\n";
+  return 0;
+}
+
+} // namespace deepal::tests

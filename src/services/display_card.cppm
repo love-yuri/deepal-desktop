@@ -137,6 +137,16 @@ using FrameResult = Image::External::Frame;
 
 std::function<void(int)> swipe_callback; // 三指横向滑动回调：-1 向左，+1 向右
 
+std::function<void(float)> pinch_callback; // 仅当桌面场景独占指针时观察双指间距
+
+/**
+ * 注册当前桌面拖动中的双指距离观察器，托管窗口的触摸不进入此接口。
+ * @param callback 两指物理间距，空函数取消观察
+ */
+export void set_scene_pinch(std::function<void(float)> callback) {
+  pinch_callback = std::move(callback);
+}
+
 /** 正在跟踪的三指横向滑动。 */
 struct SwipeTrack {
   bool active = false; // 已接管本次触摸
@@ -669,7 +679,15 @@ private:
       capture_ = -1;
       return true;
     }
-    if (capture_ < 0) return false;
+    if (capture_ < 0) {
+      if (pinch_callback && count == 2 &&
+          (masked == AMOTION_EVENT_ACTION_POINTER_DOWN || masked == AMOTION_EVENT_ACTION_MOVE)) {
+        pinch_callback(std::hypot(AMotionEvent_getX(event, 1) - AMotionEvent_getX(event, 0),
+                                  AMotionEvent_getY(event, 1) - AMotionEvent_getY(event, 0)));
+      }
+      // 保留框架对主指的释放、取消和捕获清理。
+      return false;
+    }
     auto *card = cards_[capture_];
     if (masked == AMOTION_EVENT_ACTION_CANCEL || masked == AMOTION_EVENT_ACTION_UP) capture_ = -1;
     if (!card || !card->is_live() || captured_token_ != card->token() || !card->area_[2])

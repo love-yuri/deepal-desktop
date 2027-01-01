@@ -1,10 +1,22 @@
+import std;
 import yuri.application;
+#ifdef _WIN32
+import deepal.tests.sr_card;
+#endif
 import deepal.app.services;
 import deepal.views.main_window;
 
 /** 启动车机桌面：登记服务（构造函数完成初始化），创建主窗并运行事件循环。 */
+#ifdef _WIN32
+int main(const int argc, char **argv) {
+  deepal::register_services();
+  if (argc == 3 && std::string_view(argv[1]) == "--check-sr") {
+    return deepal::tests::check_sr(argv[2]);
+  }
+#else
 int main() {
   deepal::register_services();
+#endif
   yuri::Application::create(
     [](const yuri::Application &app) {
       deepal::MainWindow window;
