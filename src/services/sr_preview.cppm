@@ -59,7 +59,7 @@ inline SceneFrame queue_scene(const Time t) {
   put(Kind::Sedan, 0, kHalfLengths + 3.f, 0, true);
   put(Kind::Suv, -.08f, 15.1f);
   put(Kind::Sedan, .12f, -6.94f);
-  put(Kind::Sedan, 3.62f, 1.81f);
+  put(Kind::Sedan, 3.62f, 0); // 同一纵向截面的邻车，核对不同宽度下的并排投影
   put(Kind::Sedan, 3.58f, 8.5f);
   put(Kind::Sedan, 3.68f, 15.46f, 0, true);
   put(Kind::LargeTruck, 3.59f, 25.f, 0, true);

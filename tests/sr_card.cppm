@@ -38,9 +38,10 @@ bool has_valid_vehicles() {
     return timeline.sample(packet.arrival);
   };
   sr::SceneRenderer renderer("resources/sr");
-  // 镜头水平，距目标中心 20 米，垂直视场 90 度，中心截面高度正好 40 米。
+  // 原车根节点在车身中心后 1.385 米，镜头距目标中心 20 米，中心截面高度正好 40 米。
+  constexpr float kOrigin = 1.385f;
   const yuri::graphics::scene::Camera camera {
-    .eye = { 0, 1, 4 }, .target = { 0, 1, -16 }, .fov_y = sr::radians(90)
+    .eye = { 0, 1, kOrigin + 4 }, .target = { 0, 1, kOrigin - 16 }, .fov_y = sr::radians(90)
   };
   constexpr std::pair<std::uint8_t, Kind> kCases[] {
     { 1, Kind::Sedan }, { 3, Kind::Truck }, { 31, Kind::Truck },   { 33, Kind::LargeTruck },
@@ -55,7 +56,7 @@ bool has_valid_vehicles() {
     const auto &v = frame.targets.front();
     if (
       v.kind != kind || v.source_type != type || v.yaw != 0 || v.position->x != 0
-      || v.position->z != -16 || v.length
+      || v.position->z != kOrigin - 16 || v.length
     ) {
       return false;
     }
@@ -72,16 +73,18 @@ bool has_valid_vehicles() {
   }
   const auto side = sample(
     {
-      10,  21, 48, 1,  56, 32, 101, 0,   0,  128, 64,     // 并排客车，横距 4 米
-      149, 1,  0,  0,  64, 65, 157, 1,   0,  0,   32, 64, // 实测长宽 12 × 2.5 米
-      10,  4,  48, 2,  56, 33,                            // 坐标全零
-      10,  7,  56, 33, 93, 0,  0,   128, 65,              // 缺少 ID
-      10,  9,  48, 3,  56, 99, 93,  0,   0,  128, 65      // 未知车型
+      10,  21, 48, 1,  56, 32, 101, 0,   0,  128, 64,                    // 纵距省略，横距 4 米
+      149, 1,  0,  0,  64, 65, 157, 1,   0,  0,   32, 64,                // 实测长宽 12 × 2.5 米
+      10,  4,  48, 2,  56, 33,                                           // 坐标全零
+      10,  7,  56, 33, 93, 0,  0,   128, 65,                             // 缺少 ID
+      10,  9,  48, 3,  56, 99, 93,  0,   0,  128, 65,                    // 未知车型
+      10,  14, 48, 4,  56, 1,  93,  174, 71, 177, 63, 101, 0, 0, 64, 192 // 右侧 3 米，纵距 1.385 米
     }
   );
-  return side.targets.size() == 1 && side.targets[0].position->x == -4
-         && side.targets[0].position->z == 0 && side.targets[0].length == 12
-         && side.targets[0].width == 2.5f;
+  return side.targets.size() == 2 && side.targets[0].position->x == -4
+         && side.targets[0].position->z == kOrigin && side.targets[0].length == 12
+         && side.targets[0].width == 2.5f && side.targets[1].position->x == 3
+         && side.targets[1].position->z == 0;
 }
 
 /**

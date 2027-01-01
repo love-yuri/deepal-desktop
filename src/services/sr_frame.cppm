@@ -1,4 +1,4 @@
-// 与传输无关的 SR 帧。所有点均为自车局部右手坐标，米，+X 右、+Y 上、-Z 前。
+// 与传输无关的 SR 帧。以自车车身地面中心为原点，米，+X 右、+Y 上、-Z 前。
 export module deepal.services.sr_frame;
 
 import std;

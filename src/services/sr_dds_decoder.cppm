@@ -30,6 +30,18 @@ struct Decoded {
 namespace deepal::sr::wire {
 
 /**
+ * 将 C518 感知坐标换到以自车车身中心为原点的地面坐标。
+ * @param forward 相对车端原点的纵距，向前为正，单位为米
+ * @param left 相对车端原点的横距，向左为正，单位为米
+ * @return 与居中车模共用的渲染坐标
+ */
+constexpr Point scene_point(const float forward, const float left) {
+  // 原车 zhuche/CarBounds 中心在根节点前方 1.385 米。GLB 已居中，不能再以根节点为车心。
+  constexpr float kBodyCenter = 1.385f;
+  return { -left, 0, kBodyCenter - forward };
+}
+
+/**
  * 按原厂 ObstacleType 和场景模型表选择车型，保留原始类型供上层区分。
  * @param type ADObjfusion 的 objx_type
  * @return 已有对应模型的目标类别，未支持的类型返回未知
@@ -87,8 +99,9 @@ void object(const Span data, Decoded &out) {
       default: break;
     }
   });
+  // 必须在原始坐标下排除空目标，避免平移把 (0, 0) 变成有效位置。
   if (lat != 0 || lon != 0) {
-    v.position = Point { -lat, 0, -lon };
+    v.position = scene_point(lon, lat);
   }
   // 显式零尺寸与协议默认值等价，沿用网格尺寸。负数和非数仍由 drawable 拒绝。
   if (v.length == 0) {
@@ -117,7 +130,7 @@ std::optional<Point> point(Span data, bool track = false, bool flip = false) {
   if ((!has_axis && !track) || !(std::abs(x) <= 5000 && std::abs(y) <= 5000)) {
     return {};
   }
-  return Point { float(flip ? y : -y), 0, -float(x) };
+  return scene_point(float(x), float(flip ? -y : y));
 }
 
 using LineIndex = std::unordered_map<std::uint64_t, std::optional<std::size_t>>;
