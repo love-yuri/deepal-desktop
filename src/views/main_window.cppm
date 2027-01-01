@@ -392,7 +392,7 @@ void MainWindow::perform(const ShellAction action) {
       } else if (deck_->menu.get() && layout_) {
         layout_->dismiss();
       } else if (shell().settings.get()) {
-        shell().settings = false;
+        settings_page_->back();
       } else {
         shell().performance = false;
       }
