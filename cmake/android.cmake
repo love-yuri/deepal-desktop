@@ -55,3 +55,16 @@ set(Vulkan_LIBRARY
 
 # 测试依赖桌面图形与额外可执行文件，Android 只构建应用库
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+
+# 两种 arm64 包共用仓库内的车端 DDS 库。
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+  set(_dds "${CMAKE_SOURCE_DIR}/android/third_party/dds/${ANDROID_ABI}/libddsc.so")
+  if(NOT EXISTS "${_dds}")
+    message(FATAL_ERROR "缺少 ${_dds}，请从 desktop 仓库恢复该文件")
+  endif()
+  file(SHA256 "${_dds}" _dds_sha256)
+  if(NOT _dds_sha256 STREQUAL "9aa79b08c2d72d0b540af39ee1fc6fbe32d6b113489016ac45d99f9a11139b93")
+    message(FATAL_ERROR "libddsc.so 版本与 SR 读取端 ABI 不符")
+  endif()
+  configure_file("${_dds}" "${CMAKE_SOURCE_DIR}/build/android-package-${ANDROID_ABI}/libddsc.so" COPYONLY)
+endif()
