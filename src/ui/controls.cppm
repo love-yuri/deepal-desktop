@@ -358,11 +358,9 @@ ImagePtr image(const std::string_view path, const Color tint) {
 dsl::ImageNode
 icon(const std::string_view name, const float size, const Color day, const Color night) {
   auto source = appearance().dark.map([key = std::string(name), day, night](const bool dark) {
-    constexpr std::string_view kOriginal[] = {
-      "music",    "performance", "mapApp", "musicApp", "phoneApp",
-      "settings", "sun",         "camera", "profile",  "compass"
-    };
-    const bool alternative = dark && (key == "camera" || key == "compass");
+    constexpr std::string_view kOriginal[] = { "music",    "performance", "mapApp", "musicApp",
+                                               "settings", "sun",         "camera", "profile" };
+    const bool alternative = dark && key == "camera";
     const auto color = std::ranges::contains(kOriginal, key) ? 0xffffffffu : dark ? night : day;
     return image("icons/" + key + (alternative ? "Dark" : ""), color);
   });
