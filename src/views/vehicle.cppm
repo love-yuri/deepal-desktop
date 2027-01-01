@@ -9,7 +9,7 @@ using namespace yuri::ui;
 
 export namespace deepal {
 
-/** 车辆卡片。全屏时只有背景延伸到两条常驻栏下方。 */
+/** 车辆卡片。常驻栏的边距只限制仪表和手势，三维画面延伸到两栏下方。 */
 class Vehicle final : public Widget {
 public:
   /**

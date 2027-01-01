@@ -92,8 +92,9 @@ private:
    * 绘制车速、独立上报的限速和智驾设定速度。
    * @param canvas 桌面画布
    * @param sample 当前场景
+   * @param bars 画面延伸到常驻栏下方的范围
    */
-  void indicators(gfx::Canvas *canvas, const SrSample &sample);
+  void indicators(gfx::Canvas *canvas, const SrSample &sample, const layout::Insets &bars);
 
   SrFraming framing_;                             // 仪表订阅与停车、行驶、等灯的取景状态
   SrFeed feed_;                                   // 车端只读场景
@@ -139,17 +140,32 @@ SrView::~SrView() {
 #endif
 }
 
-void SrView::indicators(gfx::Canvas *const canvas, const SrSample &sample) {
+void SrView::indicators(
+  gfx::Canvas *const canvas,
+  const SrSample &sample,
+  const layout::Insets &bars
+) {
   const bool dark = appearance().dark.get();
-  const auto shade = dark ? 0xcc172137u : 0xc9dbeaffu;
+  const auto shade = dark ? 0xcc172137u : 0xc9e0edffu;
   const auto ink = dark ? 0xfff4f7ffu : 0xff101c32u;
   const auto secondary = dark ? 0xffd6e4f8u : 0xff334764u;
   gfx::Paint paint;
   paint.set_color(shade);
-  canvas->draw_rect(Rect::make_wh(width(), 244), paint);
+  canvas->draw_rect(Rect::make_xywh(0, -bars.top, width(), bars.top + 248), paint);
   canvas->draw_image_rect(
-    components::vertical_gradient(shade, shade & 0x00ffffffu), Rect::make_xywh(0, 244, width(), 162)
+    components::vertical_gradient(shade, shade & 0x00ffffffu), Rect::make_xywh(0, 248, width(), 158)
   );
+  if (bars.bottom > 0) {
+    // 下方留出半透明过渡，车道延伸到屏幕边缘，底栏图标仍然可辨。
+    const float fade = bars.bottom * .65f;
+    canvas->draw_image_rect(
+      components::vertical_gradient(shade & 0x00ffffffu, shade),
+      Rect::make_xywh(0, height() - fade, width(), fade * 1.5f)
+    );
+    canvas->draw_rect(
+      Rect::make_xywh(0, height() + fade * .5f, width(), bars.bottom - fade * .5f), paint
+    );
+  }
   constexpr float y = 144;
   const auto cx = width() * .5f;
   const float scale = std::clamp(appearance().text_scale.get(), 1.f, 1.2f);
@@ -232,7 +248,7 @@ void SrView::paint(gfx::Canvas *const canvas) {
   // 镜头避开上方车速区，车身下方不再预留操作栏。
   const auto top = std::min(.45f, 328.f / height());
   constexpr float bottom = .985f;
-  const auto camera = orbit_.step(
+  auto camera = orbit_.step(
     frame,
     lens,
     width() / height(),
@@ -241,14 +257,24 @@ void SrView::paint(gfx::Canvas *const canvas) {
     appearance().reduce_motion.get(),
     now
   );
+  // 按安全区计算相机与手势，只扩展视锥。切换全屏时不拉伸车身，也不让常驻栏截住自车。
+  const auto bars = parent_ ? parent_->margin() : layout::Insets {};
+  const float scene_height = height() + bars.top + bars.bottom;
+  if (scene_height > height()) {
+    camera.center.y = (bars.top + camera.center.y * height()) / scene_height;
+    camera.fov_y = 2.f * std::atan(std::tan(camera.fov_y * .5f) * scene_height / height());
+  }
   if (!failed_) {
     try {
-      canvas->draw_scene(renderer_.make(frame, camera, width(), height(), dt), local_bounds());
+      canvas->draw_scene(
+        renderer_.make(frame, camera, width(), scene_height, dt),
+        Rect::make_xywh(0, -bars.top, width(), scene_height)
+      );
     } catch (const std::exception &) {
       failed_ = true;
     }
   }
-  indicators(canvas, sample);
+  indicators(canvas, sample, bars);
   if (!failed_ && !refresh_.pending()) {
     const bool moving = framing_.pending() || manual || std::abs(orbit_.yaw) > .0001f
                         || std::abs(orbit_.pitch) > .0001f || std::abs(orbit_.zoom) > .0001f;

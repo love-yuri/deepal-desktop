@@ -3,6 +3,10 @@ export module deepal.tests.sr_card;
 import std;
 import yuri.ui;
 import yuri.graphics;
+import deepal.constants.layout;
+import deepal.views.deck;
+import deepal.views.split;
+import deepal.views.dock;
 import deepal.views.vehicle;
 import deepal.views.sr_framing;
 import deepal.views.sr_camera;
@@ -342,6 +346,93 @@ bool has_red_ring(const yuri::graphics::Image &image, const int cx, const int cy
 }
 
 /**
+ * 挂载真实分屏和两条常驻栏。旋转视角后，屏幕上下边缘也应随三维场景变化。
+ * @param directory 验收截图目录
+ * @return 换位、切换布局与全屏延伸是否正确
+ */
+bool check_sr_layout(const std::filesystem::path &directory) {
+  auto root = std::make_unique<ui::Widget>(nullptr);
+  Deck *deck = nullptr;
+  ui::dsl::Layers()(
+    ui::dsl::Component<Deck>()
+      .margin(ui::layout::Insets(0, kTopBarHeight, 0, kDockHeight))
+      .ref(deck),
+    ui::dsl::Component<StatusBar>()
+      .height(kTopBarHeight)
+      .valignment(ui::layout::VerticalAlignment::Top),
+    ui::dsl::Component<Dock>().height(kDockHeight).valignment(ui::layout::VerticalAlignment::Bottom)
+  )
+    .mount(root.get());
+  ui::WindowBase host(std::move(root));
+  host.on_focus_changed(true);
+  host.on_resize(kDesignWidth, kDesignHeight);
+  appearance().dark = false;
+  drive_assist().speed_limit_kph = 120;
+  const auto capture = [&](const std::string_view name, const int center) {
+    ui::advance(host);
+    auto image = ui::capture(host, appearance().dark.get() ? 0xff151a28 : 0xffe5ebf3);
+    if (
+      !image || !image->save_png((directory / std::format("layout-{}.png", name)).string())
+      || !has_red_ring(*image, center - 180, kTopBarHeight + 144)
+    ) {
+      return yuri::graphics::ImagePtr {};
+    }
+    return image;
+  };
+  const auto drag = [&](const int x, const int y, const int to) {
+    host.on_pointer_enter(x, y);
+    host.on_pointer_button(ui::MouseButton::Left, true, x, y);
+    host.on_pointer_motion(to, y);
+    host.on_pointer_button(ui::MouseButton::Left, false, to, y);
+    host.on_pointer_leave();
+  };
+  if (!capture("triple", 404)) {
+    return false;
+  }
+  drag(404, 138, 1280);
+  if (!capture("reordered", 1280)) {
+    return false;
+  }
+  deck->select(Garage, Mode::WideLeft);
+  if (!capture("double", 856)) {
+    return false;
+  }
+  deck->select(Garage, Mode::Full);
+  if (!capture("full-light", 1280)) {
+    return false;
+  }
+  appearance().dark = true;
+  const auto before = capture("full-dark", 1280);
+  // 顶栏和底栏的空白处也不能转动视角。
+  drag(920, 50, 1320);
+  drag(855, 1360, 1255);
+  const auto still = capture("full-bars", 1280);
+  if (!before || !still || scene_pixels(*before) != scene_pixels(*still) || deck->menu.get()) {
+    return false;
+  }
+  drag(1280, 620, 1620);
+  const auto after = capture("full-orbit", 1280);
+  if (!after || scene_pixels(*before) == scene_pixels(*after)) {
+    return false;
+  }
+  if (!std::getenv("DEEPAL_SR_UNAVAILABLE")) {
+    for (const int row : { 10, 1430 }) {
+      const auto offset = row * before->width() * 4;
+      const auto size = before->width() * 4;
+      if (
+        std::ranges::equal(
+          before->pixels().subspan(offset, size), after->pixels().subspan(offset, size)
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  deck->select(Garage, Mode::Triple);
+  return capture("restored", 404) != nullptr;
+}
+
+/**
  * 通过顶栏触发电量面板，覆盖正常和缺失读数。
  * @param directory 验收截图目录
  * @return 面板是否按预期打开并可截图
@@ -562,6 +653,10 @@ int check_sr(const std::filesystem::path &directory) {
     }
     std::cout << width << " px PASS\n";
   }
+  if (!check_sr_layout(directory)) {
+    return 17;
+  }
+  std::cout << "SR layout PASS\n";
   if (!check_energy(directory)) {
     return 8;
   }
