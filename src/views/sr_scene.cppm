@@ -253,13 +253,12 @@ public:
     frame->light.fog_end = dist + (night ? 52.f : 66.f);
     draw_road(*frame, data, night);
     const auto u = sc::uniforms(camera, frame->light, width / std::max(height, 1.f));
-    auto contact = [&](const Body &body, float opacity) {
+    const auto contact = [&](const Body &body, const float opacity) {
+      // 四周按车宽留相同的柔边，避免长车的阴影在车头和车尾铺得过远。
+      const float margin = std::min(body.w * .08f, .16f);
       auto instance =
-        body.instance({ body.w * 1.85f, 1, body.l * 1.32f }, body.up * .032f + body.right * .125f);
-      instance.tint.w = .47f * opacity;
-      frame->add(shadow_, instance, 9800);
-      instance = body.instance({ body.w * 1.25f, 1, body.l * 1.12f }, body.up * .035f);
-      instance.tint.w = .86f * opacity;
+        body.instance({ body.w + 2 * margin, 1, body.l + 2 * margin }, body.up * .035f);
+      instance.tint.w = .60f * opacity;
       frame->add(shadow_, instance, 9700);
     };
     const auto &e = data.ego;
