@@ -39,7 +39,10 @@ public:
    */
   void render(Canvas *canvas) override;
 
-  Property<bool> covering { false }; // 完全展开时通知主窗隐藏分屏
+  /** 过渡时仍需绘制下层分屏，但不能把触摸交给分屏应用。 */
+  enum class Phase { Closed, Transition, Open };
+
+  Property<Phase> phase { Phase::Closed }; // 供主窗同步分屏的可见性和交互状态
 
 private:
   /** 目前可用的设置分类。 */
@@ -574,7 +577,7 @@ SettingsPage::SettingsPage(Widget *parent) : Widget(parent) {
 
   shown_ = shell().settings.get();
   transition_ = shown_ ? 1.f : 0.f;
-  covering = shown_;
+  phase = shown_ ? Phase::Open : Phase::Closed;
   set_visible(shown_);
   bind(shell().settings, [this](const bool shown) {
     if (shown == shown_) {
@@ -584,7 +587,9 @@ SettingsPage::SettingsPage(Widget *parent) : Widget(parent) {
     if (shown) {
       set_visible(true);
     }
-    covering = false;
+    // 开合动画只变换画面，不让尚未到位的按钮按最终位置接收点击。
+    set_hit_test_mode(HitTestMode::SelfOnly);
+    phase = Phase::Transition;
     animate_to(shown ? 1.f : 0.f);
   });
 }
@@ -602,12 +607,12 @@ void SettingsPage::animate_to(const float target) {
 
 void SettingsPage::advance(const float progress) {
   transition_ = std::clamp(progress, 0.f, 1.f);
-  const bool cover = transition_ >= 1.f && shown_;
-  if (covering.get() != cover) {
-    covering = cover;
-  }
-  if (transition_ <= 0.f && !shown_) {
+  if (transition_ >= 1.f && shown_) {
+    phase = Phase::Open;
+    set_hit_test_mode(HitTestMode::Normal);
+  } else if (transition_ <= 0.f && !shown_) {
     set_visible(false);
+    phase = Phase::Closed;
   }
   request_repaint();
 }

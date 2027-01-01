@@ -214,6 +214,10 @@ Deck::Deck(Widget *parent) : Widget(parent) {
   // 原生触摸先于控件树分发，按实际布局把浮动控件和分隔条留给桌面。
   const auto overlay_hit = [this](Panel panel) {
     return [this, panel](float x, float y) {
+      // 原生触摸不经过控件树，设置页覆盖分屏时也要遵守分屏的交互状态。
+      if (!enabled() || !visible()) {
+        return true;
+      }
       const float deck_y = y + cards_[panel]->y();
       if (deck_y < 0.f || deck_y >= height()) {
         return true;

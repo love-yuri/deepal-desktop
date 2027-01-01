@@ -184,9 +184,10 @@ MainWindow::MainWindow() : Window(kDesignWidth, kDesignHeight, "deepal-desktop")
   dsl::Layers()(std::move(root)).mount(&content());
 #endif
 
-  // 设置页完全展开后隐藏下层分屏；关闭动画开始前先露出分屏，让页面沿原路径收回。
-  bind(settings_page_->covering, [this](const bool covered) {
-    deck_->set_visible(!covered);
+  // 开合动画期间保留分屏画面，等设置页完全收起后才允许应用接收触摸。
+  bind(settings_page_->phase, [this](const SettingsPage::Phase phase) {
+    deck_->set_enabled(phase == SettingsPage::Phase::Closed);
+    deck_->set_visible(phase != SettingsPage::Phase::Open);
   });
 
   dsl::Popup(shell().modal)
