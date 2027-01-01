@@ -38,7 +38,15 @@ internal class CarLinkUi {
     private var qrImage: ImageView? = null // 二维码
     private var statusText: TextView? = null // 状态文字
     private var actionButton: Button? = null // 主按钮：刷新/重试/退出登录
-    private val hideBanner = Runnable { banner?.animate()?.alpha(0f)?.withEndAction { banner?.let { remove(it) } } } // 收起提示条
+    private val hideBanner = Runnable {
+        val current = banner ?: return@Runnable
+        current.animate().alpha(0f).withEndAction {
+            if (banner === current) {
+                remove(current)
+                banner = null
+            }
+        }
+    }
 
     /** 托管界面已就绪：记下宿主，之后的面板都叠在它上面。 */
     fun attach(activity: Activity) {
@@ -48,15 +56,10 @@ internal class CarLinkUi {
 
     /** 托管界面已销毁：撤下所有视图。 */
     fun detach() {
+        main.removeCallbacks(hideBanner)
         banner?.let { remove(it) }
-        panel?.let { remove(it) }
         banner = null
-        panel = null
-        title = null
-        avatar = null
-        qrImage = null
-        statusText = null
-        actionButton = null
+        dismiss()
         host = null
     }
 
@@ -94,8 +97,8 @@ internal class CarLinkUi {
         title?.text = "车机端登录"
         avatar?.visibility = View.GONE
         qrImage?.apply {
+            setImageBitmap(bitmap)
             if (bitmap != null) {
-                setImageBitmap(bitmap)
                 visibility = View.VISIBLE
             } else {
                 visibility = View.GONE
@@ -116,6 +119,7 @@ internal class CarLinkUi {
         val (root, _) = panel(activity)
         title?.text = "用户详情"
         avatar?.visibility = View.VISIBLE
+        qrImage?.setImageDrawable(null)
         qrImage?.visibility = View.GONE
         val name = listOf(nickname, username).firstOrNull { it.isNotEmpty() } ?: "高德账号"
         val lines = ArrayList<String>()
@@ -139,9 +143,15 @@ internal class CarLinkUi {
         root.visibility = View.VISIBLE
     }
 
-    /** 收起面板。 */
+    /** 关闭后释放二维码、头像与面板视图，重新打开时按当前状态创建。 */
     fun dismiss() {
-        panel?.visibility = View.GONE
+        panel?.let { remove(it) }
+        panel = null
+        title = null
+        avatar = null
+        qrImage = null
+        statusText = null
+        actionButton = null
     }
 
     /** 面板当前是否显示。 */

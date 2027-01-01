@@ -31,7 +31,12 @@ internal object CarLinkHook {
     fun show(): Boolean = call("show", kNone, kEmpty)
 
     /** 车机端面板属于托管窗口，打开时隐藏地图上的桌面按钮。 */
-    fun isShowing(): Boolean = call("isShowing", kNone, kEmpty)
+    fun isShowing(): Boolean {
+        val method = showing ?: return false
+        return runCatching { method.invoke(instance) == true }.getOrDefault(false)
+    }
+
+    private val showing by lazy { runCatching { instance?.javaClass?.getMethod("isShowing") }.getOrNull() }
 
     /** 优先收起登录面板，避免把返回键透传给底图。 */
     fun dismissIfShowing(): Boolean = isShowing() && call("dismissPanel", kNone, kEmpty)

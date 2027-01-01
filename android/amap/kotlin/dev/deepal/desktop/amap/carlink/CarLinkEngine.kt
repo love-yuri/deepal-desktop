@@ -10,10 +10,6 @@ import java.io.IOException
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
-import java.text.ParsePosition
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -49,12 +45,12 @@ internal interface CarLinkCallbacks {
 
     fun onQrFailed(message: String)
 
-    fun onPlace(place: Place)
+    fun onPlan(plan: CarLinkPlan)
 }
 
 /**
  * 高德车机版 GBL 引擎的驱动（参照 CarUI 的 CarLink 实现）：初始化引擎、授权、账号与消息推送服务，
- * 处理二维码登录，把手机"发送到汽车"的地点解析出来交给上层。
+ * 处理二维码登录，把手机「发送到汽车」的地点和路线解析后交给上层。
  *
  * 引擎层随合并包带入（两个 dex、一组 so、assets/blRes），类名按名字反射访问（见 Gbl）。
  * 网络参数里的 diu 是本机安装标识，adiu 由宿主进程从高德那里取来后经 setAdiu 传入。
@@ -359,99 +355,13 @@ internal class CarLinkEngine(private val context: Context, private val callbacks
     private fun onPushMessage(message: Any) {
         work.execute {
             runCatching {
-                val place = parsePlace(message) ?: return@runCatching
-                Log.i(kLogTag, "收到手机发送的地点：${place.name} (${place.lat}, ${place.lon}) poi=${place.poiId}")
-                callbacks.onPlace(place)
+                val plan = CarLinkRoute.parse(message, userId) { id ->
+                    push?.let { Gbl.call(it, "getRoutePathRestorationPathInfo", java.lang.Long.TYPE to id) }
+                } ?: return@runCatching
+                Log.i(kLogTag, "收到手机推送 ${message.javaClass.simpleName}，可打开=${plan.scheme != null}")
+                callbacks.onPlan(plan)
             }.onFailure { error("推送消息", it) }
         }
-    }
-
-    /** 从三种推送消息里取出终点；格式见 CarUI 的 CarLink.destination。 */
-    private fun parsePlace(message: Any): Place? {
-        val kind = message.javaClass.simpleName
-        var content = Gbl.field(message, "content") ?: return null
-        val name: String
-        val poiId: String
-        val lat: Double
-        val lon: Double
-        when (kind) {
-            "AimRoutePushMsg" -> {
-                val routeParam = Gbl.field(content, "routeParam") ?: return null
-                val destination = Gbl.field(routeParam, "destination")
-                val endPoint = (Gbl.field(routeParam, "endPoints") as? List<*>)?.firstOrNull() ?: return null
-                name = Gbl.text(Gbl.field(destination, "name"))
-                poiId = Gbl.text(Gbl.field(destination, "poiId"))
-                lat = Gbl.decimal(Gbl.field(endPoint, "lat"))
-                lon = Gbl.decimal(Gbl.field(endPoint, "lon"))
-            }
-            "DestinationPushMsg" -> {
-                val poi = Gbl.field(content, "endPoi") ?: return null
-                content = poi
-                name = Gbl.text(Gbl.field(poi, "name"))
-                poiId = Gbl.text(Gbl.field(poi, "poiId"))
-                val location = Gbl.field(poi, "poiLoc") ?: return null
-                lat = Gbl.decimal(Gbl.field(location, "lat"))
-                lon = Gbl.decimal(Gbl.field(location, "lon"))
-            }
-            "AimPoiPushMsg" -> {
-                name = Gbl.text(Gbl.field(content, "name"))
-                poiId = Gbl.text(Gbl.field(content, "poiId"))
-                // 这个消息的坐标是百万分之一度整数。
-                lat = Gbl.decimal(Gbl.field(content, "lat")) / 1e6
-                lon = Gbl.decimal(Gbl.field(content, "lon")) / 1e6
-            }
-            else -> return null
-        }
-        if (kotlin.math.abs(lat) > 90.0 || kotlin.math.abs(lon) > 180.0 || (lat == 0.0 && lon == 0.0)) {
-            return null
-        }
-        // 推送消息的接收人必须是当前登录账号，避免旧账号残留消息混入。
-        val recipient = Gbl.text(Gbl.field(message, "userId"))
-        if (recipient.isNotEmpty() && recipient != userId) {
-            return null
-        }
-        val rawId = Gbl.text(Gbl.field(message, "id"))
-        val messageId = Gbl.long(Gbl.field(message, "messageId"), 0L)
-        val id = when {
-            rawId.isNotEmpty() -> rawId
-            messageId > 0L -> messageId.toString()
-            else -> ""
-        }
-        val sentAt = parseTime(Gbl.field(message, "createTime")).takeIf { it > 0L }
-            ?: parseTime(Gbl.field(message, "sendTime"))
-        return Place(name, poiId, lat, lon, id, sentAt)
-    }
-
-    /** 解析消息里的时间字段（秒/毫秒数字或常见日期字符串），失败返回 0。 */
-    private fun parseTime(value: Any?): Long {
-        if (value == null) {
-            return 0L
-        }
-        if (value is Number) {
-            val raw = value.toLong()
-            return if (raw in 1L until 1_000_000_000_000L) raw * 1000L else raw.coerceAtLeast(0L)
-        }
-        val text = value as? String ?: return 0L
-        if (text.isEmpty()) {
-            return 0L
-        }
-        text.toLongOrNull()?.let { raw ->
-            return if (raw in 1L until 1_000_000_000_000L) raw * 1000L else raw.coerceAtLeast(0L)
-        }
-        for (pattern in arrayOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX")) {
-            try {
-                val format = SimpleDateFormat(pattern, Locale.ROOT)
-                format.isLenient = false
-                format.timeZone = TimeZone.getTimeZone("Asia/Shanghai")
-                val position = ParsePosition(0)
-                val date = format.parse(text, position) ?: continue
-                if (position.index == text.length) {
-                    return date.time
-                }
-            } catch (_: Exception) {
-            }
-        }
-        return 0L
     }
 
     /** 向上层汇报账号与接收状态。 */
@@ -585,7 +495,7 @@ internal class CarLinkEngine(private val context: Context, private val callbacks
     private fun path(parent: File, name: String): String = directory(parent, name).absolutePath
 
     /**
-     * 释放 GBL 的 blRes 资源。旧版包（或带 --no-carlink 构建）会在资源不存在时也留下旧的 .ready 标记，
+     * 释放 GBL 的 blRes 资源。旧版包会在资源不存在时也留下旧的 .ready 标记，
      * APK 升级后 assets 变了必须重新释放，所以标记里记录版本戳，并核对一个固定资源文件确实存在。
      */
     private fun ensureEngineAssets(cache: File) {

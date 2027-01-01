@@ -40,7 +40,12 @@ internal object QrCodec {
             options.outWidth > kMaxImage || options.outHeight > kMaxImage) {
             return null
         }
-        return BitmapFactory.decodeByteArray(image, 0, image.size)
+        // 面板只有 240 dp。大图直接按二次幂采样，保留至少与本地生成的二维码相同的分辨率。
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        val side = minOf(options.outWidth, options.outHeight)
+        while (side / (options.inSampleSize * 2) >= kSize) options.inSampleSize *= 2
+        return BitmapFactory.decodeByteArray(image, 0, image.size, options)
     }
 
     /** 生成二维码位图；内容无效时返回空。 */
@@ -57,7 +62,7 @@ internal object QrCodec {
                     pixels[row + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
                 }
             }
-            Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
+            Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.RGB_565)
         }.getOrNull()
     }
 }

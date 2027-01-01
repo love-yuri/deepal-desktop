@@ -19,6 +19,16 @@ private const val kLogTag = "CarLinkService" // 日志标签
  * 进程间用 Messenger 传递消息，约定见 CarLinkProtocol。
  */
 class CarLinkService : Service() {
+    override fun onBind(intent: Intent): IBinder = EngineSession.bind(applicationContext)
+
+    override fun onDestroy() {
+        EngineSession.disconnect()
+        super.onDestroy()
+    }
+}
+
+/** GBL 是进程级引擎。解绑让系统缓存或回收进程，重新绑定存活的进程时不再创建引擎和工作线程。 */
+private object EngineSession {
     private val main = Handler(Looper.getMainLooper()) // 服务线程
     private val clients = ArrayList<Messenger>() // 已连接的主进程，通常只有一个
     private lateinit var engine: CarLinkEngine // 引擎驱动
@@ -37,8 +47,16 @@ class CarLinkService : Service() {
         true
     }
 
-    override fun onCreate() {
-        super.onCreate()
+    fun bind(applicationContext: android.content.Context): IBinder {
+        if (!::engine.isInitialized) initialize(applicationContext)
+        return Messenger(incoming).binder
+    }
+
+    fun disconnect() {
+        clients.clear()
+    }
+
+    private fun initialize(applicationContext: android.content.Context) {
         Log.i(kLogTag, "引擎进程启动 ${android.os.Process.myPid()}")
         engine = CarLinkEngine(applicationContext, object : CarLinkCallbacks {
             override fun onState(
@@ -78,17 +96,10 @@ class CarLinkService : Service() {
                 }
             }
 
-            override fun onPlace(place: Place) {
-                main.post { broadcast(CarLinkProtocol.PLACE, place.toBundle()) }
+            override fun onPlan(plan: CarLinkPlan) {
+                main.post { broadcast(CarLinkProtocol.PLAN, plan.toBundle()) }
             }
         })
-    }
-
-    override fun onBind(intent: Intent): IBinder = Messenger(incoming).binder
-
-    override fun onDestroy() {
-        Log.i(kLogTag, "引擎进程停止")
-        super.onDestroy()
     }
 
     /** 记住回信地址。 */
