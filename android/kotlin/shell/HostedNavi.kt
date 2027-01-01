@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import dev.deepal.desktop.core.Appearance
+import dev.deepal.desktop.vehicle.VehicleService
 
 private const val kNaviTag = "HostedNavi" // 日志标签
 private const val kPollMillis = 1500L // 导航状态轮询间隔
@@ -90,20 +91,24 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
             }.onFailure { Log.w(kNaviTag, "同步高德页面主题失败", it) }
         }
 
+        private val ajx by lazy { Class.forName("com.autonavi.minimap.ajx3.Ajx") }
+        private val ajxInstance by lazy { ajx.getMethod("l") }
+        private val ajxBroadcast by lazy { ajx.getMethod("d", String::class.java, Array<Any>::class.java) }
+
+        /** 进程内通知托管页面，不经过系统广播。 */
+        private fun notifyAjx(event: String, vararg values: Any) {
+            runCatching {
+                ajxBroadcast.invoke(ajxInstance.invoke(null), event, values)
+            }.onFailure { Log.w(kNaviTag, "通知高德页面失败 $event", it) }
+        }
+
         /** 首次开页从偏好读取，已在引导时通知高德立即重读并联动底图和面板。 */
         private fun syncDayNight(dark: Boolean, notifyPage: Boolean) {
             val mode = if (dark) kNaviNight else kNaviDay
             prefs { prefs ->
                 if (prefs.getInt(kNaviModeKey, 0) == mode) return@prefs
                 prefs.edit().putInt(kNaviModeKey, mode).apply()
-                if (notifyPage) {
-                    runCatching {
-                        val ajx = Class.forName("com.autonavi.minimap.ajx3.Ajx")
-                        val instance = ajx.getMethod("l").invoke(null)
-                        ajx.getMethod("d", String::class.java, Array<Any>::class.java)
-                            .invoke(instance, "deepal.desktop.appearance", emptyArray<Any>())
-                    }.onFailure { Log.w(kNaviTag, "通知高德更新导航日夜模式失败", it) }
-                }
+                if (notifyPage) notifyAjx("deepal.desktop.appearance")
             }
         }
 
@@ -266,6 +271,9 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
         }
         if (inNavi) {
             syncFollow()
+            // 行程条会随全览和布局重建，沿用导航轮询补发最新快照。页面只在读数变化时重绘。
+            val energy = VehicleService.navigationEnergy
+            notifyAjx("deepal.desktop.energy", energy?.soc ?: -1, energy?.percentPerKm ?: -1.0)
         }
         val request = pending ?: return
         if (inNavi || isInNavigation()) {

@@ -32,7 +32,7 @@ public:
   }
 
 #ifdef _WIN32
-  /** 布局切换后按定位按钮的锚点显示地图首页，保留驾车引导的原有视角。 */
+  /** 回到首页或切换布局时共用定位按钮的锚点，保留驾车引导的原有视角。 */
   void request_location() {
     if (!route_.get()) {
       anchor_ = 2.f / 3.f;
@@ -50,7 +50,7 @@ private:
   dsl::Create turn_card();
 
   /**
-   * 按离线设计稿绘制分段路况和当前位置。
+   * 绘制离线预览的分段路况和当前位置。
    * @return 带车标和终点旗的行程条
    */
   dsl::Create traffic_strip();
@@ -64,10 +64,10 @@ private:
   /** 让两块信息栏随卡片居中，避开顶部分屏拖柄。 */
   void layout_children() override;
 
-  Property<bool> route_ { true };     // 预览路线是否开启
-  Property<bool> overview_ { false }; // 全览与跟随共用一个车标锚点
-  Property<float> anchor_ { .72f };   // 车标在两栏之间的纵向比例
-  Property<float> bar_width_ { 912 }; // 上下信息栏的可用宽度
+  Property<bool> route_ { true };       // 预览路线是否开启
+  Property<bool> overview_ { false };   // 全览与跟随共用一个车标锚点
+  Property<float> anchor_ { .72f };     // 车标在两栏之间的纵向比例
+  Property<float> panel_width_ { 960 }; // 地图面板宽度，行程条和转向栏分别限宽
 #endif
 };
 
@@ -138,7 +138,7 @@ MapPreview::MapPreview(
 
 void MapPreview::layout_children() {
   using yuri::graphics::Rect;
-  // 预览底图在 (1856, 1264) 处与设计稿路线起点对齐，按车标锚点向外裁切。
+  // 预览底图的路线起点位于 (1856, 1264)，按车标锚点向外裁切。
   const float x = width() / 2;
   const float y = height() * anchor_;
   map_->apply_layout_geometry(
@@ -155,10 +155,12 @@ dsl::Create Navigation::turn_card() {
   return dsl::Border()
     .background(tone(style::kSurface, style::kSurfaceDark))
     .radius(30)
-    .width(bar_width_)
+    .width(panel_width_.map([](const float width) {
+      return std::clamp(width - 48.f, 0.f, 912.f);
+    }))
     .height(202)
     .align(Alignment::TopCenter)
-    .margin(Insets(0, style::kHit, 0, 0))
+    .margin(Insets(0, 60, 0, 0))
     .visible(route_)(dsl::VBox()(
       tap(
         [] {
@@ -189,17 +191,18 @@ dsl::Create Navigation::turn_card() {
 }
 
 dsl::Create Navigation::traffic_strip() {
-  // Windows 预览与设计稿共用 24% 的行程位置，车标中心与灰色路段末端重合。
+  // Windows 预览的行程进度为 24%，车标中心与灰色路段末端重合。
   constexpr int passed = 24; // 预览已驶路程的百分比
-  const auto road = [](const int length, const auto day, const auto night) {
-    return dsl::Border().width(0).flex(length).background(tone(day, night));
+  const auto road = [](const int length, const auto day, const auto night, const float radius = 0) {
+    return dsl::Border().width(0).flex(length).background(tone(day, night)).radius(radius);
   };
   return dsl::Layers()
     .height(32)
     .valignment(layout::VerticalAlignment::Top)
-    .margin(Insets(100, 11, 100, 0))(
-      dsl::HBox().height(10).vcenter().margin(Insets(28, 0, 62, 0))(
-        road(passed, 0xff828b97, 0xff778493),
+    .margin(Insets(20, 11, 20, 0))(
+      // 进度行左右各留 20 px，轨道延伸到旗杆。
+      dsl::HBox().height(10).vcenter().margin(Insets(0, 0, 28, 0))(
+        road(passed, 0xff828b97, 0xff778493, 5),
         road(47 - passed, 0xff008463, 0xff56e5ac),
         road(6, 0xff935300, 0xffffbc42),
         road(6, 0xffc62630, 0xffff7575),
@@ -207,7 +210,8 @@ dsl::Create Navigation::traffic_strip() {
         road(5, 0xff935300, 0xffffbc42),
         road(32, 0xff008463, 0xff56e5ac)
       ),
-      dsl::HBox().margin(Insets(0, 0, 34, 0))(
+      // 车宽 56 px，左移半个车身，让两侧弹性空间的总宽度与轨道相同。
+      dsl::HBox().margin(Insets(-28, 0, 0, 0))(
         dsl::Border().width(0).flex(passed),
         dsl::Image().source(image("route-car")).fixed_size(56, 32).flex(0),
         dsl::Border().width(0).flex(100 - passed)
@@ -217,18 +221,52 @@ dsl::Create Navigation::traffic_strip() {
     .take();
 }
 
+/**
+ * 绘制离线预览的到达电量。
+ * @return 电量图标和预计值
+ */
+dsl::Create arrival_charge() {
+  const auto ink = tone(style::kSecondary, style::kSecondaryDark);
+  return dsl::HBox(7)
+    .height(36)
+    .hcenter()(
+      dsl::HBox(2).fixed_size(41, 20).vcenter().flex(0)(
+        dsl::Border().fixed_size(36, 20).radius(5).background(ink).padding(2)(
+          dsl::Border()
+            .background(tone(style::kSurface, style::kSurfaceDark))
+            .radius(3)
+            .padding(2)(dsl::Border()
+                          .background(tone(0xff008463, 0xff56e5ac))
+                          .width(20)
+                          .radius(2)
+                          .align(Alignment::CenterLeft)
+                          .height(12))
+        ),
+        dsl::Border().background(ink).fixed_size(3, 8).radius(1.5f).vcenter()
+      ),
+      label("预计到达电量 71%", 26, style::kSecondary, style::kSecondaryDark).flex(0)
+    )
+    .take();
+}
+
 dsl::Create Navigation::directions() {
-  const auto text_size = bar_width_.map([](const float width) {
-    return width <= 802 ? 30.f : 34.f;
+  const auto text_size = panel_width_.map([](const float width) {
+    return width <= 850 ? 30.f : 34.f;
   });
+  const auto surface = tone(style::kSurface, style::kSurfaceDark);
   return dsl::Border()
-    .background(tone(style::kSurface, style::kSurfaceDark))
-    .radius(30)
-    .width(bar_width_)
+    .background(surface)
+    .radius(panel_width_.map([](const float width) {
+      return width > 960 ? 26.f : 0.f;
+    }))
+    .width(panel_width_.map([](const float width) {
+      return std::min(width, 960.f);
+    }))
     .height(152)
     .align(Alignment::BottomCenter)
-    .margin(Insets(0, 0, 0, 24))
     .visible(route_)(dsl::Layers()(
+      // 宽屏只保留上方圆角，底边与可用区域齐平。
+      dsl::Border().background(surface).height(26).valignment(layout::VerticalAlignment::Bottom),
       dsl::HBox()(
         tap(
           [this] {
@@ -250,7 +288,7 @@ dsl::Create Navigation::directions() {
                 .size(text_size)
                 .flex(0)
             ),
-            label("杭州东站", 26, style::kSecondary, style::kSecondaryDark).height(36)
+            arrival_charge()
           )
         ),
         tap(
@@ -271,7 +309,7 @@ dsl::Create Navigation::directions() {
 }
 
 void Navigation::layout_children() {
-  bar_width_ = std::clamp(width() - 48.f, 0.f, 912.f);
+  panel_width_ = width();
   Widget::layout_children();
 }
 #endif
@@ -314,7 +352,11 @@ Navigation::Navigation(Widget *parent) : Widget(parent) {
     .mount(this);
 #ifdef _WIN32
   bind(route_, [this](const bool active) {
-    anchor_ = active ? .72f : .5f;
+    if (active) {
+      anchor_ = .72f;
+    } else {
+      request_location();
+    }
   });
 #endif
 }

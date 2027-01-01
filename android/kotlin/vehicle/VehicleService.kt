@@ -45,6 +45,10 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private var carLevel: Float? = null
     private var carCapacity: Float? = null
     private var carNominal: Float? = null
+    private var residualDeciKwh: Int? = null
+    private var socPermille: Int? = null
+    @Volatile var navigationEnergy: ArrivalEnergy? = null
+        private set
     private val assistSeen = hashMapOf<Int, Any?>()
     private var lastSpeed: Int? = null
     private var currentGear = -1
@@ -131,6 +135,7 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         }
         if (force || reading.chargeConsumption != published.chargeConsumption) {
             published.chargeConsumption = reading.chargeConsumption
+            updateNavigationEnergy()
             Native.publishFloat(Channel.VEHICLE, VehicleKey.CHARGE_CONSUMPTION, reading.chargeConsumption ?: -1000f)
         }
         if (force || reading.outside != published.outside) {
@@ -181,6 +186,7 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
 
     private fun publishEvents(force: Boolean = false) {
         if (!started) return
+        if (force || reading.soc != published.soc || reading.range != published.range) updateNavigationEnergy()
         if (force || reading.soc != published.soc) {
             published.soc = reading.soc
             Native.publishInt(Channel.VEHICLE, VehicleKey.BATTERY, reading.soc ?: -1)
@@ -196,6 +202,13 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         if (force || reading.lamps != published.lamps) {
             published.lamps = reading.lamps
             Native.publishInt(Channel.VEHICLE, VehicleKey.LAMPS, reading.lamps ?: -1)
+        }
+    }
+
+    /** 仅 C518 的 range 为表显纯电续航，不能用其他车型的综合续航折算电量。 */
+    private fun updateNavigationEnergy() {
+        if (Build.MODEL == "C518") {
+            navigationEnergy = arrivalEnergy(reading.soc, reading.range, reading.chargeConsumption, residualDeciKwh, socPermille)
         }
     }
 
@@ -226,6 +239,10 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private fun onCar(id: Int, area: Int, value: Any?) {
         if (!started) return
         when (id) {
+            VehicleIds.BMS_RESIDUAL_ENERGY, VehicleIds.BMS_SOC_INFO -> if (area == 0) {
+                if (id == VehicleIds.BMS_SOC_INFO) socPermille = value as? Int else residualDeciKwh = value as? Int
+                updateNavigationEnergy()
+            }
             VehicleIds.CLUSTER_SPEED -> {
                 val raw = value as? Int
                 reportSpeed(raw?.let(::decodeClusterSpeed) ?: -1, raw)
@@ -361,6 +378,8 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
             add(VehicleIds.IVS_INFO_CHANNEL)
             add(VehicleIds.DRV_FUNCTION_INFO)
             add(VehicleIds.DRIVE_COMMON_CTRL)
+            add(VehicleIds.BMS_RESIDUAL_ENERGY)
+            add(VehicleIds.BMS_SOC_INFO)
         }
         add(VehicleIds.CURRENT_GEAR)
         if (virtual == null) {
@@ -379,6 +398,8 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
 /** 车辆状态按变化字段上报。 */
 internal object VehicleService {
     @Volatile private var session: Session? = null // 当前会话，只在主线程读写
+
+    val navigationEnergy: ArrivalEnergy? get() = session?.navigationEnergy
 
     /** 启动订阅与采样，并申请能源与车速权限。 */
     fun start(activity: Activity) {
