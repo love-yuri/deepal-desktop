@@ -1,5 +1,5 @@
 // 连接与记录状态：Wi-Fi、蓝牙音频、蜂窝制式与信号、行车记录仪。
-// Android 由平台在系统回调里上报；Windows 预览使用设计稿数值。
+// Android 通过系统回调上报，Windows 预览使用模拟数据。
 
 export module deepal.services.connectivity;
 
@@ -20,12 +20,10 @@ public:
   Property<int> bars { 0 };              // 蜂窝信号格数 0–4
   Property<int> recording { -1 };        // 行车记录仪：1 录制中，0 未录制，-1 未知
 
-  /**
-   * 平台上报一轮连接状态；值没有变化的项不会通知。
-   */
-  /** 创建服务；Windows 预览写入设计稿数值。 */
+  /** 初始化连接状态。 */
   ConnectivityService();
 
+  /** 平台上报一轮连接状态，仅在值变化时通知。 */
   void publish(bool wifi_on, bool bluetooth_on, int network, int signal, int recording_on);
 };
 
@@ -47,7 +45,6 @@ void ConnectivityService::publish(
 
 ConnectivityService::ConnectivityService() {
 #ifdef _WIN32
-  // Windows 预览沿用设计稿数值；这些初值不编入车机 APK。
   publish(true, true, 5, 4, 1);
 #endif
 }

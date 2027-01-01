@@ -74,7 +74,7 @@ public:
   /** 平台报告一次控制失败；只有仍在等待该项该目标值时才回退并提示。 */
   void report_error(std::string_view key, int target, std::string message);
 
-  /** 创建服务；Windows 预览写入设计稿数值。 */
+  /** 初始化空调状态，Windows 预览使用模拟数据。 */
   HvacService();
 
 private:
@@ -273,7 +273,6 @@ void HvacService::report_error(const std::string_view key, const int target, std
 
 HvacService::HvacService() {
 #ifdef _WIN32
-  // Windows 预览沿用设计稿数值；这些初值不编入车机 APK。
   readback_ = { 47, 48, 3, 0, 0, 1, 1, 0 };
   for (std::size_t index = 0; index < readback_.size(); ++index) {
     value(static_cast<HvacField>(index)) = readback_[index];

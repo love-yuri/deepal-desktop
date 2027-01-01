@@ -1,4 +1,4 @@
-// 界面几何常量：设计尺寸、主窗分区、分屏卡片和控制面板的尺寸。数值取自 design/ 下的设计稿。
+// 主窗分区、分屏卡片和控制面板的布局尺寸。
 
 export module deepal.constants.layout;
 

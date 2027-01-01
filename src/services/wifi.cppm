@@ -72,7 +72,7 @@ public:
   /** 设备允许时尝试开启 Wi-Fi。 */
   void enable();
 
-  /** 创建服务；Windows 预览写入设计稿数值。 */
+  /** 初始化 Wi-Fi 状态，Windows 预览使用模拟网络。 */
   WifiService();
 
 private:
@@ -82,7 +82,6 @@ private:
              std::string ip, std::string scan, std::vector<WifiNetwork> found);
 
 #ifdef _WIN32
-  // Windows 预览沿用设计稿数值；这些初值不编入 Android。
   std::vector<WifiNetwork> demo_networks_ {
     {"DEEPAL-5G", 4, WifiSecurity::Wpa2, true},
     {"DEEPAL-Guest", 3, WifiSecurity::Open, false},
@@ -348,7 +347,6 @@ void WifiService::enable() {
 
 WifiService::WifiService() {
 #ifdef _WIN32
-  // Windows 预览沿用设计稿数值；这些初值不编入 Android。
   apply(true, demo_enabled_, true, demo_scanning_, !demo_ssid_.empty(), true, demo_state_, demo_request_id_,
         demo_request_ssid_, demo_request_message_, demo_ssid_, "192.168.1.42", demo_message_, demo_networks_);
 #endif

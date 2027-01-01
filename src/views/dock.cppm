@@ -37,7 +37,7 @@ Dock::Dock(Widget *parent) : Widget(parent) {
   const auto divider = [] { return dsl::Border().background(tone(0x1f1c3047, 0x33dceaff)).fixed_size(2, 60).vcenter(); };
   const auto climate = [] { shell().open(Sheet::Climate); };
   auto &state = hvac();
-  // 对应设计稿左右各 744 的区域：五个 88 热区、110 度数、2 分隔线、六段 32 间距。
+  // 左右各宽 744，包含五个 88 热区、110 的温度区、2 的分隔线和六段 32 间距。
   const auto zone = [&](const std::string_view name, const HvacField field) {
     auto &value = state.value(field);
     const auto degrees = value.map([](const int half) { return temperature(half); });

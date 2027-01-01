@@ -1,4 +1,4 @@
-// 语义色、字号、圆角和触控尺寸令牌，取值沿用 design/tokens.css。
+// 桌面共用的语义色、字号、圆角和触控尺寸。
 // 文字与图标分别取强调文字色和强调色；带主题的色值绑定在 deepal.controls 的 tone() 里生成。
 
 export module deepal.constants.style;

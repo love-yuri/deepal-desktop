@@ -35,7 +35,7 @@ public:
   Property<int> turn_right { -1 };                    // 右转向灯：1 开启，0 关闭，-1 未知
   Property<std::optional<int>> outside { std::nullopt }; // 车外摄氏温度，允许负值
 
-  /** 创建服务；Windows 预览写入设计稿数值。 */
+  /** 初始化车辆状态，Windows 预览使用模拟数据。 */
   VehicleStateService();
 
 #ifdef _WIN32
@@ -82,7 +82,6 @@ Gear gear_from_code(const int code) {
 
 VehicleStateService::VehicleStateService() {
 #ifdef _WIN32
-  // Windows 预览沿用设计稿数值；这些初值不编入车机 APK。
   speed_kph = 0;
   range_km = 428;
   battery = 82;
