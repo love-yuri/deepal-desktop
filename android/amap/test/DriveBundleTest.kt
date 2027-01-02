@@ -8,6 +8,7 @@ fun main() {
         camera to "TripNavi static beginBrowse(",
         "Utils/TripNaviViewSizeConfigUtil.js" to "TripNavi static getHeaderLeft(",
         "Utils/TripNaviWidgetVisibleUtil.js" to "TripNavi moreBtn:!1,tmcLightBar:!1,ipSkin:!1",
+        "Event/TripNaviStateEyrieEventManager.js" to "TripNavi deepal.desktop.route', ok ? JSON.stringify(",
         "Components/navi_pro_view/slide/bottom/eta/TripNaviBottomBarEta.jsx.js" to "TripNavi deepal.desktop.energy",
     )
     val drive = DriveBundle()
@@ -30,7 +31,11 @@ fun main() {
     check(pin() == DriveBundle.State.PINNED)
     check(freezes == listOf("amap_bundle_drive", "amap_bundle_drive"))
     for ((name, source) in scripts.toMap()) {
-        scripts[name] = if (name == camera) "TripNavi deepal.desktop.followZoom" else "TripNavi default"
+        scripts[name] = when (name) {
+            camera -> "TripNavi deepal.desktop.followZoom"
+            "Event/TripNaviStateEyrieEventManager.js" -> "TripNavi ajx.broadcast('deepal.desktop.route','stop')"
+            else -> "TripNavi default"
+        }
         check(pin() == DriveBundle.State.ROLLBACK)
         scripts[name] = source
     }

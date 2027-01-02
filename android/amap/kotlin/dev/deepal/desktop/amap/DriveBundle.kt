@@ -11,6 +11,7 @@ internal class DriveBundle {
             "Utils/TripNaviMapUtil.js" to "static beginBrowse(",
             "Utils/TripNaviViewSizeConfigUtil.js" to "static getHeaderLeft(",
             "Utils/TripNaviWidgetVisibleUtil.js" to "moreBtn:!1,tmcLightBar:!1,ipSkin:!1",
+            "Event/TripNaviStateEyrieEventManager.js" to "deepal.desktop.route', ok ? JSON.stringify(",
             "Components/navi_pro_view/slide/bottom/eta/TripNaviBottomBarEta.jsx.js" to "deepal.desktop.energy",
         )
     }
