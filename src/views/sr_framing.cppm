@@ -10,6 +10,35 @@ export namespace deepal {
 /** 镜头状态只影响取景，不控制车辆，也不代表已识别红灯。 */
 enum class SrMode { Park, Drive, Wait };
 
+/** 用显示时钟推进自主采样，单次回调最多生成一帧。 */
+class SrCadence {
+public:
+  /**
+   * 按上次目标时刻推进，漏过的周期不排队补画。
+   * @param time_ns 显示刷新时间戳，单位纳秒
+   * @param rate 期望的每秒采样数，必须为正
+   * @return 本次刷新是否需要检查新画面
+   */
+  [[nodiscard]] bool due(const std::int64_t time_ns, const int rate) noexcept {
+    const auto period = 1'000'000'000LL / rate;
+    // 留出时钟量化和显示周期的小幅误差，防止 30 Hz 偶尔等到第三次刷新。
+    constexpr std::int64_t kTolerance = 1'000'000;
+    if (rate_ != rate || time_ns - next_ >= period) {
+      rate_ = rate;
+      next_ = time_ns;
+    }
+    if (time_ns + kTolerance < next_) {
+      return false;
+    }
+    next_ += period;
+    return true;
+  }
+
+private:
+  std::int64_t next_ = 0; // 下一次目标显示时刻
+  int rate_ = 0;          // 上次采样频率
+};
+
 /** 订阅车速和挡位决定自动机位。用户手动环绕时保留手势开始时的机位。 */
 class SrFraming {
 public:

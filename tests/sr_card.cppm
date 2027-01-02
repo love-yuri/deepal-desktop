@@ -592,6 +592,25 @@ bool check_energy(const std::filesystem::path &directory) {
 export namespace deepal::tests {
 
 /**
+ * 模拟显示信号和一段长停顿，验证限频、变频和跳过过期帧。
+ * @return 每个刷新周期最多消费一次，恢复时不会追赶已经错过的帧
+ */
+bool has_valid_cadence() {
+  SrCadence cadence;
+  constexpr std::int64_t kTick = 16'666'667;
+  for (int i = 0; i < 120; ++i) {
+    if (cadence.due(i * kTick, 30) != (i % 2 == 0)) {
+      return false;
+    }
+  }
+  return cadence.due(211 * kTick, 30) && !cadence.due(212 * kTick, 30)
+         && cadence.due(213 * kTick, 60) && cadence.due(214 * kTick, 60)
+         && cadence.due(215 * kTick, 10) && !cadence.due(220 * kTick, 10)
+         && cadence.due(221 * kTick, 10) && cadence.due(222 * kTick, 5)
+         && !cadence.due(233 * kTick, 5) && cadence.due(234 * kTick, 5);
+}
+
+/**
  * 检查重复采样、仪表信号、道路和视口分别触发的失效范围。
  * @return 只在全部三维输入不变时复用上一帧
  */
@@ -705,7 +724,7 @@ bool has_valid_road_quads() {
  * @return 成功为零
  */
 int check_sr(const std::filesystem::path &directory) {
-  if (!has_valid_scene_cache()) {
+  if (!has_valid_cadence() || !has_valid_scene_cache()) {
     return 19;
   }
   if (!has_valid_timeline() || !has_valid_framing()) {

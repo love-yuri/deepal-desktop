@@ -341,6 +341,9 @@ public:
     return !map_loaded_ && is_waiting_for_map();
   }
 
+  /** @return 托管地图是否刚收到拖动或缩放，包含松手后短暂的惯性出图 */
+  [[nodiscard]] static bool map_in_motion() noexcept;
+
   /** @return 当前会话是否已呈现目标画面，或已退回桌面自己的入口 */
   [[nodiscard]] bool is_presented() const noexcept {
     if (!is_live()) {
@@ -761,6 +764,10 @@ private:
     if (masked == AMOTION_EVENT_ACTION_CANCEL || masked == AMOTION_EVENT_ACTION_UP) capture_ = -1;
     if (!card || !card->is_live() || captured_token_ != card->token() || !card->area_[2])
       return true;
+    if (card->slot_ == 0 && card->is_hosted() && masked == AMOTION_EVENT_ACTION_MOVE) {
+      // 只记录实际移动。按住不动或窗口丢失取消事件时，自动恢复常规刷新。
+      card->last_move_ = std::chrono::steady_clock::now();
+    }
     forward(card, event, ox, oy, action);
     return true;
   }
@@ -802,11 +809,18 @@ private:
   std::array<int, 4> actual_rect_ {};  // 平台上报的托管窗口实际生效矩形（内容区像素）
   std::shared_ptr<CardStream> stream_;
   ImagePtr image_;
-  bool frozen_ = false; // 拖动及吸附期间暂停采样和下层窗口布局
+  bool frozen_ = false;                                // 拖动及吸附期间暂停采样和下层窗口布局
+  std::chrono::steady_clock::time_point last_move_ {}; // 最近一次主动移动地图的时刻
   static inline DisplayCard *cards_[2] {};
   static inline int capture_ = -1;
   static inline jlong captured_token_ = 0;
 };
+
+bool DisplayCard::map_in_motion() noexcept {
+  const auto *const map = cards_[0]; // 地图槽位与原生输入在同一线程访问
+  return map && map->is_live() && map->is_hosted()
+         && std::chrono::steady_clock::now() - map->last_move_ < std::chrono::milliseconds(350);
+}
 
 #endif
 

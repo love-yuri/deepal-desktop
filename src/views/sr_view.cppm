@@ -4,6 +4,9 @@ import std;
 import yuri.core;
 import yuri.ui;
 import yuri.graphics;
+#ifdef __ANDROID__
+import yuri.platform.android;
+#endif
 import deepal.controls;
 import deepal.app.scheduler;
 import deepal.services.appearance;
@@ -106,6 +109,29 @@ private:
    */
   void indicators(gfx::Canvas *canvas, const SrSample &sample, const layout::Insets &bars);
 
+  /**
+   * 按仪表状态覆盖感知帧的自车信号。
+   * @param frame 当前采样
+   */
+  void apply_vehicle(sr::SceneFrame &frame) const;
+
+#ifdef __ANDROID__
+  /**
+   * 在显示刷新时检查是否需要提交新的三维画面或仪表。
+   * @param time_ns 显示时钟纳秒
+   */
+  void on_vsync(std::int64_t time_ns);
+
+  SrCadence cadence_;                             // 与窗口共享的采样节奏
+  std::optional<SrSample> ready_;                 // 回调刚取到的场景，绘制时直接消费
+  sr::Time sampled_at_ = 0;                       // 防止隐藏期间尚未提交的采样在恢复后被复用
+  bool armed_ = false;                            // 仅在实际绘制后续订
+  bool moving_ = false;                           // 交互和机位过渡逐次刷新
+  bool settling_ = false;                         // 车速跟随等相机运动尚未结束
+  bool available_ = false;                        // 上次仪表显示的感知可用状态
+  std::optional<gfx::scene::Camera> last_camera_; // 比较自动跟随视角
+#endif
+
   SrFraming framing_;                             // 仪表订阅与停车、行驶、等灯的取景状态
   SrFeed feed_;                                   // 车端只读场景
   sr::SceneRenderer renderer_ { "resources/sr" }; // 按需加载并保留模型
@@ -141,6 +167,7 @@ SrView::SrView(Widget *parent) : MouseWidget(parent) {
   bind(drive_assist().cruise_kph, refresh);
 #ifdef __ANDROID__
   renderer_.samples = 2;
+  connect<&SrView::on_vsync>(yuri::platform::android::vsync);
 #endif
 }
 
@@ -248,18 +275,8 @@ void SrView::indicators(
   }
 }
 
-void SrView::paint(gfx::Canvas *const canvas) {
-  if (width() < 2 || height() < 2) {
-    return;
-  }
-  const auto now = sr::now_us();
-  const float dt = std::clamp(float(now - last_) * 1e-6f, 0.f, .1f);
-  last_ = now;
-  auto sample = feed_.sample(now);
-  auto &frame = sample.frame;
+void SrView::apply_vehicle(sr::SceneFrame &frame) const {
   const auto &state = vehicle();
-  const bool red = std::ranges::contains(frame.signals, sr::Signal::red);
-  framing_.update(state.gear.get(), state.speed_kph.get(), state.brake.get() == 1, red, now);
   const auto speed = framing_.speed();
   frame.ego.speed_mps = speed >= 0 ? std::optional<float>(speed / 3.6f) : std::nullopt;
   if (state.brake.get() >= 0) {
@@ -267,8 +284,60 @@ void SrView::paint(gfx::Canvas *const canvas) {
   }
   frame.ego.left = state.turn_left.get() == 1;
   frame.ego.right = state.turn_right.get() == 1;
-  const bool dark = appearance().dark.get();
-  frame.night = dark;
+  frame.night = appearance().dark.get();
+}
+
+#ifdef __ANDROID__
+void SrView::on_vsync(const std::int64_t time_ns) {
+  if (
+    !std::exchange(armed_, false) || !attached_window() || !visible_in_tree() || width() < 2
+    || height() < 2 || failed_
+  ) {
+    return;
+  }
+  const bool dragging_map = !moving_ && available_ && vehicle().gear.get() == Gear::Park
+                            && vehicle().speed_kph.get() == 0 && DisplayCard::map_in_motion();
+  const int rate = moving_ ? 60 : dragging_map ? 10 : available_ ? 30 : 5;
+  if (cadence_.due(time_ns, rate)) {
+    if (moving_ || settling_) {
+      request_repaint();
+      return;
+    }
+    const auto now = sr::now_us();
+    auto sample = feed_.sample(now);
+    apply_vehicle(sample.frame);
+    // 即使长时间没有到包也要检查超时，只有可见内容改变才唤醒整窗绘制。
+    if (sample.available != available_ || !renderer_.unchanged(sample.frame)) {
+      sampled_at_ = now;
+      ready_ = std::move(sample);
+      request_repaint();
+      return;
+    }
+  }
+  armed_ = yuri::platform::android::request_vsync();
+}
+#endif
+
+void SrView::paint(gfx::Canvas *const canvas) {
+  if (width() < 2 || height() < 2) {
+    return;
+  }
+  const auto now = sr::now_us();
+  const float dt = std::clamp(float(now - last_) * 1e-6f, 0.f, .1f);
+  last_ = now;
+#ifdef __ANDROID__
+  // 只在本次显示周期内复用采样。切后台、换位或重建表面后重新判断各路感知是否超时。
+  constexpr sr::Time kRefreshUs = 1'000'000 / 60;
+  auto sample = ready_ && now - sampled_at_ <= kRefreshUs ? std::move(*ready_) : feed_.sample(now);
+  ready_.reset();
+#else
+  auto sample = feed_.sample(now);
+#endif
+  auto &frame = sample.frame;
+  const auto &state = vehicle();
+  const bool red = std::ranges::contains(frame.signals, sr::Signal::red);
+  framing_.update(state.gear.get(), state.speed_kph.get(), state.brake.get() == 1, red, now);
+  apply_vehicle(frame);
   const bool manual = orbit_.manual;
   const auto lens = framing_.lens(width(), dt, manual, appearance().reduce_motion.get());
   // 镜头避开上方车速区，车身下方不再预留操作栏。
@@ -304,13 +373,22 @@ void SrView::paint(gfx::Canvas *const canvas) {
   if (!failed_ && !refresh_.pending()) {
     const bool moving = framing_.pending() || manual || std::abs(orbit_.yaw) > .0001f
                         || std::abs(orbit_.pitch) > .0001f || std::abs(orbit_.zoom) > .0001f;
-#ifdef _WIN32
+#ifdef __ANDROID__
+    moving_ = moving;
+    available_ = sample.available;
+    settling_ = !last_camera_ || *last_camera_ != camera;
+    last_camera_ = camera;
+    armed_ = yuri::platform::android::request_vsync();
+    if (armed_) {
+      return;
+    }
+#else
     if (!moving) {
       return;
     }
 #endif
-    // 一次性预约使不可见的卡片自然停止刷新。
-    const auto interval = moving ? 16 : sample.available ? 33 : 200;
+    // Windows 预览和缺少原生刷新源的设备使用一次性兜底，隐藏卡片不续订。
+    const int interval = moving ? 16 : sample.available ? 33 : 200;
     refresh_ = scheduler().after(std::chrono::milliseconds(interval), [this] {
       refresh_.cancel();
       request_repaint();
