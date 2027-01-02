@@ -13,6 +13,7 @@ import dev.deepal.desktop.shell.HostedMapStartup
  */
 internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
     private var pending = false
+    private val publisher by lazy { DomainPublisher() }
 
     init {
         runCatching { HostedAjx.install() }
@@ -22,12 +23,14 @@ internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
     override fun pinNavigation() = HostedAjx.pinNavigation()
 
     override fun observeNavigation(): AutoCloseable {
-        val route = GuideRouteObserver()
+        publisher.start()
+        val route = GuideRouteObserver(publisher)
         val zoom = runCatching { FollowZoom() }
             .onFailure { Log.w("DesktopMapApp", "跟车缩放监听不可用", it) }.getOrNull()
         return AutoCloseable {
-            zoom?.close()
             route.close()
+            publisher.stop()
+            zoom?.close()
         }
     }
 
