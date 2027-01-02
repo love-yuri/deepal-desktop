@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
+import android.os.SystemClock
 import android.util.Log
 import dev.deepal.desktop.core.Worker
 import dev.deepal.desktop.core.Workers
@@ -65,6 +66,14 @@ internal object CarLink {
 
     private var qrRevision = 0L // 仅主线程读写，刷新或关闭面板后丢弃晚到的解码结果
     private val seen = LinkedHashSet<String>() // 最近处理过的推送消息编号
+    private var planAt = 0L
+    private var planStatus = "none"
+
+    /** 主进程上一次收件的处理结果。不能据时间相近认定与当前引导是同一路线。 */
+    fun planDiagnostics(): String {
+        if (planAt == 0L) return "phone=none"
+        return "phone=$planStatus phoneAgeMs=${SystemClock.elapsedRealtime() - planAt}"
+    }
 
     /** 引擎服务的消息。 */
     private val incoming = Handler(Looper.getMainLooper()) { message ->
@@ -243,19 +252,26 @@ internal object CarLink {
     }
 
     private fun onPlan(plan: CarLinkPlan) {
+        planAt = SystemClock.elapsedRealtime()
+        planStatus = "no_host"
         val activity = hosted.get() ?: return
         val scheme = plan.scheme
         if (scheme == null) {
+            planStatus = "incomplete"
             ui.banner("手机路线数据不完整，无法还原，请重新发送")
             return
         }
-        if (plan.dedup.isNotEmpty() && plan.dedup in seen) return
+        if (plan.dedup.isNotEmpty() && plan.dedup in seen) {
+            planStatus = "duplicate"
+            return
+        }
         // 高德重写了 Activity.startActivity。用应用上下文把新 Intent 交给现有的托管实例。
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(scheme))
             .setClassName(activity, kHostedActivity)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         runCatching { activity.applicationContext.startActivity(intent) }
             .onSuccess {
+                planStatus = if (plan.restore) "route_requested" else "place_requested"
                 if (plan.dedup.isNotEmpty()) {
                     seen.add(plan.dedup)
                     if (seen.size > 64) seen.remove(seen.first())
@@ -263,6 +279,7 @@ internal object CarLink {
                 ui.banner(if (plan.restore) "正在还原手机路线：${plan.name}" else "手机发送的地点：${plan.name}")
                 Log.i(kLogTag, "已交给高德规划页，路线还原=${plan.restore}")
             }.onFailure {
+                planStatus = "open_failed"
                 Log.w(kLogTag, "无法打开高德规划页 ${it.javaClass.simpleName}")
                 ui.banner("无法打开手机发送的路线，请重新发送")
             }

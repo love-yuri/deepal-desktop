@@ -35,10 +35,13 @@ import dev.deepal.desktop.shell.AppHost
 import dev.deepal.desktop.shell.CarLinkHook
 import dev.deepal.desktop.shell.DesktopSettings
 import dev.deepal.desktop.shell.HostedCard
+import dev.deepal.desktop.shell.HostedMapStartup
 import dev.deepal.desktop.shell.LocalAdb
 import dev.deepal.desktop.vehicle.VehicleService
 import dev.deepal.desktop.wifi.WifiService
 import java.io.File
+import java.io.FileDescriptor
+import java.io.PrintWriter
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
@@ -69,6 +72,15 @@ class DesktopActivity : NativeActivity() {
 
     /** 供原生入口判断是否只服务生命周期，避免两个桌面同时创建原生窗口。 */
     fun isShellOnly(): Boolean = shellOnly
+
+    override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
+        if (args?.contains("navigation-status") != true) {
+            super.dump(prefix, fd, writer, args)
+            return
+        }
+        val state = (application as? HostedMapStartup)?.navigationDiagnostics() ?: "guide=unavailable"
+        writer.println("${prefix}DeepalNavigation $state")
+    }
 
     private val closeOverlay = OnBackInvokedCallback {
         // 返回键是一次事件而不是状态：请求 native 关闭最上层的弹层或浮窗。

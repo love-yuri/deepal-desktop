@@ -52,6 +52,7 @@ internal interface HostedMapStartup {
     fun startMap()
     fun pinNavigation()
     fun observeNavigation(): AutoCloseable
+    fun navigationDiagnostics(): String
 }
 
 /**

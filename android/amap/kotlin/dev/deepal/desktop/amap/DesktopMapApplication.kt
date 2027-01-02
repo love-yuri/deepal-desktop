@@ -5,6 +5,7 @@ import android.os.Looper
 import android.util.Log
 import com.autonavi.minimap.lite.NewMapApplication
 import dev.deepal.desktop.DesktopActivity
+import dev.deepal.desktop.amap.carlink.CarLink
 import dev.deepal.desktop.shell.HostedMapStartup
 
 /**
@@ -13,6 +14,7 @@ import dev.deepal.desktop.shell.HostedMapStartup
  */
 internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
     private var pending = false
+    private var observer: GuideRouteObserver? = null
     private val publisher by lazy { DomainPublisher() }
 
     init {
@@ -22,12 +24,19 @@ internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
 
     override fun pinNavigation() = HostedAjx.pinNavigation()
 
+    override fun navigationDiagnostics(): String {
+        val route = observer?.diagnostics() ?: "guide=unavailable"
+        return "${CarLink.planDiagnostics()} $route ${publisher.diagnostics()} domainAck=unavailable"
+    }
+
     override fun observeNavigation(): AutoCloseable {
         publisher.start()
         val route = GuideRouteObserver(publisher)
+        observer = route
         val zoom = runCatching { FollowZoom() }
             .onFailure { Log.w("DesktopMapApp", "跟车缩放监听不可用", it) }.getOrNull()
         return AutoCloseable {
+            if (observer === route) observer = null
             route.close()
             publisher.stop()
             zoom?.close()
