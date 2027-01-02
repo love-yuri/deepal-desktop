@@ -95,6 +95,7 @@ internal class HostedAmapChrome(
     private var pendingLocation: LocateTransition? = null // 地图接受视角变更后才消费请求
     private var verifyViewUntil = 0L              // 高德可能在首次定位后再次写入缓存视角
     private var mapTouching = false               // 手指正按在地图上
+    private val gesture = if (android.os.Build.MODEL == "C518") HostedMapGesture() else null
     private var lastMapTouchAt = 0L               // 最近一次触摸地图的时刻
     private var followLoggedAt = 0L               // 上次记录跟随的时刻
     private var followRevision = 0L               // 视角修正也需等待底图重新出帧
@@ -312,6 +313,15 @@ internal class HostedAmapChrome(
         navi = null
     }
 
+    private fun updateGesture(active: Boolean) {
+        val guard = gesture ?: return
+        if (!active && !guard.active) return
+        runCatching {
+            val map = mapTool.getMethod("getMapView").invoke(null)
+            if (active) map?.let(guard::begin) else guard.restore(map)
+        }.onFailure { Log.w(kLogTag, "无法更新车机首页地图渲染设置", it) }
+    }
+
     /** 托管界面收到一次触摸：记录是否正在拖动/缩放地图，供首页跟随与导航自动回正判断。 */
     fun notifyTouch(action: Int, points: FloatArray) {
         val masked = action and android.view.MotionEvent.ACTION_MASK
@@ -326,6 +336,7 @@ internal class HostedAmapChrome(
                     val y = points[2] * height
                     mapTouching = !hitsButton(x, y)
                     if (mapTouching) {
+                        if (foreground && homeOnTop && navi?.isNavigating != true) updateGesture(true)
                         cancelLocation()
                         lastMapTouchAt = now
                     }
@@ -523,6 +534,7 @@ internal class HostedAmapChrome(
             if (accountPending || pendingLocation != null) main.post(onHomeReady)
             main.postDelayed(followTick, kFollowTickMillis)
         } else {
+            updateGesture(false)
             mapTouching = false
         }
     }
