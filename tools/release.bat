@@ -1,4 +1,4 @@
 @echo off
 setlocal
-python -I -u "%~dp0release.py"
+python -I -X utf8 -u "%~dp0release.py" %*
 exit /b %ERRORLEVEL%
