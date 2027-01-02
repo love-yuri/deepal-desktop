@@ -51,6 +51,12 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
             ensureStorageReady()
             suppressShortcutPrompt()
             configureVoiceMix()
+            // 首页先于 onResume 读取外观偏好。让首个地图样式和页面一起跟随系统。
+            prefs("sp_appearance_config") { prefs ->
+                if (prefs.getInt("darkModeSwitch", 0) != 1 || prefs.getInt("defaultMode_local", -1) != 2) {
+                    prefs.edit().putInt("darkModeSwitch", 1).putInt("defaultMode_local", 2).apply()
+                }
+            }
         }
 
         /** 驾车页创建时会先迁移旧开关，必须同时清掉旧值，避免把“不干预音乐”覆盖成暂停或压低音量。 */
@@ -63,10 +69,10 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
             }
         }
 
-        private fun prefs(builder: (android.content.SharedPreferences) -> Unit) {
+        private fun prefs(name: String = "SharedPreferences", builder: (android.content.SharedPreferences) -> Unit) {
             runCatching {
                 val prefType = Class.forName("com.amap.bundle.mapstorage.MapSharePreference")
-                val pref = prefType.getConstructor(String::class.java).newInstance("SharedPreferences")
+                val pref = prefType.getConstructor(String::class.java).newInstance(name)
                 val prefs = prefType.getMethod("sharedPrefs").invoke(pref) as android.content.SharedPreferences
                 builder(prefs)
             }.onFailure { Log.w(kNaviTag, "读写高德 SharedPreferences 失败", it) }

@@ -428,6 +428,12 @@ internal class HostedAmapChrome(
             if (!surface.holder.surface.isValid || frame.width() != width || frame.height() != height) return false
             // 等宽换位没有新投影。窗口到位后直接定位，不等待一次不会发生的地图缩放。
             if (!startup && !resized && !toolsVisible) return true
+            // 高德会先恢复缓存样式。目标样式与实际出图都跟上桌面后，再累计可揭开遮罩的新帧。
+            if (startup && toolsVisible && !syncMapTime(map, waitForRender = true)) {
+                firstFrame = -1L
+                requestFrame(map, map.javaClass.getMethod("getTotalRenderFrames").invoke(map) as Long)
+                return false
+            }
             if (startup && !pageOnly && (!toolsVisible || awaitingFirstFix())) {
                 firstFrame = -1L
                 return false
@@ -467,29 +473,38 @@ internal class HostedAmapChrome(
                 firstFrame = count
                 requestedFrame = -1L
             }
-            // 静止的地图按需绘制，每收到一帧再请求下一帧。
-            if (requestedFrame != count) {
-                requestedFrame = count
-                map.javaClass.getMethod("requestMapRender").invoke(map)
-            }
+            requestFrame(map, count)
             false
         }.getOrElse {
             Log.w(kLogTag, "无法读取底图渲染帧，按托管窗口提交状态恢复显示", it)
             true
         }
+
+        /** 静止的地图按需绘制，每收到一帧再请求下一帧。 */
+        private fun requestFrame(map: Any, count: Long) {
+            if (requestedFrame == count) return
+            requestedFrame = count
+            map.javaClass.getMethod("requestMapRender").invoke(map)
+        }
     }
 
-    private fun syncMapTime(map: Any) {
+    private fun syncMapTime(map: Any, waitForRender: Boolean = false): Boolean =
         runCatching {
             val time = if (dark) 1 else 0
-            // false 读取目标样式。保留地图类型和图层状态，仅替换 MAPVIEW_TIME。
-            fun style(name: String) = map.javaClass.getMethod(name, Boolean::class.javaPrimitiveType).invoke(map, false) as Int
-            if (style("getMapTime") == time) return
-            val int = Int::class.javaPrimitiveType
-            map.javaClass.getMethod("setMapModeAndStyle", int, int, int)
-                .invoke(map, style("getMapMode"), time, style("getMapModeState"))
-        }.onFailure { Log.w(kLogTag, "同步高德首页底图日夜模式失败", it) }
-    }
+            // false 读取目标样式，true 读取当前样式。保留地图类型和图层状态，仅替换 MAPVIEW_TIME。
+            fun style(name: String, now: Boolean = false) =
+                map.javaClass.getMethod(name, Boolean::class.javaPrimitiveType).invoke(map, now) as Int
+            if (style("getMapTime") != time) {
+                val int = Int::class.javaPrimitiveType
+                map.javaClass.getMethod("setMapModeAndStyle", int, int, int)
+                    .invoke(map, style("getMapMode"), time, style("getMapModeState"))
+                return false
+            }
+            !waitForRender || style("getMapTime", now = true) == time
+        }.getOrElse {
+            Log.w(kLogTag, "同步高德底图日夜模式失败", it)
+            true // 旧版引擎不支持样式查询时，仍可按原来的帧数放行。
+        }
 
     /** 搜索、设置和定位同步显隐，仅在状态发生变化时跨过 JNI。 */
     private fun setToolsVisible(visible: Boolean) {
