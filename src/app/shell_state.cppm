@@ -27,7 +27,8 @@ enum class Sheet {
   Wifi,
   MapSettings,
   MapLogout,
-  Energy
+  Energy,
+  MapPoint
 };
 
 /** 跨面板动作。面板只发出请求，由主窗决定如何执行。 */

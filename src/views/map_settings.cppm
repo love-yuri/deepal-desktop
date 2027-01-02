@@ -27,6 +27,9 @@ dsl::ButtonNode map_settings_button();
  */
 dsl::Create map_settings_panel();
 
+/** 展示高德底图点选的地点，只显示名称、位置和营业时间。 */
+dsl::Create map_point_panel();
+
 /**
  * 创建手机高德退出确认页，与设置列表共用一个弹层。
  * @return 带取消和退出按钮的面板正文
@@ -145,6 +148,28 @@ dsl::Create map_settings_panel() {
         map_setting_rule(),
         map_setting_row(MapSetting::Layers, "mapLayers", "地图设置", "地图模式与显示内容")
       ))
+    )
+    .take();
+}
+
+dsl::Create map_point_panel() {
+  const auto row = [](const std::string_view title, const Property<std::string> &value) {
+    return dsl::HBox(24).height(88).flex(0)(
+      label(title, style::kCaption, style::kSecondary, style::kSecondaryDark)
+        .width(168)
+        .flex(0)
+        .content_align(Alignment::CenterLeft),
+      label(value, style::kBody).flex(1).content_align(Alignment::CenterLeft)
+    );
+  };
+  const auto &place = map();
+  return dsl::VBox()
+    .visible(shell().sheet == Sheet::MapPoint)(
+      row("地点名称", place.point_name),
+      dsl::Border().height(2).flex(0).background(style::rule()),
+      row("位置", place.point_address),
+      dsl::Border().height(2).flex(0).background(style::rule()),
+      row("营业时间", place.point_hours)
     )
     .take();
 }

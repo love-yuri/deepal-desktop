@@ -82,7 +82,14 @@ enum class HvacKey : int { Round = 1, Diagnostic = 2, ErrorTarget = 16, ErrorMes
 enum class MediaKey : int { Session = 1, Artwork = 2 };
 enum class WifiKey : int { Snapshot = 1 };
 enum class ConnectivityKey : int { State = 1 };
-enum class CardKey : int { MapEmbedded = 1, AppState = 2, MapHome = 3, MapPhoneLoggedIn = 4 };
+enum class CardKey : int {
+  MapEmbedded = 1,
+  AppState = 2,
+  MapHome = 3,
+  MapPhoneLoggedIn = 4,
+  MapPoint = 5,
+  MapPointDetail = 6
+};
 enum class ShellKey : int { Back = 1 };
 enum class SettingsKey : int { State = 1, Message = 2, DefaultDesktop = 3 };
 
@@ -296,6 +303,8 @@ void publish_int(const int channel, const int key, const int value) {
         case CardKey::AppState: apps().publish_state(value); break;
         case CardKey::MapHome: map().home_visible = value != 0; break;
         case CardKey::MapPhoneLoggedIn: map().phone_logged_in = value != 0; break;
+        case CardKey::MapPoint:
+        case CardKey::MapPointDetail: break; // 地点信息通过 publish_blob 整组提交
       }
       break;
     case Channel::Hvac:
@@ -437,6 +446,34 @@ void publish_media_artwork(const std::vector<std::uint8_t> &bytes) {
   });
 }
 
+/** 地点查询可能晚于关闭操作返回。仅允许当前选点更新已经打开的详情。 */
+void publish_map_point(const CardKey key, const std::vector<std::uint8_t> &bytes) {
+  static int current = 0; // 与 Kotlin 的选点序号一致，只在桌面 UI 线程读写
+  Reader reader { bytes };
+  const int request = reader.i32();
+  auto name = reader.text();
+  auto address = reader.text();
+  auto hours = reader.text();
+  if (!reader.ok || reader.offset != bytes.size() || !map().home_visible.get()) {
+    return;
+  }
+  auto &state = shell();
+  if (key == CardKey::MapPoint) {
+    if (state.modal.get() || state.settings.get()) {
+      return;
+    }
+    current = request;
+  } else if (current != request || !state.modal.get() || state.sheet.get() != Sheet::MapPoint) {
+    return;
+  }
+  map().point_name = std::move(name);
+  map().point_address = std::move(address);
+  map().point_hours = std::move(hours);
+  if (key == CardKey::MapPoint) {
+    state.open(Sheet::MapPoint);
+  }
+}
+
 /** 按 (channel, key) 写入一条二进制消息：需要保持一致的一组值。 */
 void publish_blob(const int channel, const int key, const std::vector<std::uint8_t> &bytes) {
   if (static_cast<Channel>(channel) == Channel::Media) {
@@ -447,6 +484,11 @@ void publish_blob(const int channel, const int key, const std::vector<std::uint8
     }
   } else if (static_cast<Channel>(channel) == Channel::Wifi) {
     wifi().publish_snapshot(bytes);
+  } else if (static_cast<Channel>(channel) == Channel::Card) {
+    const auto card_key = static_cast<CardKey>(key);
+    if (card_key == CardKey::MapPoint || card_key == CardKey::MapPointDetail) {
+      publish_map_point(card_key, bytes);
+    }
   }
 }
 

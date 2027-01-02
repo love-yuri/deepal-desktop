@@ -340,8 +340,8 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
   const auto &sheet = shell().sheet;
   const auto title = sheet.map([](const Sheet current) {
     constexpr std::string_view kNames[] = {
-      "车辆通知", "驾驶员资料", "双区空调",     "媒体音量",          "蓝牙电话",
-      "全部应用", "Wi-Fi",      "高德地图设置", "退出手机高德账号？", "电量与行程"
+      "车辆通知", "驾驶员资料",   "双区空调",           "媒体音量",   "蓝牙电话", "全部应用",
+      "Wi-Fi",    "高德地图设置", "退出手机高德账号？", "电量与行程", "地点信息"
     };
     return std::string(kNames[static_cast<int>(current)]);
   });
@@ -349,7 +349,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
     return label(text, 30).height(60).content_align(Alignment::CenterLeft).visible(shell().sheet == current);
   };
   const auto width = sheet.map([](const Sheet current) {
-    if (current == Sheet::MapSettings) {
+    if (current == Sheet::MapSettings || current == Sheet::MapPoint) {
       return kMapSettingsWidth;
     }
     if (current == Sheet::MapLogout) {
@@ -393,6 +393,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         apps(),
         wifi(),
         map_settings_panel(),
+        map_point_panel(),
         map_logout_panel()
       ))
   )

@@ -35,6 +35,9 @@ public:
   Property<bool> embedded { false };
   Property<bool> home_visible { false }; // 托管高德首页在前台且没有被其他页面覆盖
   Property<bool> phone_logged_in { false }; // 仅手机高德确认已登录时显示退出入口
+  Property<std::string> point_name;         // 本次点选的地点名称
+  Property<std::string> point_address;      // 地址缺失时显示点选坐标
+  Property<std::string> point_hours;        // 高德提供的营业时间
 
   /**
    * 请求在独立任务中打开导航。

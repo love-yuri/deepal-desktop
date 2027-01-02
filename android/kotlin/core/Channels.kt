@@ -85,6 +85,8 @@ internal object CardKey {
     const val APP_STATE = 2
     const val MAP_HOME = 3 // 仅在托管高德首页可以打开地图设置
     const val MAP_PHONE_LOGGED_IN = 4 // 手机高德账号状态，与车机扫码登录相互独立
+    const val MAP_POINT = 5 // 地图点按或长按，立即打开桌面地点面板
+    const val MAP_POINT_DETAIL = 6 // 仅更新同一次选点尚未关闭的面板
 }
 
 internal object ShellKey {
