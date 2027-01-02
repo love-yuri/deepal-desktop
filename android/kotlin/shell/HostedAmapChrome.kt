@@ -57,6 +57,11 @@ private const val kHandleHeight = 88 // 桌面导航卡片顶部三点拖柄的�
 private const val kStatusHeight = 94
 private const val kDockHeight = 162
 
+/** 高德底图与导航共用的坐标，双零是高德尚未定位时的空值。 */
+internal data class MapPosition(val lon: Double, val lat: Double) {
+    val valid: Boolean get() = lon in -180.0..180.0 && lat in -90.0..90.0 && (lon != 0.0 || lat != 0.0)
+}
+
 /** 与 deepal.services.map_host 的 MapSetting 编号一致，仅处理这些设置操作。 */
 internal enum class MapSetting(val id: Int, val title: String, val uiMode: Int? = null) {
     PHONE_ACCOUNT(1, "手机高德地图登录"),
@@ -769,6 +774,18 @@ internal class HostedAmapChrome(
         }
         // 与高德 setMapCenterScreen 相同，中心反向平移锚点相对定位点的偏差。
         return Point(x + (x - anchor.x), y + (y - anchor.y))
+    }
+
+    /** 无定位时高德的地图工具会退回地图中心，计算距离必须直接读取定位服务。 */
+    fun currentMapLocation(): MapPosition? {
+        if (activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED ||
+            activity.getSystemService(LocationManager::class.java)?.isLocationEnabled != true) return null
+        val service = Class.forName("com.amap.AppInterfaces").getMethod("getLocationService").invoke(null)
+        val fix = service.javaClass.getMethod("getLatestLocation", Int::class.javaPrimitiveType)
+            .invoke(service, 0) ?: return null
+        val lon = fix.javaClass.getMethod("getLongitude").invoke(fix) as Double
+        val lat = fix.javaClass.getMethod("getLatitude").invoke(fix) as Double
+        return MapPosition(lon, lat).takeIf { it.valid }
     }
 
     private fun latestPoint(): Any? = runCatching {

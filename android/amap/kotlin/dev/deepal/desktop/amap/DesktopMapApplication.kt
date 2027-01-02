@@ -24,6 +24,9 @@ internal class DesktopMapApplication : NewMapApplication(), HostedMapStartup {
 
     override fun pinNavigation() = HostedAjx.pinNavigation()
 
+    override fun navigateToPoint(request: Int, desktop: DesktopActivity): Boolean =
+        MapPoint.navigate(request, desktop)
+
     override fun navigationDiagnostics(): String {
         val route = observer?.diagnostics() ?: "guide=unavailable"
         return "${CarLink.planDiagnostics()} $route ${publisher.diagnostics()} domainAck=unavailable"

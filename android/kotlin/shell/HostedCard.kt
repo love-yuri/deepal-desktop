@@ -52,6 +52,7 @@ internal interface HostedMapStartup {
     fun pinNavigation()
     fun observeNavigation(): AutoCloseable
     fun navigationDiagnostics(): String
+    fun navigateToPoint(request: Int, desktop: DesktopActivity): Boolean
 }
 
 /**
@@ -156,6 +157,9 @@ internal class HostedCard(
         /** 最近一次启动或回到前台的托管卡片，接收没有归属标记的托管启动（如手机推送路线）。 */
         @Volatile private var latest: HostedCard? = null
 
+        /** 距离沿用当前地图车标的坐标系。 */
+        fun currentMapLocation(): MapPosition? = latest?.chrome?.currentMapLocation()
+
         /** 包内声明的托管组件；独立桌面包里没有高德，返回空。 */
         fun component(context: Context): ComponentName? {
             val candidate = ComponentName(context, kHostedClass)
@@ -228,6 +232,8 @@ internal class HostedCard(
     @Volatile private var token = 0L             // 当前会话编号，隔离旧窗口的回调
     private var live = false                     // 托管界面已出画
     private var interactive = false              // 布局稳定且无模态遮罩，可以接收触摸
+    private var touchDown = 0L                   // 当前手势的按下时间
+    private var touchPoints: FloatArray? = null  // 最后一次分发的触点，手势结束时清空
     private var bounds = Rect()                  // 卡片在桌面内容区内的像素矩形
     private val timeout: Runnable = object : Runnable {
         override fun run() {
@@ -694,6 +700,10 @@ internal class HostedCard(
      * @param layoutId 桌面提交的布局编号，同尺寸换位也要等定位完成
      */
     fun place(left: Int, top: Int, width: Int, height: Int, enabled: Boolean, layoutId: Long) {
+        // 长按地图可在松手之前打开地点卡。遮罩接管触摸后，原生层不会再转发这次抬起。
+        if (interactive && !enabled) {
+            touchPoints?.let { touch(token, MotionEvent.ACTION_CANCEL, touchDown, SystemClock.uptimeMillis(), it) }
+        }
         interactive = enabled
         if (width <= 0 || height <= 0) {
             return
@@ -849,6 +859,13 @@ internal class HostedCard(
         }
         val count = points.size / kStride
         if (count !in 1..pointers.size || count * kStride != points.size) return
+        val masked = action and MotionEvent.ACTION_MASK
+        if (masked == MotionEvent.ACTION_DOWN) {
+            touchDown = down
+        } else if (touchPoints == null || touchDown != down) {
+            return
+        }
+        touchPoints = if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL) null else points
         for (index in 0 until count) {
             val base = index * kStride
             pointers[index].id = points[base].toInt()
@@ -859,7 +876,6 @@ internal class HostedCard(
                 size = points[base + 4]
             }
         }
-        val masked = action and MotionEvent.ACTION_MASK
         val event = MotionEvent.obtain(down, time, action, count,
             pointers, coordinates, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
         try {
@@ -1065,6 +1081,7 @@ internal class HostedCard(
         val target = activity
         input.removeCallbacksAndMessages(null)
         touches.clear()
+        touchPoints = null
         main.removeCallbacks(scanRoots)
         rootsScanPosted = false
         releaseEditor()

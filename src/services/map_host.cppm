@@ -39,9 +39,19 @@ public:
   Property<bool> home_visible { false }; // 托管高德首页在前台且没有被其他页面覆盖
   Property<bool> phone_logged_in { false }; // 仅手机高德确认已登录时显示退出入口
   Property<MapSetting> appearance { MapSetting::System }; // 高德实际保存的外观选项
+  int point_request = 0;                                  // 点击导航时回传，防止旧卡片启动新地点
   Property<std::string> point_name;         // 本次点选的地点名称
   Property<std::string> point_address;      // 地址缺失时显示点选坐标
   Property<std::string> point_hours;        // 高德提供的营业时间
+  Property<std::string> point_category;     // 高德提供的地点分类
+  Property<std::string> point_distance;     // 与当前位置的直线距离
+  Property<bool> point_routable { false };  // 选点坐标是否有效
+
+  /**
+   * 请求高德直接导航到当前选点。
+   * @return 宿主是否接收了请求
+   */
+  [[nodiscard]] bool navigate_to_point() const;
 
   /**
    * 请求在独立任务中打开导航。
@@ -68,6 +78,16 @@ MapService &map();
 } // namespace deepal
 
 namespace deepal {
+
+bool MapService::navigate_to_point() const {
+#ifdef __ANDROID__
+  const jvalue arg { .i = point_request };
+  return embedded.get() && home_visible.get() && point_routable.get()
+         && invoke_host("navigateToPoint", "(I)Z", &arg);
+#else
+  return false;
+#endif
+}
 
 bool MapService::launch() {
 #ifdef __ANDROID__

@@ -4,6 +4,7 @@ import std;
 import yuri.ui;
 import deepal.app.shell_state;
 import deepal.controls;
+import deepal.services.appearance;
 import deepal.services.map_host;
 
 using namespace yuri::ui;
@@ -27,7 +28,10 @@ dsl::ButtonNode map_settings_button();
  */
 dsl::Create map_settings_panel();
 
-/** 展示高德底图点选的地点，只显示名称、位置和营业时间。 */
+/**
+ * 展示高德底图点选的地点。
+ * @return 按内容宽度居中的地点卡片
+ */
 dsl::Create map_point_panel();
 
 /**
@@ -198,24 +202,108 @@ dsl::Create map_settings_panel() {
 }
 
 dsl::Create map_point_panel() {
-  const auto row = [](const std::string_view title, const Property<std::string> &value) {
-    return dsl::HBox(24).height(88).flex(0)(
-      label(title, style::kCaption, style::kSecondary, style::kSecondaryDark)
-        .width(168)
+  const auto &place = map();
+  const auto dark =
+    combine(place.appearance, appearance().dark, [](const MapSetting mode, const bool system) {
+      return mode == MapSetting::Night || (mode == MapSetting::System && system);
+    });
+  const auto color = [&dark](const auto day, const auto night) {
+    return dark.map([day, night](const bool value) {
+      return value ? night : day;
+    });
+  };
+  const auto ink = color(style::kInk, style::kInkDark);
+  const auto secondary = color(style::kSecondary, style::kSecondaryDark);
+  const auto action = color(0xffffffffu, style::kInk);
+  const auto hours = place.point_hours.map([](const std::string &text) {
+    return "营业时间  " + text;
+  });
+  const auto navigate = [] {
+    if (map().navigate_to_point()) {
+      shell().request(ShellAction::Dismiss);
+    } else {
+      shell().notify("该地点暂时无法导航");
+    }
+  };
+  return dsl::Border()
+    .visible(shell().sheet == Sheet::MapPoint)
+    .center()
+    .min_width(620)
+    .max_width(860)
+    .radius(style::kSheetRadius)
+    .padding(Insets(40, 22, 40, 38))
+    .border(0x446e829e, 2)
+    .background(color(0xfaffffffu, 0xf525282eu))(dsl::VBox(14)(
+      dsl::HBox(18).height(88).flex(0)(
+        label_colored(place.point_name, 40, ink, true).content_align(Alignment::CenterLeft).flex(1),
+        tap(
+          [] {
+            shell().request(ShellAction::Dismiss);
+          },
+          dsl::Image()
+            .source(ink.map([](const auto tint) {
+              return image("icons/close", tint);
+            }))
+            .fixed_size(38, 38)
+            .center(),
+          44.f
+        )
+          .fixed_size(style::kHit, style::kHit)
+          .flex(0)
+          .margin(Insets(0, 0, -20, 0))
+      ),
+      dsl::Border()
+        .radius(12)
+        .height(48)
+        .flex(0)
+        .padding(14, 0)
+        .align(Alignment::CenterLeft)
+        .max_width(480)
+        .background(color(0xffe4efffu, 0xff293e5cu))
+        .visible(place.point_category.map([](const std::string &text) {
+          return !text.empty();
+        }))(label_colored(place.point_category, 26, color(style::kLink, style::kLinkDark), true)),
+      label_colored(place.point_address, 32, ink)
+        .height(52)
         .flex(0)
         .content_align(Alignment::CenterLeft),
-      label(value, style::kBody).flex(1).content_align(Alignment::CenterLeft)
-    );
-  };
-  const auto &place = map();
-  return dsl::VBox()
-    .visible(shell().sheet == Sheet::MapPoint)(
-      row("地点名称", place.point_name),
-      dsl::Border().height(2).flex(0).background(style::rule()),
-      row("位置", place.point_address),
-      dsl::Border().height(2).flex(0).background(style::rule()),
-      row("营业时间", place.point_hours)
-    )
+      label_colored(hours, 28, secondary).height(46).flex(0).content_align(Alignment::CenterLeft),
+      dsl::HBox(20).height(98).flex(0).margin(Insets(0, 18, 0, 0))(
+        dsl::VBox(4).vcenter().flex(1)(
+          label_colored("直线距离", 24, secondary).height(36).content_align(Alignment::CenterLeft),
+          label_colored(place.point_distance, 32, ink, true)
+            .height(46)
+            .content_align(Alignment::CenterLeft)
+        ),
+        tap(
+          navigate,
+          dsl::Border().radius(49).background(color(style::kPrimary, 0xfff4f7ffu))(
+            dsl::HBox(14).center()(
+              dsl::Image()
+                .source(action.map([](const auto tint) {
+                  return image("icons/locate", tint);
+                }))
+                .fixed_size(38, 38)
+                .vcenter()
+                .visible(place.point_routable),
+              label_colored(
+                place.point_routable.map([](const bool valid) {
+                  return std::string(valid ? "开始导航" : "导航不可用");
+                }),
+                32,
+                action,
+                true
+              )
+                .vcenter()
+            )
+          ),
+          49.f
+        )
+          .width(320)
+          .flex(0)
+          .enabled(place.point_routable)
+      )
+    ))
     .take();
 }
 

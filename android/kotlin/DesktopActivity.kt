@@ -26,6 +26,7 @@ import dev.deepal.desktop.core.Appearance
 import dev.deepal.desktop.core.Channel
 import dev.deepal.desktop.core.HiddenApi
 import dev.deepal.desktop.core.Services
+import dev.deepal.desktop.core.SettingsKey
 import dev.deepal.desktop.core.ShellKey
 import dev.deepal.desktop.hvac.HvacService
 import dev.deepal.desktop.media.MediaService
@@ -180,6 +181,16 @@ class DesktopActivity : NativeActivity() {
 
     /** C++ 侧入口：在托管的高德里直接起驾车导航。 */
     fun startNavigation(lon: Double, lat: Double, name: String): Boolean = activityViews.hostedStartNavi(lon, lat, name)
+
+    /** 仅在托管会话仍有效且序号与选点一致时启动导航。 */
+    fun navigateToPoint(request: Int): Boolean {
+        val map = application as? HostedMapStartup ?: return false
+        return window.decorView.post {
+            if (isDestroyed || !activityViews.hostedActive || !map.navigateToPoint(request, this)) {
+                Native.publishText(Channel.SETTINGS, SettingsKey.MESSAGE, "选点已失效，请重新选择地点")
+            }
+        }
+    }
 
     /** C++ 侧入口：结束导航。 */
     fun stopNavigation(): Boolean = activityViews.hostedStopNavi()

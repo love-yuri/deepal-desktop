@@ -448,14 +448,20 @@ void publish_media_artwork(const std::vector<std::uint8_t> &bytes) {
   });
 }
 
-/** 地点查询可能晚于关闭操作返回。仅允许当前选点更新已经打开的详情。 */
+/**
+ * 地点查询可能晚于关闭操作返回，仅允许当前选点更新已经打开的详情。
+ * @param key 首次选点或同一地点的补充信息
+ * @param bytes Kotlin 端打包的地点数据
+ */
 void publish_map_point(const CardKey key, const std::vector<std::uint8_t> &bytes) {
-  static int current = 0; // 与 Kotlin 的选点序号一致，只在桌面 UI 线程读写
   Reader reader { bytes };
   const int request = reader.i32();
+  const bool routable = reader.u8() != 0;
   auto name = reader.text();
   auto address = reader.text();
   auto hours = reader.text();
+  auto category = reader.text();
+  auto distance = reader.text();
   if (!reader.ok || reader.offset != bytes.size() || !map().home_visible.get()) {
     return;
   }
@@ -464,13 +470,18 @@ void publish_map_point(const CardKey key, const std::vector<std::uint8_t> &bytes
     if (state.modal.get() || state.settings.get()) {
       return;
     }
-    current = request;
-  } else if (current != request || !state.modal.get() || state.sheet.get() != Sheet::MapPoint) {
+    map().point_request = request;
+  } else if (
+    map().point_request != request || !state.modal.get() || state.sheet.get() != Sheet::MapPoint
+  ) {
     return;
   }
   map().point_name = std::move(name);
   map().point_address = std::move(address);
   map().point_hours = std::move(hours);
+  map().point_category = std::move(category);
+  map().point_distance = std::move(distance);
+  map().point_routable = routable;
   if (key == CardKey::MapPoint) {
     state.open(Sheet::MapPoint);
   }

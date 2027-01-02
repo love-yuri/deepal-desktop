@@ -349,7 +349,7 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
     return label(text, 30).height(60).content_align(Alignment::CenterLeft).visible(shell().sheet == current);
   };
   const auto width = sheet.map([](const Sheet current) {
-    if (current == Sheet::MapSettings || current == Sheet::MapPoint) {
+    if (current == Sheet::MapSettings) {
       return kMapSettingsWidth;
     }
     if (current == Sheet::MapLogout) {
@@ -367,7 +367,9 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
     return kSheetWidth;
   });
   dsl::Layers()(
+    map_point_panel(),
     dsl::Border()
+      .visible(sheet != Sheet::MapPoint)
       .width(width)
       .center()
       .radius(style::kSheetRadius)
@@ -393,7 +395,6 @@ ControlSheets::ControlSheets(Widget *parent) : Widget(parent) {
         apps(),
         wifi(),
         map_settings_panel(),
-        map_point_panel(),
         map_logout_panel()
       ))
   )

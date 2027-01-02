@@ -7,6 +7,8 @@ public interface POI {
     String getId();
     String getName();
     String getAddr();
+    String getType();
+    String getIndustry();
     GeoPoint getPoint();
     HashMap<String, Object> getPoiExtra();
 }
