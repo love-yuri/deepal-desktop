@@ -85,6 +85,20 @@ struct Target {
   std::optional<std::uint32_t> source_type;
   std::uint32_t generation = 0;
   float opacity = 1; // 仅呈现层
+
+  /** 包括目标代次、姿态和淡入淡出进度。 */
+  constexpr bool operator==(const Target &) const = default;
+
+  /**
+   * 比较影响场景的属性，忽略感知尺寸抖动和同一模型的报文分类别名。
+   * @param other 上一次提交的目标
+   * @return 是否可复用上次绘制结果
+   */
+  [[nodiscard]] constexpr bool same_appearance(const Target &other) const {
+    return id == other.id && generation == other.generation && kind == other.kind
+           && position == other.position && yaw == other.yaw && pitch == other.pitch
+           && brake == other.brake && opacity == other.opacity;
+  }
 };
 
 enum class Mark : std::uint8_t {
@@ -113,11 +127,17 @@ struct Marking {
   std::vector<Point> points;
   float phase = 0, dash = 3, gap = 5;
   std::uint64_t line_id = 0; // 仅用于道路帧间匹配。
+
+  /** 比较线型、颜色和所有插值后的采样点。 */
+  bool operator==(const Marking &) const = default;
 };
 
 // 一对一排列的左右路面边界。没有有效区域时只保留环境地面。
 struct Pavement {
   std::vector<std::array<Point, 2>> sections;
+
+  /** 比较两侧边界。 */
+  bool operator==(const Pavement &) const = default;
 };
 
 enum class Signal : std::uint8_t { off, red, amber, green, flashing_amber, flashing_green };
@@ -126,6 +146,9 @@ struct Ego {
   std::optional<float> speed_mps, steering; // 方向盘信号经适配器换算后的前轮弧度
   std::optional<bool> brake, left, right;
   float pitch = 0;
+
+  /** 比较自车姿态和灯光状态。 */
+  constexpr bool operator==(const Ego &) const = default;
 };
 
 struct SceneFrame {
@@ -140,6 +163,16 @@ struct SceneFrame {
   std::optional<unsigned> limit_kmh;
   std::vector<Signal> signals;
   std::optional<bool> night;
+
+  /**
+   * 比较道路几何与材质，忽略仅表示到达顺序的时间戳。
+   * @param other 另一次采样
+   * @return 是否可以复用相同视角下的道路
+   */
+  [[nodiscard]] bool same_road(const SceneFrame &other) const {
+    return night == other.night && markings == other.markings && surfaces == other.surfaces
+           && tunnel == other.tunnel;
+  }
 };
 
 inline bool valid(Point p) {

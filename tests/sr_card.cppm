@@ -170,7 +170,8 @@ bool has_valid_vehicles() {
       const auto rendered = renderer.make(measured, camera, height, height, .033f);
       if (
         renderer.visibility.drawn != 1 || renderer.visibility.lod[lod] != 1
-        || !has_fixed_size(*rendered, kOrigin - 16, shape)
+        || !has_fixed_size(*rendered, kOrigin - 16, shape) || !renderer.unchanged(frame)
+        || renderer.make(frame, camera, height, height, .033f) != rendered
       ) {
         return false;
       }
@@ -591,18 +592,129 @@ bool check_energy(const std::filesystem::path &directory) {
 export namespace deepal::tests {
 
 /**
+ * 检查重复采样、仪表信号、道路和视口分别触发的失效范围。
+ * @return 只在全部三维输入不变时复用上一帧
+ */
+bool has_valid_scene_cache() {
+  sr::SceneRenderer renderer("resources/sr");
+  sr::SceneFrame data;
+  data.markings.push_back({ .points = { { 2, 0, 1 }, { 2, 0, -10 } } });
+  yuri::graphics::scene::Camera camera;
+  const auto draw = [&] {
+    return renderer.make(data, camera, 744, 1184, .033f);
+  };
+  const auto first = draw();
+  ++data.sequence;
+  data.received_us += 100000;
+  if (!renderer.unchanged(data) || first != draw() || first->groups.empty()) {
+    return false;
+  }
+  data.limit_kmh = 40;
+  if (renderer.unchanged(data) || draw() != first || !renderer.unchanged(data)) {
+    return false;
+  }
+  data.ego.left = true;
+  const auto lit = draw();
+  if (lit == first || lit->groups.front().mesh != first->groups.front().mesh) {
+    return false;
+  }
+  camera.eye.x += 1.f;
+  const auto rotated = draw();
+  if (rotated == lit || rotated->groups.front().mesh != lit->groups.front().mesh) {
+    return false;
+  }
+  data.markings.front().points.back().x += .1f;
+  const auto changed = draw();
+  if (changed->groups.front().mesh == rotated->groups.front().mesh) {
+    return false;
+  }
+  data.night = true;
+  const auto night = draw();
+  if (night->groups.front().mesh == changed->groups.front().mesh) {
+    return false;
+  }
+  data.targets.push_back(
+    { .id = 1, .kind = sr::Kind::Sedan, .position = sr::Point { 0, 0, -4 }, .yaw = 0 }
+  );
+  const auto tracking = draw();
+  data.targets.push_back(
+    { .id = 2, .kind = sr::Kind::Sedan, .position = sr::Point { 100, 0, -4 }, .yaw = 0 }
+  );
+  if (!renderer.unchanged(data) || draw() != tracking || renderer.visibility.culled != 1) {
+    return false;
+  }
+  data.targets.back().position->x = 90;
+  if (!renderer.unchanged(data) || draw() != tracking) {
+    return false;
+  }
+  data.targets.back().position->x = 2;
+  if (renderer.unchanged(data) || draw() == tracking || renderer.visibility.drawn != 2) {
+    return false;
+  }
+  data.targets.back().position->x = 90;
+  if (renderer.unchanged(data) || draw() == tracking || renderer.visibility.drawn != 1) {
+    return false;
+  }
+  data.targets.clear();
+  const auto expired = draw();
+  return tracking != night && expired != tracking && expired == draw()
+         && renderer.make(data, camera, 960, 1184, .033f) != expired;
+}
+
+/** 道路和半透明轨迹的精简上传依赖固定的索引顺序及不使用法线、贴图的材质。 */
+bool has_valid_road_quads() {
+  namespace sc = yuri::graphics::scene;
+  sr::SceneFrame data;
+  data.markings.push_back({ .kind = sr::Mark::dashed, .points = { { 2, 0, 1 }, { 2, 0, -18 } } });
+  data.markings.push_back({ .kind = sr::Mark::path, .points = { { 0, 0, 0 }, { 1, 0, -8 } } });
+  sc::Frame frame;
+  sr::draw_road(frame, data, false);
+  bool solid = false, path = false;
+  for (const auto &group : frame.groups) {
+    const auto &mesh = *group.mesh;
+    if (
+      !mesh.flat_quads || mesh.base_color || mesh.vertices.empty() || mesh.vertices.size() % 4
+      || mesh.indices.size() != mesh.vertices.size() / 4 * 6
+    ) {
+      return false;
+    }
+    solid |= !mesh.transparent;
+    path |= mesh.transparent;
+    for (std::uint32_t k = 0; k < mesh.vertices.size(); k += 4) {
+      const auto mode = mesh.vertices[k].surface.w;
+      if (mode != sc::shading::unlit && mode != sc::shading::ground) {
+        return false;
+      }
+      for (unsigned i = 1; i < 4; ++i) {
+        if (mesh.vertices[k + i].surface.w != mode) {
+          return false;
+        }
+      }
+      const std::array expected { k, k + 1, k + 2, k, k + 2, k + 3 };
+      if (!std::ranges::equal(expected, std::span(mesh.indices).subspan(k / 4 * 6, 6))) {
+        return false;
+      }
+    }
+  }
+  return solid && path;
+}
+
+/**
  * 在真实控件树中沿用同一个车辆卡片，检查变宽、手势和仪表显隐，保存日夜截图。
  * @param directory 本地验收输出目录
  * @return 成功为零
  */
 int check_sr(const std::filesystem::path &directory) {
+  if (!has_valid_scene_cache()) {
+    return 19;
+  }
   if (!has_valid_timeline() || !has_valid_framing()) {
     return 1;
   }
   if (!has_valid_vehicles()) {
     return 12;
   }
-  if (!has_valid_boundaries()) {
+  if (!has_valid_boundaries() || !has_valid_road_quads()) {
     return 16;
   }
   if (!has_valid_speed_limits()) {

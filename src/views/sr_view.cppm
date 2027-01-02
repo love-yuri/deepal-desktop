@@ -82,6 +82,16 @@ protected:
   bool on_mouse_wheel(float dx, float dy) override;
 
 private:
+  /** 每个仪表位置只保留最近一次排版，颜色和位置仍由本帧决定。 */
+  struct Readout {
+    std::string value;                   // 上次显示的文本
+    std::shared_ptr<gfx::TextBlob> blob; // 字形图集换代由 TextBlob 自动更新
+    float size = 0;                      // 实际字号，含系统缩放
+    float offset = 0;                    // 墨迹中心相对基线的偏移
+  };
+
+  Readout speed_text_, unit_text_, cruise_text_, limit_text_, warning_text_; // 独立的仪表文字缓存
+
   /**
    * 更新镜头距离。
    * @param ratio 相对上一帧的缩放倍数
@@ -171,6 +181,7 @@ void SrView::indicators(
   const float scale = std::clamp(appearance().text_scale.get(), 1.f, 1.2f);
   const auto text =
     [&](
+      Readout &label,
       std::string_view value,
       const float x,
       const float center,
@@ -179,18 +190,24 @@ void SrView::indicators(
       const bool bold = false,
       const bool latin = true
     ) {
-      const auto font = desktop_font(size, bold, latin);
-      if (const auto blob = gfx::TextBlob::make(value, font)) {
+      if (!label.blob || label.size != size || label.value != value) {
+        const auto font = desktop_font(size, bold, latin);
+        label.blob = gfx::TextBlob::make(value, font);
         const auto bounds = gfx::text_bounds(font, value);
+        label.offset = (bounds.top + bounds.bottom) * .5f;
+        label.value = value;
+        label.size = size;
+      }
+      if (label.blob) {
         paint.set_color(color);
         canvas->draw_text_blob(
-          blob, x - blob->advance() * .5f, center - (bounds.top + bounds.bottom) * .5f, paint
+          label.blob, x - label.blob->advance() * .5f, center - label.offset, paint
         );
       }
     };
   const auto speed = framing_.speed();
-  text(speed >= 0 ? std::to_string(speed) : "--", cx, y, 104, ink, true);
-  text("km/h", cx, y + 78, 30 * scale, secondary);
+  text(speed_text_, speed >= 0 ? std::to_string(speed) : "--", cx, y, 104, ink, true);
+  text(unit_text_, "km/h", cx, y + 78, 30 * scale, secondary);
   const auto &assist = drive_assist();
   const int target = assist.cruise_kph.get();
   const int mode = assist.smart_mode.get();
@@ -201,7 +218,7 @@ void SrView::indicators(
     stroke.set_stroke_width(4);
     stroke.set_color(dark ? 0xffb3c9e6u : 0xff415774u);
     canvas->draw_circle(cx + 180, y, 46, stroke);
-    text(std::to_string(target), cx + 180, y, target < 100 ? 42 : 36, ink, true);
+    text(cruise_text_, std::to_string(target), cx + 180, y, target < 100 ? 42 : 36, ink, true);
   }
   // 仪表限速独立于场景刷新。只有仪表没有读数时才回退到已校验的感知值。
   const int cluster = assist.speed_limit_kph.get();
@@ -215,10 +232,19 @@ void SrView::indicators(
     canvas->draw_circle(x, y, 50, paint);
     paint.set_color(dark ? 0xfff4f7ffu : 0xffffffffu);
     canvas->draw_circle(x, y, 44, paint);
-    text(std::to_string(limit), x, y, limit < 100 ? 43 : 35, 0xff101722u, true);
+    text(limit_text_, std::to_string(limit), x, y, limit < 100 ? 43 : 35, 0xff101722u, true);
   }
   if (!sample.available || failed_) {
-    text(failed_ ? "场景不可用" : "感知数据不可用", cx, y + 154, 26 * scale, ink, false, false);
+    text(
+      warning_text_,
+      failed_ ? "场景不可用" : "感知数据不可用",
+      cx,
+      y + 154,
+      26 * scale,
+      ink,
+      false,
+      false
+    );
   }
 }
 

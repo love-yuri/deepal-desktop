@@ -264,6 +264,44 @@ class SceneRenderer {
   MeshPtr shadow_ = scene_detail::shadow();
   std::unordered_map<std::uint32_t, scene_detail::Track> tracks_;
   std::uint64_t step_ = 0;
+  SceneFrame previous_;                           // 上次绘制的可见输入，不以包序号作为缓存键
+  yuri::graphics::scene::FramePtr cached_;        // 保持快照存活，让后端复用已解析的颜色纹理
+  std::size_t road_groups_ = 0;                   // 道路组位于自车和目标实例之前
+  float width_ = 0, height_ = 0;                  // 视口尺寸还决定目标的细节等级
+  bool guardrails_ = false;                       // 护栏立柱数量取决于相机位置
+  bool transitioning_ = false;                    // 遮挡透明度或细节等级尚未稳定
+  yuri::graphics::scene::Uniforms projection_ {}; // 缓存快照使用的投影和雾距
+
+  /**
+   * 按绘制顺序比较可见目标。视野外的变化不重绘，移入和移出都使快照失效。
+   * @param data 最新采样
+   * @param counts 命中缓存时需更新的剔除统计，单纯查询时为空
+   * @return 所有可见实例与缓存相同
+   */
+  [[nodiscard]] bool
+  same_targets(const SceneFrame &data, Visibility *const counts = nullptr) const {
+    std::size_t index = 0;
+    unsigned invalid = 0, culled = 0;
+    for (const auto &target : data.targets) {
+      if (index < previous_.targets.size() && target.same_appearance(previous_.targets[index])) {
+        ++index;
+      } else if (!drawable(target)) {
+        ++invalid;
+      } else if (!scene_detail::Body(target).visible_depth(projection_)) {
+        ++culled;
+      } else {
+        return false;
+      }
+    }
+    if (index != previous_.targets.size()) {
+      return false;
+    }
+    if (counts) {
+      counts->invalid = invalid;
+      counts->culled = culled;
+    }
+    return true;
+  }
 
   MeshPtr mesh(Kind k, unsigned lod, bool braking) {
     const bool lit = braking && shapes[std::size_t(k)].brake_lights && lod < 2;
@@ -283,6 +321,18 @@ public:
 
   void clear_history() {
     tracks_.clear();
+    cached_.reset();
+  }
+
+  /**
+   * 判断最新感知能否沿用上次画面。仪表限速和红灯也会影响视图更新。
+   * @param data 已插值并叠加仪表信号的采样
+   * @return 是否可跳过自主重绘
+   */
+  [[nodiscard]] bool unchanged(const SceneFrame &data) const {
+    return cached_ && !transitioning_ && previous_.ego == data.ego
+           && previous_.signals == data.signals && previous_.limit_kmh == data.limit_kmh
+           && previous_.same_road(data) && same_targets(data);
   }
 
   /**
@@ -304,6 +354,18 @@ public:
   ) {
     namespace sc = yuri::graphics::scene;
     using scene_detail::Body;
+    const bool same_road =
+      cached_ && previous_.same_road(data) && (!guardrails_ || cached_->camera.eye == camera.eye);
+    const bool resized = width_ != width || height_ != height;
+    if (
+      same_road && !transitioning_ && cached_->samples == samples && cached_->camera == camera
+      && !resized && previous_.ego == data.ego && same_targets(data, &visibility)
+    ) {
+      // 红灯和限速影响取景或仪表，只有取景实际变化后才需要重绘三维纹理。
+      previous_.signals = data.signals;
+      previous_.limit_kmh = data.limit_kmh;
+      return cached_;
+    }
     auto frame = std::make_shared<sc::Frame>();
     const bool night = data.night.value_or(false);
     frame->camera = camera;
@@ -314,7 +376,19 @@ public:
     const auto dist = sc::length(camera.eye - camera.target);
     frame->light.fog_start = dist + 4.1f;
     frame->light.fog_end = dist + (night ? 52.f : 66.f);
-    draw_road(*frame, data, night);
+    if (same_road) {
+      frame->groups.assign(cached_->groups.begin(), cached_->groups.begin() + road_groups_);
+    } else {
+      draw_road(*frame, data, night);
+      road_groups_ = frame->groups.size();
+      guardrails_ = std::ranges::any_of(data.markings, [](const Marking &mark) {
+        return mark.kind == Mark::guardrail;
+      });
+      previous_.night = data.night;
+      previous_.markings = data.markings;
+      previous_.surfaces = data.surfaces;
+      previous_.tunnel = data.tunnel;
+    }
     const auto u = sc::uniforms(camera, frame->light, width / std::max(height, 1.f));
     const auto contact = [&](const Body &body, const float opacity) {
       // 四周按车宽留相同的柔边，避免长车的阴影在车头和车尾铺得过远。
@@ -339,6 +413,8 @@ public:
     indicators_.right.add(*frame, vehicle, right);
     ++step_;
     visibility = {};
+    transitioning_ = false;
+    previous_.targets.clear();
     for (const auto &t : data.targets) {
       if (!drawable(t)) {
         ++visibility.invalid;
@@ -350,6 +426,7 @@ public:
         ++visibility.culled;
         continue;
       }
+      previous_.targets.push_back(t);
       scene_detail::Track temporary;
       auto &tr = t.id ? tracks_[*t.id] : temporary;
       const bool fresh = tr.kind != t.kind || tr.generation != t.generation || tr.seen + 1 != step_;
@@ -360,9 +437,10 @@ public:
       }
       tr.seen = step_;
       const float pixels = b.h * height * u.up.w * .5f / std::max(.1f, *depth);
-      const auto lod = sc::choose_lod(pixels, tr.lod, 123, 49);
+      // 切换分屏后立即按新视口选档，避免旧尺寸的滞回区间影响新画面。
+      const auto lod = sc::choose_lod(pixels, resized ? 1u : tr.lod, 123, 49);
       tr.dwell += dt;
-      if (fresh || (tr.dwell >= .16f && lod != tr.lod)) {
+      if (fresh || resized || (tr.dwell >= .16f && lod != tr.lod)) {
         tr.lod = lod;
         tr.dwell = 0;
       }
@@ -379,6 +457,7 @@ public:
       if (std::abs(tr.alpha - alpha) < .003f) {
         tr.alpha = alpha;
       }
+      transitioning_ |= tr.alpha != alpha || tr.lod != lod;
       auto item = b.instance({ 1, 1, 1 });
       item.tint.w = tr.alpha * t.opacity;
       contact(b, item.tint.w);
@@ -389,7 +468,14 @@ public:
     std::erase_if(tracks_, [this](const auto &it) {
       return it.second.seen != step_;
     });
-    return frame;
+    previous_.ego = data.ego;
+    projection_ = u;
+    previous_.signals = data.signals;
+    previous_.limit_kmh = data.limit_kmh;
+    width_ = width;
+    height_ = height;
+    cached_ = frame;
+    return cached_;
   }
 };
 

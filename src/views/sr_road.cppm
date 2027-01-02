@@ -294,6 +294,9 @@ public:
       }
       flush();
     }
+    // 两条动态流共用固定的四边形拓扑。护栏等常驻模型仍使用完整顶点布局。
+    solid_->flat_quads = true;
+    path_->flat_quads = true;
     dest.add(solid_);
     path_->transparent = true;
     dest.add(path_, {}, 10000);
