@@ -41,40 +41,45 @@ enum class Kind : std::uint8_t {
   Bus,
   LargeBus,
   LargeTruck,
+  MiniCar,
+  Scooter,
   Unknown
 };
 
 struct Shape {
   std::string_view asset;      // 模型文件名前缀
-  float width, height, length; // 网格的基准尺寸，单位为米
+  float width, height, length; // 固定显示尺寸，单位为米
   bool brake_lights = false;   // 近景和中景包含可点亮的制动灯材质
 };
 
-// 只表示自制网格的建模尺寸。数据有实测长宽时按实测值缩放。
+// C518 SceneRebuild 预制体的网格包围盒，含车灯和后视镜，取到毫米。
+// 自车保留居中车模，BoxTruck 和 Semi 仅用于 Windows 预览。
 constexpr Shape shapes[] {
   { "ego", 1.946f, 1.49f, 4.88f },
-  { "sedan", 1.844f, 1.49f, 4.62f, true },
-  { "suv", 1.916f, 1.70f, 4.72f, true },
-  { "van", 1.93f, 2.01f, 5.12f, true },
+  { "sedan", 2.208f, 1.552f, 4.798f, true },
+  { "suv", 2.103f, 1.592f, 4.628f, true },
+  { "van", 2.212f, 1.875f, 4.664f, true },
   { "box_truck", 2.22f, 3.19f, 7.38f },
   { "semi", 2.43f, 3.92f, 15.10f },
-  { "rider", .67f, 1.67f, 1.78f },
-  { "person", .54f, 1.76f, .70f },
-  { "cone", .41f, .75f, .41f },
-  { "truck", 2.22f, 2.80f, 7.38f },
-  { "two_wheeler", .67f, 1.08f, 1.78f },
-  { "bus", 2.4f, 3.16f, 9.f, true },
-  { "large_bus", 2.5f, 3.42f, 12.f, true },
-  { "large_truck", 2.48f, 3.84f, 11.62f, true }
+  { "rider", .779f, 1.799f, 2.055f },
+  { "person", .484f, 1.734f, .831f },
+  { "cone", .600f, .809f, .600f },
+  { "truck", 2.374f, 2.824f, 7.993f },
+  { "two_wheeler", .779f, 1.167f, 2.055f },
+  { "bus", 3.046f, 3.061f, 10.399f, true },
+  { "large_bus", 2.934f, 2.956f, 15.242f, true },
+  { "large_truck", 2.607f, 3.270f, 12.957f, true },
+  { "sedan", 1.692f, 1.368f, 2.982f, true },
+  { "two_wheeler", .475f, 1.059f, .951f }
 };
 static_assert(std::size(shapes) == std::size_t(Kind::Unknown));
 
 struct Target {
   std::optional<std::uint32_t> id;
   Kind kind = Kind::Unknown;
-  std::optional<Point> position; // 地面中心
-  std::optional<float> yaw;      // 相对车头，左转为正，弧度
-  std::optional<float> width, height, length;
+  std::optional<Point> position;              // 地面中心
+  std::optional<float> yaw;                   // 相对车头，左转为正，弧度
+  std::optional<float> width, height, length; // 感知尺寸仅供诊断，不参与绘制
   std::optional<bool> brake;
   float pitch = 0; // 正值车头抬高
   std::optional<std::uint32_t> source_type;
@@ -143,14 +148,10 @@ inline bool valid(Point p) {
 }
 
 inline bool drawable(const Target &v) {
-  const auto size_ok = [](std::optional<float> x) {
-    return !x || (*x >= .04f && *x <= 60.f);
-  };
   return v.id && *v.id && v.kind > Kind::Ego && v.kind < Kind::Unknown && v.position
          && valid(*v.position)
          && ((v.yaw && std::isfinite(*v.yaw)) || (v.kind == Kind::Cone && !v.yaw))
-         && size_ok(v.width) && size_ok(v.height) && size_ok(v.length) && std::isfinite(v.pitch)
-         && std::abs(v.pitch) < 1.57f && v.opacity > 0 && v.opacity <= 1;
+         && std::isfinite(v.pitch) && std::abs(v.pitch) < 1.57f && v.opacity > 0 && v.opacity <= 1;
 }
 
 } // namespace deepal::sr

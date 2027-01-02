@@ -28,6 +28,38 @@ struct Indicators {
   Indicator left, right;
 };
 
+/**
+ * 在加载时将各档目标网格统一到原厂尺寸，以地面中心作为旋转支点。
+ * @param mesh 已合并车灯等部件的本地网格
+ * @param shape 车型对应的固定外廓
+ * @throws std::runtime_error 网格为空或包围盒退化
+ */
+void fit_model(sc::Mesh &mesh, const Shape &shape) {
+  if (mesh.vertices.empty()) {
+    throw std::runtime_error("SR 目标网格为空");
+  }
+  auto low = mesh.vertices.front().position;
+  auto high = low;
+  for (const auto &vertex : mesh.vertices) {
+    const auto p = vertex.position;
+    low = { std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z) };
+    high = { std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z) };
+  }
+  const auto size = high - low;
+  if (!(size.x > 0 && size.y > 0 && size.z > 0)) {
+    throw std::runtime_error("SR 目标网格尺寸无效");
+  }
+  const Point origin { (low.x + high.x) * .5f, low.y, (low.z + high.z) * .5f };
+  const Point scale { shape.width / size.x, shape.height / size.y, shape.length / size.z };
+  for (auto &vertex : mesh.vertices) {
+    const auto p = vertex.position - origin;
+    vertex.position = { p.x * scale.x, p.y * scale.y, p.z * scale.z };
+    // 非等比变换需要对法线使用逆转置，避免明暗随车型尺寸改变。
+    const auto n = vertex.normal;
+    vertex.normal = sc::unit({ n.x / scale.x, n.y / scale.y, n.z / scale.z });
+  }
+}
+
 MeshPtr model(
   const std::filesystem::path &dir,
   Kind kind,
@@ -88,6 +120,9 @@ MeshPtr model(
       result->indices.push_back(offset + idx);
     }
   }
+  if (kind != Kind::Ego) {
+    fit_model(*result, shape);
+  }
   return result;
 }
 
@@ -111,12 +146,40 @@ struct Body {
   Point pos, right, up, back;
   float w, h, l;
 
-  Body(Point p, float yaw, float pitch, float width, float height, float length) :
-    pos(p), w(width), h(height), l(length) {
+  /**
+   * 从车型表取得与网格相同的外廓，供阴影、遮挡和视锥判断共用。
+   * @param p 地面中心
+   * @param yaw 航向角，单位为弧度
+   * @param pitch 俯仰角，单位为弧度
+   * @param shape 固定车型尺寸
+   */
+  Body(const Point p, const float yaw, const float pitch, const Shape &shape) :
+    pos(p), w(shape.width), h(shape.height), l(shape.length) {
     const float c = std::cos(yaw), s = std::sin(yaw), v = std::sin(pitch), u = std::cos(pitch);
     right = { c, 0, -s };
     up = { s * v, u, c * v };
     back = { s * u, -v, c * u };
+  }
+
+  /**
+   * 只从目标读取位姿和车型。
+   * @param t 已通过 drawable 校验的感知目标
+   */
+  explicit Body(const Target &t) :
+    Body(*t.position, t.yaw.value_or(0), t.pitch, shapes[std::size_t(t.kind)]) {
+  }
+
+  /**
+   * 与实际绘制共用远雾和包围盒剔除规则，保留视口边缘余量。
+   * @param u 当前相机的投影常量
+   * @return 可见目标的中心深度，完全不可见时为空
+   */
+  [[nodiscard]] std::optional<float> visible_depth(const sc::Uniforms &u) const {
+    const auto depth = sc::project(u, point(0, h * .5f, 0)).z;
+    if (depth > u.haze.y + l || !visible(u)) {
+      return std::nullopt;
+    }
+    return depth;
   }
 
   Point point(float x, float y, float z) const {
@@ -262,7 +325,7 @@ public:
       frame->add(shadow_, instance, 9700);
     };
     const auto &e = data.ego;
-    Body ego({}, 0, std::isfinite(e.pitch) ? e.pitch : 0, 1.946f, 1.49f, 4.88f);
+    const Body ego({}, 0, std::isfinite(e.pitch) ? e.pitch : 0, shapes[std::size_t(Kind::Ego)]);
     contact(ego, 1);
     auto vehicle = ego.instance({ 1, 1, 1 });
     // 仪表逐次上报亮灭，再用本地时钟闪烁会截断或跳过刚拨动时的亮灯。
@@ -281,17 +344,9 @@ public:
         ++visibility.invalid;
         continue;
       }
-      const auto &m = shapes[std::size_t(t.kind)];
-      Body b(
-        *t.position,
-        t.yaw.value_or(0),
-        t.pitch,
-        t.width.value_or(m.width),
-        t.height.value_or(m.height),
-        t.length.value_or(m.length)
-      );
-      const auto pos = sc::project(u, b.point(0, b.h * .5f, 0));
-      if (pos.z > frame->light.fog_end + b.l || !b.visible(u)) {
+      const Body b(t);
+      const auto depth = b.visible_depth(u);
+      if (!depth) {
         ++visibility.culled;
         continue;
       }
@@ -304,14 +359,14 @@ public:
         tr.generation = t.generation;
       }
       tr.seen = step_;
-      const float pixels = b.h * height * u.up.w * .5f / std::max(.1f, pos.z);
+      const float pixels = b.h * height * u.up.w * .5f / std::max(.1f, *depth);
       const auto lod = sc::choose_lod(pixels, tr.lod, 123, 49);
       tr.dwell += dt;
       if (fresh || (tr.dwell >= .16f && lod != tr.lod)) {
         tr.lod = lod;
         tr.dwell = 0;
       }
-      if (m.height > 1.93f || b.h > 1.93f) {
+      if (b.h > 1.93f) {
         const auto hits = b.coverage(camera.eye);
         tr.ghost = hits >= (tr.ghost ? 1u : 2u);
         if (tr.ghost) {
@@ -324,13 +379,10 @@ public:
       if (std::abs(tr.alpha - alpha) < .003f) {
         tr.alpha = alpha;
       }
-      auto item = b.instance({ b.w / m.width, b.h / m.height, b.l / m.length });
+      auto item = b.instance({ 1, 1, 1 });
       item.tint.w = tr.alpha * t.opacity;
-      if (t.kind == Kind::Person || t.kind == Kind::Rider) {
-        b.w = std::max(b.w, .69f);
-      }
       contact(b, item.tint.w);
-      frame->add(mesh(t.kind, tr.lod, t.brake.value_or(false)), item, pos.z);
+      frame->add(mesh(t.kind, tr.lod, t.brake.value_or(false)), item, *depth);
       ++visibility.lod[tr.lod];
       ++visibility.drawn;
     }

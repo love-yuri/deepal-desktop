@@ -60,8 +60,8 @@ constexpr Point scene_point(const float forward, const float left) {
  */
 constexpr Kind classify(const unsigned type) {
   switch (type) {
-    case 1:
-    case 28: return Kind::Sedan;
+    case 1: return Kind::Sedan;
+    case 28: return Kind::MiniCar;
     case 2: return Kind::Suv;
     case 29: return Kind::Van;
     case 3:
@@ -70,8 +70,8 @@ constexpr Kind classify(const unsigned type) {
     case 42: return Kind::Bus;
     case 32: return Kind::LargeBus;
     case 33: return Kind::LargeTruck;
-    case 5:
-    case 19: return Kind::TwoWheeler;
+    case 5: return Kind::TwoWheeler;
+    case 19: return Kind::Scooter;
     case 7: return Kind::Person;
     case 10: return Kind::Cone;
     case 27: return Kind::Rider;
@@ -115,11 +115,11 @@ void object(const Span data, Decoded &out) {
   if (lat != 0 || lon != 0) {
     v.position = scene_point(lon, lat);
   }
-  // 显式零尺寸与协议默认值等价，沿用网格尺寸。负数和非数仍由 drawable 拒绝。
-  if (v.length == 0) {
+  // 尺寸仅用于诊断，异常值按缺失处理，不影响位置和分类有效的目标。
+  if (v.length && !(*v.length >= .04f && *v.length <= 60.f)) {
     v.length.reset();
   }
-  if (v.width == 0) {
+  if (v.width && !(*v.width >= .04f && *v.width <= 60.f)) {
     v.width.reset();
   }
 }

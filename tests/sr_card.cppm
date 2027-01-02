@@ -82,6 +82,41 @@ bool has_valid_speed_limits() {
 }
 
 /**
+ * 核对单个正向目标的网格实际外廓、地面支点与实例变换。
+ * @param frame 已提交的场景
+ * @param z 目标中心纵坐标
+ * @param shape 原厂车型的固定尺寸
+ * @return 目标未被二次缩放且网格居中贴地
+ */
+bool has_fixed_size(
+  const yuri::graphics::scene::Frame &frame,
+  const float z,
+  const sr::Shape &shape
+) {
+  for (const auto &group : frame.groups) {
+    if (group.mesh->transparent || group.instances.size() != 1) {
+      continue;
+    }
+    const auto &item = group.instances.front();
+    if (item.axis_z.w != z) {
+      continue;
+    }
+    const auto extent = [&](const auto axis, const float low, const float high) {
+      const auto [a, b] = std::ranges::minmax_element(group.mesh->vertices, {}, [&](const auto &v) {
+        return v.position.*axis;
+      });
+      return std::abs(a->position.*axis - low) < .0001f
+             && std::abs(b->position.*axis - high) < .0001f;
+    };
+    return item.axis_x.x == 1 && item.axis_y.y == 1 && item.axis_z.z == 1
+           && extent(&sr::Point::x, -.5f * shape.width, .5f * shape.width)
+           && extent(&sr::Point::y, 0, shape.height)
+           && extent(&sr::Point::z, -.5f * shape.length, .5f * shape.length);
+  }
+  return false;
+}
+
+/**
  * 从目标流的原始字段开始检查车型、零值省略、时间线过滤与三档网格提交。
  * @return 只有具备有效 ID、位置和车型的目标进入场景
  */
@@ -103,9 +138,12 @@ bool has_valid_vehicles() {
     .eye = { 0, 1, kOrigin + 4 }, .target = { 0, 1, kOrigin - 16 }, .fov_y = sr::radians(90)
   };
   constexpr std::pair<std::uint8_t, Kind> kCases[] {
-    { 1, Kind::Sedan }, { 3, Kind::Truck }, { 31, Kind::Truck },   { 33, Kind::LargeTruck },
-    { 4, Kind::Bus },   { 42, Kind::Bus },  { 32, Kind::LargeBus }
+    { 1, Kind::Sedan },      { 2, Kind::Suv },         { 3, Kind::Truck }, { 4, Kind::Bus },
+    { 5, Kind::TwoWheeler }, { 7, Kind::Person },      { 10, Kind::Cone }, { 19, Kind::Scooter },
+    { 27, Kind::Rider },     { 28, Kind::MiniCar },    { 29, Kind::Van },  { 31, Kind::Truck },
+    { 32, Kind::LargeBus },  { 33, Kind::LargeTruck }, { 42, Kind::Bus }
   };
+  static_assert(sr::shapes[std::size_t(Kind::Truck)].length == 7.993f);
   for (const auto &[type, kind] : kCases) {
     // ID 1，纵距 16 米。横距和朝向均按 proto3 省略，长度显式为零。
     const auto frame = sample({ 10, 15, 48, 1, 56, type, 93, 0, 0, 128, 65, 149, 1, 0, 0, 0, 0 });
@@ -121,11 +159,19 @@ bool has_valid_vehicles() {
     }
     // 固定目标和镜头，按车高反推视口高度，让投影覆盖三档模型。
     constexpr float kHeights[] { 200, 80, 32 };
+    const auto &shape = sr::shapes[std::size_t(kind)];
+    auto measured = frame;
+    measured.targets.front().length = 11.96f;
+    measured.targets.front().width = 2.77f;
+    measured.targets.front().height = 3.69f;
     for (unsigned lod = 0; lod < std::size(kHeights); ++lod) {
       renderer.clear_history();
-      const auto height = kHeights[lod] * 40.f / sr::shapes[std::size_t(kind)].height;
-      renderer.make(frame, camera, height, height, .033f);
-      if (renderer.visibility.drawn != 1 || renderer.visibility.lod[lod] != 1) {
+      const auto height = kHeights[lod] * 40.f / shape.height;
+      const auto rendered = renderer.make(measured, camera, height, height, .033f);
+      if (
+        renderer.visibility.drawn != 1 || renderer.visibility.lod[lod] != 1
+        || !has_fixed_size(*rendered, kOrigin - 16, shape)
+      ) {
         return false;
       }
     }
@@ -217,15 +263,23 @@ float waiting_gap(const int width) {
   const float distance = 3.f + (ego.length + lead.length) * .5f;
   float front = 1, rear = 0;
   const auto body = yuri::graphics::gltf::load("resources/sr/models/ego_0.glb");
-  const auto sedan = yuri::graphics::gltf::load("resources/sr/models/sedan_1.glb");
   for (const auto &part : body.parts) {
     for (const auto &v : part.mesh->vertices) {
       front = std::min(front, sc::project(u, v.position).y);
     }
   }
-  for (const auto &part : sedan.parts) {
-    for (const auto &v : part.mesh->vertices) {
-      rear = std::max(rear, sc::project(u, v.position - sr::Point { 0, 0, distance }).y);
+  // 桌面网格会在加载时匹配车型外廓，必须量取实际提交的顶点。
+  sr::SceneRenderer renderer("resources/sr");
+  sr::SceneFrame data;
+  data.targets.push_back(
+    { .id = 1, .kind = sr::Kind::Sedan, .position = sr::Point { 0, 0, -distance }, .yaw = 0 }
+  );
+  const auto scene = renderer.make(data, camera, width, kHeight, .033f);
+  for (const auto &group : scene->groups) {
+    if (!group.mesh->transparent && group.instances.front().axis_z.w == -distance) {
+      for (const auto &v : group.mesh->vertices) {
+        rear = std::max(rear, sc::project(u, v.position - sr::Point { 0, 0, distance }).y);
+      }
     }
   }
   return (front - rear) * kHeight;
@@ -559,9 +613,9 @@ int check_sr(const std::filesystem::path &directory) {
   ui::WindowBase host(std::make_unique<Vehicle>(nullptr));
   host.on_focus_changed(true);
   constexpr auto left = ui::MouseButton::Left;
-  // 原始等灯机位下各档宽度的 3 米投影基线，单位为像素。
+  // 等灯机位下按原厂轿车外廓量取的 3 米投影基线，单位为像素。
   constexpr std::pair<int, float> kWaitingGaps[] {
-    { 744, 121 }, { 960, 117 }, { 1648, 112 }, { 1728, 108 }, { 2560, 102 }
+    { 744, 125 }, { 960, 121 }, { 1648, 115 }, { 1728, 112 }, { 2560, 105 }
   };
   for (const auto &[width, expected_gap] : kWaitingGaps) {
     const auto gap = waiting_gap(width);
