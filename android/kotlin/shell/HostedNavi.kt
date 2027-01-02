@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import dev.deepal.desktop.Native
 import dev.deepal.desktop.core.Appearance
+import dev.deepal.desktop.core.CardKey
 import dev.deepal.desktop.core.Channel
 import dev.deepal.desktop.core.SettingsKey
 import dev.deepal.desktop.vehicle.VehicleService
@@ -24,6 +25,8 @@ private const val kAmapPageUtil = "com.autonavi.map.fragmentcontainer.page.utils
 private const val kNaviModeKey = "NaviModeSet" // 高德 17.06 的 DriveAjxSpUtils 与驾车 AJX 页面共用
 private const val kNaviDay = 17 // 16 是按日出日落自动切换
 private const val kNaviNight = 18
+private const val kAppearancePrefs = "sp_appearance_config"
+private const val kUiModeKey = "defaultMode_local"
 private const val kLegacyMusicMixKey = "TTSMixedMusicMode" // 旧版布尔开关
 private const val kMusicMixKey = "TTSMixedMusicModeNew"
 private const val kKeepMusicPlaying = 2 // 高德 17.06 播报时不申请音频焦点，保留歌曲音量
@@ -51,12 +54,34 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
             ensureStorageReady()
             suppressShortcutPrompt()
             configureVoiceMix()
-            // 首页先于 onResume 读取外观偏好。让首个地图样式和页面一起跟随系统。
-            prefs("sp_appearance_config") { prefs ->
-                if (prefs.getInt("darkModeSwitch", 0) != 1 || prefs.getInt("defaultMode_local", -1) != 2) {
-                    prefs.edit().putInt("darkModeSwitch", 1).putInt("defaultMode_local", 2).apply()
+            // 只为未设置过的设备初始化默认值。高德重启和桌面配置变化都保留手动选择。
+            prefs(kAppearancePrefs) { prefs ->
+                val saved = prefs.getInt(kUiModeKey, -1)
+                appearance = MapSetting.entries.firstOrNull { it.uiMode == saved } ?: MapSetting.SYSTEM
+                if (prefs.getInt("darkModeSwitch", 0) != 1 || saved != appearance.uiMode) {
+                    prefs.edit().putInt("darkModeSwitch", 1).putInt(kUiModeKey, checkNotNull(appearance.uiMode)).apply()
                 }
             }
+        }
+
+        private var appearance = MapSetting.SYSTEM
+
+        /** 使用高德 17.06 自身的外观设置接口写入偏好并通知原生页面。 */
+        fun setAppearance(setting: MapSetting) {
+            val mode = requireNotNull(setting.uiMode)
+            val type = Class.forName("com.autonavi.minimap.appearance.setting.UIModeSetting")
+            type.getMethod("setUserSetting", String::class.java, Any::class.java)
+                .invoke(type.getConstructor().newInstance(), "appearanceMode", mode)
+            var saved = false
+            prefs(kAppearancePrefs) { saved = it.getInt(kUiModeKey, -1) == mode }
+            check(saved)
+            appearance = setting
+        }
+
+        fun isDark(config: Configuration): Boolean = when (appearance) {
+            MapSetting.DAY -> false
+            MapSetting.NIGHT -> true
+            else -> Appearance.isDark(config)
         }
 
         /** 驾车页创建时会先迁移旧开关，必须同时清掉旧值，避免把“不干预音乐”覆盖成暂停或压低音量。 */
@@ -79,8 +104,9 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
         }
 
         /** 普通地图页走高德的页面主题，驾车页另读独立的日夜设置。 */
-        fun syncAppearance(config: Configuration, notifyPage: Boolean) {
-            val dark = Appearance.isDark(config)
+        fun syncAppearance(config: Configuration, notifyPage: Boolean): Boolean {
+            val dark = isDark(config)
+            Native.publishInt(Channel.CARD, CardKey.MAP_APPEARANCE, appearance.id)
             syncDayNight(dark, notifyPage)
             runCatching {
                 // 17.06 的 PageFrameworkSettings.a 为进程内 UI_MODE，0 浅色、1 深色、2 跟随系统。
@@ -88,13 +114,14 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
                 val settings = type.getMethod("a").invoke(null)
                 val field = type.getField("a")
                 val mode = if (dark) 1 else 0
-                if (field.getInt(settings) == mode) return
+                if (field.getInt(settings) == mode) return@runCatching
                 field.setInt(settings, mode)
                 if (notifyPage) {
-                    val page = visibleTopPage() ?: return
+                    val page = visibleTopPage() ?: return@runCatching
                     page.javaClass.getMethod("refreshThemeAndMode", Configuration::class.java).invoke(page, config)
                 }
             }.onFailure { Log.w(kNaviTag, "同步高德页面主题失败", it) }
+            return dark
         }
 
         private val ajx by lazy { Class.forName("com.autonavi.minimap.ajx3.Ajx") }

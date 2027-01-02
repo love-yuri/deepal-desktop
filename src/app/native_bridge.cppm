@@ -88,7 +88,8 @@ enum class CardKey : int {
   MapHome = 3,
   MapPhoneLoggedIn = 4,
   MapPoint = 5,
-  MapPointDetail = 6
+  MapPointDetail = 6,
+  MapAppearance = 7
 };
 enum class ShellKey : int { Back = 1 };
 enum class SettingsKey : int { State = 1, Message = 2, DefaultDesktop = 3 };
@@ -303,6 +304,7 @@ void publish_int(const int channel, const int key, const int value) {
         case CardKey::AppState: apps().publish_state(value); break;
         case CardKey::MapHome: map().home_visible = value != 0; break;
         case CardKey::MapPhoneLoggedIn: map().phone_logged_in = value != 0; break;
+        case CardKey::MapAppearance: map().appearance = static_cast<MapSetting>(value); break;
         case CardKey::MapPoint:
         case CardKey::MapPointDetail: break; // 地点信息通过 publish_blob 整组提交
       }

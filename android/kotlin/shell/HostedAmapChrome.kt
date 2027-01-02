@@ -58,7 +58,7 @@ private const val kStatusHeight = 94
 private const val kDockHeight = 162
 
 /** 与 deepal.services.map_host 的 MapSetting 编号一致，仅处理这些设置操作。 */
-internal enum class MapSetting(val id: Int, val title: String) {
+internal enum class MapSetting(val id: Int, val title: String, val uiMode: Int? = null) {
     PHONE_ACCOUNT(1, "手机高德地图登录"),
     CAR_ACCOUNT(2, "车机高德登录"),
     PLATE(3, "车牌设置"),
@@ -66,6 +66,9 @@ internal enum class MapSetting(val id: Int, val title: String) {
     VOICE(5, "语音设置"),
     LAYERS(6, "地图设置"),
     PHONE_LOGOUT(7, "退出登录"),
+    DAY(8, "日间模式", 0),
+    NIGHT(9, "夜间模式", 1),
+    SYSTEM(10, "跟随系统", 2),
 }
 
 /** 托管高德首页只保留搜索和定位，右上角设置由桌面绘制，二级页面由高德接管。 */
@@ -842,6 +845,10 @@ internal class HostedAmapChrome(
                 MapSetting.SKIN -> openScheme("dialect/home?tab=skin")
                 MapSetting.VOICE -> openScheme("dialect/home?tab=ip")
                 MapSetting.LAYERS -> openScheme("setting/layer?isDialogPage=true")
+                MapSetting.DAY, MapSetting.NIGHT, MapSetting.SYSTEM -> {
+                    HostedNavi.setAppearance(setting)
+                    onAppearanceChanged(HostedNavi.syncAppearance(activity.resources.configuration, notifyPage = true))
+                }
             }
         }.onFailure { Log.w(kLogTag, "${setting.title}不可用 ${it.javaClass.simpleName}") }.isSuccess
     }

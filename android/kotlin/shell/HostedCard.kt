@@ -28,7 +28,6 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import dev.deepal.desktop.DesktopActivity
 import dev.deepal.desktop.Native
-import dev.deepal.desktop.core.Appearance
 import dev.deepal.desktop.core.CardKey
 import dev.deepal.desktop.core.Channel
 import dev.deepal.desktop.core.HiddenApi
@@ -494,14 +493,14 @@ internal class HostedCard(
         chrome?.setForeground(false)
     }
 
-    /** 高德在独立的 Activity 中绘制，日夜仍以桌面配置为准。 */
+    /** 仅在高德选择跟随系统时采用桌面的日夜配置。 */
     fun syncAppearance() {
         if (activity == null || closing) return
         // Android 切日夜或调整字号时会重新填充 DisplayMetrics。先恢复托管密度再通知 AJX 排版。
         density?.apply()
         val config = desktop.resources.configuration
-        HostedNavi.syncAppearance(config, notifyPage = live)
-        chrome?.onAppearanceChanged(Appearance.isDark(config))
+        val dark = HostedNavi.syncAppearance(config, notifyPage = live)
+        chrome?.onAppearanceChanged(dark)
     }
 
     /** 桌面一侧的运行时权限申请结束后继续启动托管界面。 */
@@ -962,7 +961,7 @@ internal class HostedCard(
         }
         attachShade(target)
         chrome?.detach()
-        chrome = HostedAmapChrome(target, Appearance.isDark(desktop.resources.configuration), ::scheduleRootsScan)
+        chrome = HostedAmapChrome(target, HostedNavi.isDark(desktop.resources.configuration), ::scheduleRootsScan)
             .also {
                 it.attach()
                 it.setFullscreen(bounds.left == 0 && bounds.top == 0)

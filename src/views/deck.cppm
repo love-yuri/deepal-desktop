@@ -163,6 +163,7 @@ private:
   CardCover *map_cover_ = nullptr; // 导航图标与遮罩，位于地图设置按钮上方
 #ifdef __ANDROID__
   DisplayCard *map_card_ = nullptr;
+  Property<float> map_expansion_ { 0.f }; // 全屏地图延伸到上下栏底下的比例
   Widget *map_settings_ = nullptr; // 首页齿轮在托管窗口上方，由桌面处理触摸
   DisplayCard *app_card_ = nullptr;
   CardCover *app_cover_ = nullptr; // 当前分屏应用的过渡遮罩
@@ -258,6 +259,17 @@ Deck::Deck(Widget *parent) : Widget(parent) {
     dsl::Layers()(
       dsl::Component<Navigation>().ref(navigation_),
       dsl::Component<DisplayCard>(0, overlay_hit(Map)).ref(map_card_),
+      // 高德可独立于桌面切换日夜。仅为常驻栏衬底，避免深色图标落在深色地图上。
+      gradient(0xfaf5f8fdu, 0xdff5f8fdu, 0xfa111925u, 0xdf111925u)
+        .height(kTopBarHeight)
+        .valignment(layout::VerticalAlignment::Top)
+        .visible(map_expansion_ > 0.f)
+        .opacity(map_expansion_),
+      gradient(0xdff5f8fdu, 0xfaf5f8fdu, 0xdf111925u, 0xfa111925u)
+        .height(kDockHeight)
+        .valignment(layout::VerticalAlignment::Bottom)
+        .visible(map_expansion_ > 0.f)
+        .opacity(map_expansion_),
       map_settings_button()
         .ref(map_settings_)
         .visible(combine(
@@ -637,6 +649,7 @@ void Deck::set_expansion(const float expansion) {
   navigation_->set_margin(bars);
   music_->set_margin(bars);
 #ifdef __ANDROID__
+  map_expansion_ = expansion;
   map_settings_->set_margin(layout::Insets(0, top + 16, 16, 0));
   app_close_->set_margin(layout::Insets(0, top + 4, 18, 0));
 #endif

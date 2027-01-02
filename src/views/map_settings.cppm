@@ -129,9 +129,54 @@ dsl::ButtonNode map_settings_button() {
     .margin(Insets(0, 16, 16, 0));
 }
 
+/**
+ * 选中状态以高德写入后的回读为准。
+ * @param setting 高德原生外观选项
+ * @param title 按钮名称
+ * @return 带选中标识的日夜模式按钮
+ */
+dsl::ButtonNode map_mode_button(const MapSetting setting, const std::string_view title) {
+  const auto selected = map().appearance == setting;
+  return tap(
+           [setting] {
+             shell().request(ShellAction::Dismiss);
+             if (!map().open_setting(setting)) {
+               shell().notify("高德外观设置暂不可用");
+             }
+           },
+           dsl::Layers()(
+             dsl::Border().radius(44).background(style::surface()).visible(selected),
+             dsl::HBox(10).center()(
+               dsl::Border()
+                 .radius(8)
+                 .fixed_size(16, 16)
+                 .vcenter()
+                 .background(tone(style::kLink, style::kLinkDark))
+                 .visible(selected),
+               label(title, 28, style::kInk, style::kInkDark, true).vcenter()
+             )
+           ),
+           44.f
+  )
+    .height(88)
+    .flex(1);
+}
+
 dsl::Create map_settings_panel() {
   return dsl::VBox(22)
     .visible(shell().sheet == Sheet::MapSettings)(
+      dsl::Border()
+        .radius(28)
+        .background(style::fill())
+        .padding(Insets(28, 12, 12, 12))(dsl::HBox(24).height(88)(
+          icon("sun", 44, style::kLink, style::kLinkDark).vcenter().flex(0),
+          label("地图外观", style::kBody).content_align(Alignment::CenterLeft).flex(1),
+          dsl::HBox(4).width(552).flex(0)(
+            map_mode_button(MapSetting::Day, "日间"),
+            map_mode_button(MapSetting::Night, "夜间"),
+            map_mode_button(MapSetting::System, "跟随系统")
+          )
+        )),
       dsl::Border().radius(28).background(style::fill())(dsl::VBox()(
         map_setting_row(MapSetting::PhoneAccount, "handset", "手机高德地图登录", "收藏与历史记录")
           .visible(!map().phone_logged_in),
