@@ -1,0 +1,26 @@
+name: 根据更新日志完成 Issue
+
+on:
+  push:
+    branches: [main]
+    paths: ['docs/更新日志.md']
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  complete:
+    if: github.repository == 'love-yuri/deepal-desktop' && !github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 回复新增的 Issue 并标为已完成
+        env:
+          BEFORE: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/changelog_issues.py "$BEFORE" "$GITHUB_SHA" --apply
