@@ -1,5 +1,5 @@
 # 深蓝 L06 车机桌面
-> 参考小米车机基于[yuri-ui](https://github.com/love-yuri/pixel-journey.git)实现的深蓝l06车机桌面
+> 参考小米车机基于[yuri-ui](https://github.com/love-yuri/yuri-ui.git)实现的深蓝l06车机桌面
 
 | 桌面内容 | 数据来源 |
 | --- | --- |
@@ -15,7 +15,7 @@ Android 只显示实车数据，未授权或缺少数据时显示不可用。Win
 
 ## 免责声明
 
-本项目仅用于学习和研究我开发的 UI 框架 [yuri-ui](https://github.com/love-yuri/pixel-journey)。项目的所有功能均未对车辆原厂系统、软件或硬件作任何修改。
+本项目仅用于学习和研究我开发的 UI 框架 [yuri-ui](https://github.com/love-yuri/yuri-ui)。项目的所有功能均未对车辆原厂系统、软件或硬件作任何修改。
 
 本项目使用的高德地图车机版来自网络，相关权利归原权利人所有。如有侵权，请联系我删除。
 
@@ -43,13 +43,13 @@ Android 只显示实车数据，未授权或缺少数据时显示不可用。Win
 
 ## 构建
 
-安装 CMake 4.0+ 和 Ninja。首次克隆后，在仓库根目录初始化子模块。
+安装 CMake 4.0+ 和 Ninja。首次克隆后，在仓库根目录初始化子模块。若 `libs/yuri-ui` 已联接到本机共享源码，请跳过这一步，以免改变其他工程使用的框架版本。
 
 ```sh
 git submodule update --init --recursive
 ```
 
-SR 渲染依赖 Pixel Journey 的 `yuri.graphics.scene` 和 `yuri.graphics.gltf` 模块。只克隆本仓库时，Android 默认构建普通版，使用车机已安装的地图。
+SR 渲染依赖 Yuri UI 的 `yuri.graphics.scene` 和 `yuri.graphics.gltf` 模块。只克隆本仓库时，Android 默认构建普通版，使用车机已安装的地图。
 
 | 构建条件 | 在 Windows 上执行 | 输出文件 |
 | --- | --- | --- |

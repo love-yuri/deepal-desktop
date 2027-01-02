@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.0)
 
-include(libs/pixel-journey/cmake/toolchain.cmake)
-include(libs/pixel-journey/cmake/cxx_modules.cmake)
+include(libs/yuri-ui/cmake/toolchain.cmake)
+include(libs/yuri-ui/cmake/cxx_modules.cmake)
 
 # 项目已主动启用 import std 实验性开关（见 cxx_modules.cmake）。
 # CMake 4.4+ 会在生成阶段就 import std 给出实验性警告，故需在顶层作用域永久屏蔽；

@@ -1,6 +1,6 @@
 # 深蓝 L06 车机桌面
 
-- UI 使用 C++23 和 OpenGL，Android 接入使用 Kotlin。编写和审查 C++ 代码遵循 `libs/pixel-journey/docs/style.md`。
+- UI 使用 C++23 和 OpenGL，Android 接入使用 Kotlin。编写和审查 C++ 代码遵循 `libs/yuri-ui/docs/style.md`。
 - 设计分辨率为 2560 × 1440。Android 只展示设备实际数据，未授权或缺少数据时标明不可用，禁止用演示数据替代。车况来源和计算公式见 [车辆 API](docs/vehicle-api.md)。
 - 构建新版 Android APK 后，默认通过 ADB 推送到已连接的目标车机，保留数据覆盖安装（`-r`），核对安装结果和 APK 的 SHA-256。用户另有要求时按当次要求执行。
 - 地图首页所有“回到当前位置”操作统一调用 `HostedAmapChrome.returnToCurrentLocation()`，与右下角定位按钮共用视角和动画。启动、布局切换的遮罩下传 `animate = false`。
