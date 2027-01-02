@@ -214,7 +214,7 @@ void SrView::indicators(
     paint.set_color(dark ? 0xfffa4147u : 0xffd91e2du);
     canvas->draw_circle(x, y, 50, paint);
     paint.set_color(dark ? 0xfff4f7ffu : 0xffffffffu);
-    canvas->draw_circle(x, y, 41, paint);
+    canvas->draw_circle(x, y, 44, paint);
     text(std::to_string(limit), x, y, limit < 100 ? 43 : 35, 0xff101722u, true);
   }
   if (!sample.available || failed_) {

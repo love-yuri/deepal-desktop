@@ -14,9 +14,21 @@ struct Calibration {
   enum class Surface { unverified, left_positive, right_positive };
   Surface surface = Surface::left_positive;
   // 限速必须同时具备单位换算和有效状态，不借用 ACC 设定速度。
-  std::optional<float> limit_to_kmh;
-  std::optional<unsigned> valid_limit_status;
+  std::optional<float> limit_to_kmh;          // 每档对应的 km/h
+  std::optional<unsigned> valid_limit_status; // 允许补显的状态码
 };
+
+/**
+ * 只对核对过的车机启用道路限速换算，未知车型仍可使用其余感知图层。
+ * @param model 车机型号
+ * @return 该车型的感知解码参数
+ */
+constexpr Calibration calibration_for_model(const std::string_view model) {
+  if (model == "C518") {
+    return { .limit_to_kmh = 5.f, .valid_limit_status = 1u };
+  }
+  return {};
+}
 
 struct Decoded {
   std::optional<double> timestamp;
@@ -564,10 +576,15 @@ void tips(Span data, Decoded &out, const Calibration &calibration) {
     }
   });
   if (
-    out.limit_candidate && out.limit_status && calibration.limit_to_kmh
-    && out.limit_status == calibration.valid_limit_status
+    !out.limit_candidate || !out.limit_status || !calibration.limit_to_kmh
+    || out.limit_status != calibration.valid_limit_status
   ) {
-    const float limit = *out.limit_candidate * *calibration.limit_to_kmh;
+    return;
+  }
+  // LAS_TSRHostSpdLimit 用浮点字段承载整数档位。原厂只显示 1–32，不能将异常值取整补显。
+  const float code = *out.limit_candidate;
+  if (code >= 1 && code <= 32 && std::trunc(code) == code) {
+    const float limit = code * *calibration.limit_to_kmh;
     if (limit >= 1 && limit <= 400) {
       out.frame.limit_kmh = unsigned(std::lround(limit));
     }

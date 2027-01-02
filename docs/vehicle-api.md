@@ -92,7 +92,13 @@
 | `BasicObjfusion32` | 周边目标的 ID、类别、位置、朝向、长宽和制动状态 |
 | `BasicMapRoadScene` | 车道线、护栏、路沿、墙、停止线、导向箭头等道路要素 |
 | `BasicTrafficLightScene` | 主信号灯，1 红、2 黄、3 绿 |
-| `BasicSmartDrivingTips` | 限速候选值和有效状态。C518 尚未标定，仪表明确隐藏限速时禁止用感知值补显 |
+| `BasicSmartDrivingTips` | 仅 C518 在仪表尚无读数时补显当前道路限速。状态为 1 且档位是 1–32 的整数时，限速为档位 × 5 km/h |
+
+**C518 道路限速补显**
+
+- [解码器](../src/services/sr_dds_decoder.cppm)只取 `smartdrivetips.speedlimit_fun` 字段 1（`las_tsrhostspdlimit`）和字段 5（`ads_spdlimitedstatus`）。档位范围沿用原厂同名信号的显示规则。巡航设定和下一路段限速不参与补显。
+- [车辆卡片](../src/views/sr_view.cppm)优先使用仪表读数。仪表明确隐藏、解除或不确定时不补显。提示流超过 1 秒未更新、感知中断或场景不可用时撤下补显，保留有效的仪表限速。
+- 2027-01-01 驻车实测，仪表红圈为 50 km/h，DDS 档位为 `10.0`、状态为 `1`。当时 IVS 只返回巡航设定，区域 60 返回 48。其他限速档位及解除状态仍待实车交叉验证。
 
 `BasicObjfusion32` 的 `objx_type` 按原厂 `ObstacleType` 和场景模型表映射。3、31 使用普通货车，33 使用大货车，4、42 共用巴士模型，32 使用大客车。车型只取报文分类，车长不用于推断是否为半挂车。
 

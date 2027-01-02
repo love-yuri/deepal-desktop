@@ -28,6 +28,60 @@ namespace ui = yuri::ui;
 namespace deepal::tests {
 
 /**
+ * 从智驾提示的原始报文检查冷启动限速、车型区分和读数过期。
+ * @return 只有已核对车型上状态有效的当前路段限速可进入场景
+ */
+bool has_valid_speed_limits() {
+  constexpr auto kCalibration = sr::calibration_for_model("C518");
+  const auto packet = [](const float code, const std::uint8_t status) {
+    // ACC 设定 75、当前限速档位、下一路段档位 24 同时出现，三者不能串用。
+    sr::Bytes bytes { 10, 21, 10, 5, 13, 0, 0, 150, 66, 66, 12, 13 };
+    bytes.append_range(std::bit_cast<std::array<std::uint8_t, 4>>(code));
+    bytes.insert(bytes.end(), { 40, status, 61, 0, 0, 192, 65 });
+    return sr::Packet { .stream = sr::Stream::tips,
+                        .encoding = sr::Encoding::protobuf,
+                        .arrival = 100,
+                        .body = std::move(bytes) };
+  };
+  const auto sample = packet(10, 1);
+  const auto frame = sr::decode(sample, kCalibration).frame;
+  if (
+    frame.limit_kmh != 50 || sr::decode(sample).frame.limit_kmh
+    || sr::decode(sample, sr::calibration_for_model("other")).frame.limit_kmh
+    || sr::decode(packet(1, 1), kCalibration).frame.limit_kmh != 5
+    || sr::decode(packet(32, 1), kCalibration).frame.limit_kmh != 160
+  ) {
+    return false;
+  }
+  for (const float code :
+       { 0.f, -1.f, 10.5f, 33.f, 254.f, 255.f, std::numeric_limits<float>::quiet_NaN() }) {
+    if (sr::decode(packet(code, 1), kCalibration).frame.limit_kmh) {
+      return false;
+    }
+  }
+  for (const auto &bytes : { sr::Bytes { 10, 7, 66, 5, 13, 0, 0, 32, 65 }, // 缺少状态
+                             sr::Bytes { 10, 9, 66, 7, 40, 1, 61, 0, 0, 192, 65 } }) {
+    auto missing = sample;
+    missing.body = bytes;
+    if (sr::decode(missing, kCalibration).frame.limit_kmh) {
+      return false;
+    }
+  }
+  sr::Timeline timeline(sr::Stream::tips);
+  if (
+    !timeline.push(sample.stream, frame) || timeline.sample(sample.arrival).limit_kmh != 50
+    || timeline.sample(sample.arrival + 1000001).limit_kmh
+  ) {
+    return false;
+  }
+  auto invalid = packet(10, 0);
+  invalid.arrival += 33000;
+  return timeline.push(invalid.stream, sr::decode(invalid, kCalibration).frame)
+         && !timeline.sample(invalid.arrival).limit_kmh
+         && !sr::decode(packet(10, 2), kCalibration).frame.limit_kmh;
+}
+
+/**
  * 从目标流的原始字段开始检查车型、零值省略、时间线过滤与三档网格提交。
  * @return 只有具备有效 ID、位置和车型的目标进入场景
  */
@@ -335,8 +389,8 @@ bool has_red_ring(const yuri::graphics::Image &image, const int cx, const int cy
   const auto pixels = image.pixels();
   for (int i = 0; i < 24; ++i) {
     const float angle = i * sr::pi / 12;
-    const int x = cx + std::lround(45 * std::cos(angle));
-    const int y = cy + std::lround(45 * std::sin(angle));
+    const int x = cx + std::lround(47 * std::cos(angle));
+    const int y = cy + std::lround(47 * std::sin(angle));
     const auto p = 4 * (y * image.width() + x);
     if (pixels[p] < 190 || pixels[p + 1] > 110 || pixels[p + 2] > 110) {
       return false;
@@ -496,6 +550,9 @@ int check_sr(const std::filesystem::path &directory) {
   }
   if (!has_valid_boundaries()) {
     return 16;
+  }
+  if (!has_valid_speed_limits()) {
+    return 18;
   }
   std::filesystem::create_directories(directory);
   appearance().reduce_motion = true;

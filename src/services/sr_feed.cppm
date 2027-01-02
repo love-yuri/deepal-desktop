@@ -1,6 +1,7 @@
 module;
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <sys/system_properties.h>
 #endif
 
 export module deepal.services.sr_feed;
@@ -131,6 +132,10 @@ void SrFeed::listen() {
     throw std::runtime_error("车辆 DDS 配置无效");
   }
 
+  // 与 Android 车况服务的 Build.MODEL 判定一致，读取失败时不启用限速补显。
+  std::array<char, PROP_VALUE_MAX> model {};
+  __system_property_get("ro.product.model", model.data());
+  const auto calibration = sr::calibration_for_model(model.data());
   sr::dds::Reader reader;
   reader.open(xml);
   std::array<sr::Bytes, 4> last;
@@ -145,7 +150,7 @@ void SrFeed::listen() {
       }
       received = true;
       try {
-        auto data = sr::decode(packet);
+        auto data = sr::decode(packet, calibration);
         auto &bytes = std::get<sr::Bytes>(packet.body);
         const auto stamp = data.frame.measured_us;
         if (stamp && stamps[i] == stamp && bytes == last[i]) {
