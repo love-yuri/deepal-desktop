@@ -70,7 +70,7 @@ public:
   /** 将应用放到左侧宽卡片，保留车辆信息。 */
   void open_app(const AppEntry &entry);
 
-  /** 退出外部应用卡片，恢复此前的三屏顺序。 */
+  /** 关闭外部应用卡片，按用户上次排列恢复三分屏。 */
   void home();
 
   /**
@@ -95,6 +95,12 @@ public:
   Property<std::string> hint;       // 分隔条拖动提示
 
 private:
+  /**
+   * 释放应用卡片并切换到指定布局。关闭钮恢复原布局，主页键始终显示三屏。
+   * @param target 退出应用后的布局
+   */
+  void close_app(Layout target);
+
   /**
    * 创建面板或分隔条拖柄。
    * @param panel 面板编号，分隔条用左侧槽号
@@ -165,7 +171,7 @@ private:
 #endif
   Property<AppState> &app_state_ = apps().state;                // 分屏应用的出画状态
   Property<yuri::graphics::ImagePtr> app_icon_;          // 收到应用首帧
-  std::optional<Layout> before_app_;     // 打开应用前的顺序
+  std::optional<Split> before_app_;                      // 应用打开前的布局，含收起卡片的顺序
   Navigation *navigation_ = nullptr;                              // 地图入口
   Music *music_ = nullptr;                                        // 音乐面板
   std::array<Border *, 3> cards_ {};                               // 面板外框
@@ -297,7 +303,9 @@ Deck::Deck(Widget *parent) : Widget(parent) {
       dsl::Component<DisplayCard>(1, overlay_hit(Player)).ref(app_card_).visible(active),
       tap(
         [this] {
-          home();
+          if (before_app_) {
+            close_app(before_app_->current());
+          }
         },
         icon("close", 38, style::kInk, style::kInkDark).center(),
         44.f
@@ -486,7 +494,9 @@ void Deck::open_app(const AppEntry &entry) {
     shell().notify("无法启动该应用，请重新打开全部应用");
     return;
   }
-  if (!before_app_) before_app_ = split_.current();
+  if (!before_app_) {
+    before_app_ = split_;
+  }
 #ifdef __ANDROID__
   app_cover_->clear();
   app_card_->clear();
@@ -503,7 +513,14 @@ void Deck::open_app(const AppEntry &entry) {
 }
 
 void Deck::home() {
-  if (!before_app_) return select(Map, Mode::Full);
+  if (before_app_) {
+    close_app(before_app_->select(Map, Mode::Triple));
+  } else {
+    select(Map, Mode::Triple);
+  }
+}
+
+void Deck::close_app(Layout target) {
   apps().select("");
 #ifdef __ANDROID__
   opening_width_ = 0;
@@ -513,7 +530,6 @@ void Deck::home() {
   app_title = std::string();
   app_icon_.set({});
   app_state_ = AppState::Waiting;
-  auto target = std::move(*before_app_);
   before_app_.reset();
   switch_layout(std::move(target));
 }

@@ -35,7 +35,7 @@ enum class Sheet {
 enum class ShellAction {
   Dismiss,        // 关闭最上层的弹层或浮窗
   ExitDesktop,    // 结束本次桌面任务
-  Home,           // 退出应用卡片，回到此前的布局
+  Home,           // 退出应用卡片，回到三分屏
   ShowVehicle,    // 车辆信息全屏
   OpenMap,        // 独立打开导航
   OpenMusic,      // 打开音乐：车机打开音乐应用，桌面预览显示播放队列
