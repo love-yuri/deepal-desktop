@@ -9,9 +9,10 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.widget.TextView
+import dev.deepal.desktop.Native
 import dev.deepal.desktop.core.Appearance
+import dev.deepal.desktop.core.Channel
+import dev.deepal.desktop.core.SettingsKey
 import dev.deepal.desktop.vehicle.VehicleService
 
 private const val kNaviTag = "HostedNavi" // 日志标签
@@ -35,8 +36,7 @@ private const val kKeepMusicPlaying = 2 // 高德 17.06 播报时不申请音频
  * 原版 `IDriveNaviService.startNavi` 最后也是调它，但会先查设备 GPS、起点用调用方传的 POI；
  * 这里起点传空让高德用它自己定位服务里的最新位置（宿主定位与高德内部定位会差几百米，
  * 用宿主的起点会出现"请回到规划路线上"，偏离路线时车道级也不会进）。
- * 首次进入导航高德会弹"驾车导航使用提示"（AJX 自绘，窗口里没有 TextView 可点），
- * 栈顶是权限提示页时按按钮在弹窗里的固定位置注入一次点击。
+ * 首次进入导航时由高德的协议页处理同意与取消，页面出现后停止重试。
  */
 internal class HostedNavi(private val activity: Activity, private val decor: View) {
     companion object {
@@ -120,6 +120,7 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
 
         private fun ensurePrivacyVersion(context: Context) {
             prefs { prefs ->
+                if (!prefs.getBoolean("privacy_agreed_flag", false)) return@prefs
                 val current = prefs.getString("versionName", null)
                 val appVersion = runCatching {
                     context.packageManager.getPackageInfo(context.packageName, 0).versionName
@@ -198,7 +199,6 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
     private var navigating = false // 栈顶是高德导航页
     private var pending: Triple<Double, Double, String>? = null // 等待发起的导航（终点经纬度与名称）
     private var attempts = 0 // 剩余重试次数
-    private var consentTaps = 0 // 已注入的同意点击次数，避免误点别的提示页
     private var lastTouchAt = 0L // 最近一次触摸时刻，拖动地图期间不自动回正
     private var detachedSince = 0L // 进入自由浏览/全览视角的时刻，0 表示处于跟随视角
     private val viewIds = HashMap<String, Int>() // 资源表不随导航页面切换，成功的名称查找只做一次
@@ -259,11 +259,15 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
         if (!attached) return false
         pending = Triple(lon, lat, name)
         attempts = kStartAttempts
-        consentTaps = 0
         detachedSince = 0L
         dismissQuickLogin()
         startNavi(lon, lat, name)
         return true
+    }
+
+    /** 高德已接手协议交互，不再重试，也不结束用户正在进行的导航。 */
+    fun cancelPendingStart() {
+        pending = null
     }
 
     /** 结束导航：调高德自己的 finishNavi，导航页退出后回到首页。 */
@@ -297,18 +301,18 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
             notifyAjx("deepal.desktop.energy", energy?.soc ?: -1, energy?.percentPerKm ?: -1.0)
         }
         val request = pending ?: return
-        if (inNavi || isInNavigation()) {
+        if (inNavi || isInNavigation() || top.endsWith(".AjxNaviAgreemomentPage") ||
+            top.startsWith("com.autonavi.map.permission.")) {
             pending = null
             return
         }
         if (attempts <= 0) {
             pending = null
             Log.w(kNaviTag, "起导航失败：导航页未出现")
+            Native.publishText(Channel.SETTINGS, SettingsKey.MESSAGE, "未能启动导航，请检查定位和网络")
             return
         }
         attempts--
-        clickConsentButton()
-        tapConsentIfPending(top)
         dismissQuickLogin()
         startNavi(request.first, request.second, request.third)
     }
@@ -421,58 +425,5 @@ internal class HostedNavi(private val activity: Activity, private val decor: Vie
             page.javaClass.getMethod("finish").invoke(page)
             Log.i(kNaviTag, "已关闭快速登录对话框")
         }.onFailure { Log.w(kNaviTag, "关闭快速登录对话框失败", it) }
-    }
-
-    /** 原生弹窗里的"同意"按钮（TextView）能点到就点，每次起导航最多点两次。 */
-    private fun clickConsentButton() {
-        if (consentTaps >= 2) return
-        val roots = runCatching {
-            @Suppress("UNCHECKED_CAST")
-            Class.forName("android.view.inspector.WindowInspector").getMethod("getGlobalWindowViews").invoke(null) as? List<View>
-        }.getOrNull() ?: return
-        for (root in roots) {
-            if (findAndClick(root)) {
-                consentTaps++
-                Log.i(kNaviTag, "已点击同意")
-                return
-            }
-        }
-    }
-
-    private fun findAndClick(view: View): Boolean {
-        if (!view.isShown) return false
-        if (view is TextView && view.text?.toString()?.trim() == "同意" && view.isEnabled) {
-            var target: View = view
-            while (!target.isClickable && target.parent is View) {
-                target = target.parent as View
-            }
-            return target.performClick()
-        }
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                if (findAndClick(view.getChildAt(i))) return true
-            }
-        }
-        return false
-    }
-
-    /** AJX 自绘的"驾车导航使用提示"没有 TextView，栈顶是权限提示页时按固定位置（右下角"同意"）注入一次点击。 */
-    private fun tapConsentIfPending(top: String) {
-        if (consentTaps >= 2 || top.contains(kCarNaviPage)) return
-        if (!(top.contains("Permission") || top.contains("Guide") || top.contains("Tip"))) return
-        val w = decor.width
-        val h = decor.height
-        if (w <= 0 || h <= 0) return
-        val x = w * 0.77f
-        val y = h * 0.89f
-        val now = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-        val up = MotionEvent.obtain(now, now + 80, MotionEvent.ACTION_UP, x, y, 0)
-        activity.dispatchTouchEvent(down)
-        activity.dispatchTouchEvent(up)
-        down.recycle()
-        up.recycle()
-        consentTaps++
-        Log.i(kNaviTag, "已在 $top 的同意位置注入点击")
     }
 }

@@ -33,6 +33,7 @@ import java.util.WeakHashMap
 
 private const val kLogTag = "HostedAmap" // 日志标签
 private const val kHomePage = "com.autonavi.bundle.amaphome.page.MapHomePage"
+private const val kNaviAgreement = "path://amap_bundle_drive/src/car/navi_agreement/TripNaviAgreementPage.page.js"
 private const val kHomeContent = "com.autonavi.bundle.amaphome.ui.MapHomePageContentView" // 高德地图首页内容
 private const val kQuickService = "com.autonavi.bundle.amaphome.lite.NewQuickServiceView" // 首页底部服务面板
 private const val kSearchBar = "com.autonavi.bundle.amaphome.components.SearchBarV2" // 首页搜索栏
@@ -153,14 +154,21 @@ internal class HostedAmapChrome(
         onPageChanged()
         val identifier = page.javaClass.getMethod("getPageIdentifier").invoke(page) as? String ?: return
         // getVisibleTopPage 返回的可能是页面上下文代理，不能用代理类名判断首页。
-        val enteringHome = identifier == kHomePage
+        val pageName = identifier.substringBefore('?')
+        val enteringHome = pageName == kHomePage
+        val topClass = if (enteringHome) "" else HostedNavi.topPageClass()
+        val agreement = pageName == kNaviAgreement || topClass.endsWith(".AjxNaviAgreemomentPage")
+        val permission = pageName == "com.autonavi.map.permission.PermissionPage" ||
+            pageName == "com.autonavi.map.permission.PrivacyPermissionPage"
+        // 用户可能在下一次轮询前取消，协议页一出现就停止重发导航请求。
+        if (agreement || permission) navi?.cancelPendingStart()
         if (enteringHome != homeOnTop) {
             homeOnTop = enteringHome
             // 首页按钮尚未显示时请求先挂起，关闭互联面板不触发页面切换。
             if (enteringHome) returnToCurrentLocation(animate = readyLogged) else cancelLocation()
         }
         val params = root.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-        val margin = when (val name = identifier.substringBefore('?')) {
+        val margin = when (pageName) {
             "com.autonavi.bundle.amaphome.page.SearchContainerPage" -> {
                 // 搜索输入面板已为系统状态栏预留透明区域，其高度随设备变化。
                 val existing = content.javaClass.getMethod("getTransparentHeight").invoke(content) as Int
@@ -168,8 +176,12 @@ internal class HostedAmapChrome(
             }
             "com.autonavi.map.search.fragment.SearchCQDetailPage" -> kHandleHeight
             else -> {
-                val handle = ajxHandleInset(name) ?: return
-                if (root !in pageMargins) {
+                val handle = when {
+                    agreement || permission -> kHandleHeight
+                    topClass.contains("AjxRouteCarNaviPage") -> 0
+                    else -> ajxHandleInset(pageName) ?: return
+                }
+                if (!permission && root !in pageMargins) {
                     // 只缩小外层会裁掉仍按整窗高度排版的行程条。让正文跟随内层实测高度。
                     val ajx = findView(content, "com.autonavi.minimap.ajx3.views.AmapAjxView")
                     if (ajx == null) {
@@ -204,7 +216,7 @@ internal class HostedAmapChrome(
             "path://amap_bundle_search/src/next2/pages/SearchResultPageNext2.page.js",
             "path://amap_bundle_poi/src/poi.jsx.js",
             "path://amap_bundle_imobility/src/plan_page/PlanPage.page.js" -> kHandleHeight
-            else -> if (!homeOnTop && HostedNavi.topPageClass().contains("AjxRouteCarNaviPage")) 0 else null
+            else -> null
         }
 
     /** 高德按整个窗口计算正文高度。保留它的分栏宽度和地图区域，只把正文限制到本页实测高度。 */
