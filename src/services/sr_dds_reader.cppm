@@ -76,6 +76,8 @@ class Reader {
   static constexpr auto any_state = 0x7fu;
   Entity (*create_domain_)(unsigned, const char *) =
     lib_.resolve<decltype(create_domain_)>("dds_create_domain");
+  int (*lookup_)(unsigned, Entity *, std::size_t) =
+    lib_.resolve<decltype(lookup_)>("dds_lookup_participant"); // 查询同进程已创建的参与者
   Entity (*participant_)(unsigned, Opaque, Opaque) =
     lib_.resolve<decltype(participant_)>("dds_create_participant");
   Entity (*topic_)(Entity, const Descriptor *, const char *, Opaque, Opaque) =
@@ -91,6 +93,10 @@ class Reader {
   void (*topic_data_)(void *, const void *, std::uint32_t) =
     lib_.resolve<decltype(topic_data_)>("dds_qset_topicdata");
   int (*get_guid_)(Entity, std::uint8_t *) = lib_.resolve<decltype(get_guid_)>("dds_get_guid");
+  int (*get_qos_)(Entity, void *) =
+    lib_.resolve<decltype(get_qos_)>("dds_get_qos"); // 当前参与者配置
+  bool (*get_user_data_)(Opaque, void **, std::size_t *) =
+    lib_.resolve<decltype(get_user_data_)>("dds_qget_userdata"); // 只查询已配置的身份长度
   int (*set_qos_)(Entity, Opaque) = lib_.resolve<decltype(set_qos_)>("dds_set_qos");
   void (*delete_qos_)(void *) = lib_.resolve<decltype(delete_qos_)>("dds_delete_qos");
   Entity (*reader_)(Entity, Entity, Opaque, Opaque) =
@@ -105,8 +111,8 @@ class Reader {
   unsigned (*count_ops_)(const unsigned *, unsigned, Opaque) =
     lib_.resolve<decltype(count_ops_)>("dds_stream_countops");
 
-  Entity domain_ = 0, node_ = 0;
-  std::array<Entity, 4> readers_ {};
+  std::array<Entity, wire::streams.size()> topics_ {};  // 本次打开的主题
+  std::array<Entity, wire::streams.size()> readers_ {}; // 本次建立的订阅
   std::array<std::array<std::uint32_t, 60>, 4> ops_ {};
   std::array<Descriptor, 4> descriptors_ {};
 
@@ -117,20 +123,21 @@ class Reader {
     return code;
   }
 
+  /**
+   * 复用进程内的 DDS 参与者，只有缺少车端身份时才补齐配置。
+   * @param xml 车机的 DDS 域配置
+   * @return 同进程导航和感知共用的参与者
+   * @throws std::runtime_error 创建或配置参与者失败
+   */
+  Entity shared_participant(const std::string &xml) const;
+
 public:
   Reader() = default;
   Reader(const Reader &) = delete;
   Reader &operator=(const Reader &) = delete;
 
-  ~Reader() {
-    // DDS 删除父实体时释放其所有子实体，随后释放描述符和本次打开的库引用。
-    if (node_ > 0) {
-      remove_(node_);
-    }
-    if (domain_ > 0) {
-      remove_(domain_);
-    }
-  }
+  /** 释放本次创建的订阅和主题，保留进程共享的参与者和域。 */
+  ~Reader();
 
   void open(const std::string &xml) {
     for (unsigned i = 0; i < wire::streams.size(); ++i) {
@@ -143,23 +150,7 @@ public:
       descriptors_[i].type = endpoints[std::size_t(s)].type.data();
       descriptors_[i].ops = ops_[i].data();
     }
-    domain_ = check(create_domain_(domain_id, xml.c_str()), "DDS 域");
-    node_ = check(participant_(domain_id, nullptr, nullptr), "参与者");
-    // 车端节点按参与者 user_data 校验来源：前 16 字节必须等于自身 GUID，后接控制器令牌。
-    // 读取端使用 router 控制器的 PROXY_TOKEN；缺失时对方节点会忽略本参与者，导致无匹配。
-    std::array<std::uint8_t, 16> guid {};
-    wire::require(get_guid_(node_, guid.data()) >= 0, "读取参与者 GUID");
-    constexpr std::array<std::uint8_t, 12> token { 'P', 'R', 'O', 'X', 'Y', '_',
-                                                   'T', 'O', 'K', 'E', 'N', 0 };
-    std::array<std::uint8_t, 16 + token.size()> user_data {};
-    std::ranges::copy(guid, user_data.begin());
-    std::ranges::copy(token, user_data.begin() + 16);
-    {
-      std::unique_ptr<void, decltype(delete_qos_)> participant_qos(qos_(), delete_qos_);
-      wire::require(bool(participant_qos), "无法分配参与者 QoS");
-      user_data_(participant_qos.get(), user_data.data(), std::uint32_t(user_data.size()));
-      wire::require(set_qos_(node_, participant_qos.get()) >= 0, "设置参与者 QoS");
-    }
+    const auto node = shared_participant(xml); // 参与者不随卡片隐藏而销毁
     std::unique_ptr<void, decltype(delete_qos_)> qos(qos_(), delete_qos_);
     wire::require(bool(qos), "无法分配读端 QoS");
     reliability_(qos.get(), 1, 10000000000LL);
@@ -170,10 +161,10 @@ public:
     topic_data_(qos.get(), topic_data.data(), std::uint32_t(topic_data.size()));
     for (unsigned i = 0; i < wire::streams.size(); ++i) {
       const auto &endpoint = endpoints[std::size_t(wire::streams[i])];
-      const auto topic = check(
-        topic_(node_, &descriptors_[i], endpoint.topic.data(), nullptr, nullptr), endpoint.topic
+      topics_[i] = check(
+        topic_(node, &descriptors_[i], endpoint.topic.data(), nullptr, nullptr), endpoint.topic
       );
-      readers_[i] = check(reader_(node_, topic, qos.get(), nullptr), endpoint.type);
+      readers_[i] = check(reader_(node, topics_[i], qos.get(), nullptr), endpoint.type);
     }
   }
 
@@ -196,6 +187,54 @@ public:
     return true;
   }
 };
+
+Reader::~Reader() {
+  // 车端库会把同一参与者交给高德。删除父实体会一并撤掉导航端点，并可能卡住退出。
+  for (const auto reader : readers_) {
+    if (reader > 0) {
+      remove_(reader);
+    }
+  }
+  for (const auto topic : topics_) {
+    if (topic > 0) {
+      remove_(topic);
+    }
+  }
+}
+
+Reader::Entity Reader::shared_participant(const std::string &xml) const {
+  Entity node = 0; // 导航先启动或卡片重新显示时，沿用已有参与者
+  if (lookup_(domain_id, &node, 1) <= 0) {
+    constexpr int kDomainExists = -4; // 重复创建域时返回 PRECONDITION_NOT_MET
+    const auto domain = create_domain_(domain_id, xml.c_str()); // 显式加载车机配置
+    if (domain != kDomainExists) {
+      check(domain, "DDS 域");
+    }
+    // 导航可能刚完成初始化。若上次仅建域成功，仍需重试创建参与者。
+    if (lookup_(domain_id, &node, 1) <= 0) {
+      node = participant_(domain_id, nullptr, nullptr);
+    }
+  }
+  check(node, "参与者");
+  std::unique_ptr<void, decltype(delete_qos_)> qos(qos_(), delete_qos_); // 参与者 QoS
+  wire::require(bool(qos), "无法分配参与者 QoS");
+  wire::require(get_qos_(node, qos.get()) >= 0, "读取参与者 QoS");
+  std::size_t size = 0; // 导航已配置身份时不可覆盖
+  if (get_user_data_(qos.get(), nullptr, &size) && size > 0) {
+    return node;
+  }
+  // 车端节点按参与者 user_data 匹配来源，前 16 字节为自身 GUID，后接控制器令牌。
+  std::array<std::uint8_t, 16> guid {}; // 参与者 GUID
+  wire::require(get_guid_(node, guid.data()) >= 0, "读取参与者 GUID");
+  constexpr std::array<std::uint8_t, 12> kToken { 'P', 'R', 'O', 'X', 'Y', '_',
+                                                  'T', 'O', 'K', 'E', 'N', 0 }; // 路由令牌
+  std::array<std::uint8_t, 16 + kToken.size()> user_data {};                    // 车端匹配信息
+  std::ranges::copy(guid, user_data.begin());
+  std::ranges::copy(kToken, user_data.begin() + 16);
+  user_data_(qos.get(), user_data.data(), std::uint32_t(user_data.size()));
+  wire::require(set_qos_(node, qos.get()) >= 0, "设置参与者 QoS");
+  return node;
+}
 #endif
 
 } // namespace deepal::sr::dds
