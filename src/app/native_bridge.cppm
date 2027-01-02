@@ -60,6 +60,8 @@ enum class VehicleKey : int {
   BeltWarnings = 13,
   Charging = 14,
   Discharging = 15,
+  HighBeam = 16,
+  AutoHold = 17,
 };
 enum class DriveAssistKey : int {
   AccWorkMode = 1,
@@ -229,6 +231,8 @@ void publish_int(const int channel, const int key, const int value) {
         case VehicleKey::Lamps:
           vehicle().lamps = value;
           break;
+        case VehicleKey::HighBeam: vehicle().high_beam = value; break;
+        case VehicleKey::AutoHold: vehicle().auto_hold = value; break;
         case VehicleKey::Brake:
           vehicle().brake = value;
           break;

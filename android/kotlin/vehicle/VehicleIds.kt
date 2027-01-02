@@ -21,8 +21,10 @@ internal object VehicleIds {
     const val CLUSTER_REAR_BELT = 8 // 后排三个座位分别上报
     const val CLUSTER_DRIVER_BELT = 9 // 主驾未系安全带
     const val CLUSTER_PASSENGER_BELT = 10 // 副驾未系安全带
+    const val CLUSTER_AUTO_HOLD = 20 // 自动驻车：白灯待命，绿灯驻车
     const val CLUSTER_TURN_LEFT = 30 // 左转向灯：0 关闭，1 点亮
     const val CLUSTER_TURN_RIGHT = 31 // 右转向灯：0 关闭，1 点亮
+    const val CLUSTER_HIGH_BEAM = 35 // 远光灯，区别于区域 58 的自动远光
     const val CLUSTER_CHARGING = 42 // 充电状态灯，区域 41 仅表示插枪
     const val CLUSTER_DISCHARGING = 43 // 外放电状态灯
     const val CLUSTER_ACC_LIGHT = 64 // ACC 指示灯状态码

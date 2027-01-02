@@ -285,16 +285,24 @@ auto vehicle_row(const std::string_view name, const auto &value) {
 }
 
 /**
- * 顶栏只显示有效的提醒，铃铛面板同时说明未激活与数据缺失。
+ * 铃铛面板区分顶栏图标的未激活和数据缺失状态。
  * @return 车辆通知内容
  */
 dsl::Create vehicle_notifications() {
   const auto &car = vehicle();
+  const auto beam = [](const int value) {
+    return std::string(value == 1 ? "开启" : value == 0 ? "关闭" : "不可用");
+  };
   return dsl::VBox()
     .visible(shell().sheet == Sheet::Notifications)(
       vehicle_row("安全带告警", car.belt_warnings.map(belt_seats)),
       vehicle_row("充放电状态", car.power_flow.map([](const PowerFlow flow) {
         return std::string(power_flow_label(flow));
+      })),
+      vehicle_row("近光灯", car.lamps.map(beam)),
+      vehicle_row("远光灯", car.high_beam.map(beam)),
+      vehicle_row("自动驻车", car.auto_hold.map([](const int value) {
+        return std::string(value == 1 ? "驻车中" : value == 0 ? "未驻车" : "不可用");
       }))
     )
     .take();

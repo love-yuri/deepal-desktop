@@ -41,6 +41,15 @@ fun main() {
     check(L06Signals.indicator(1) == 1 && L06Signals.indicator(2) == 1)
     check(L06Signals.indicator(null) == -1 && L06Signals.indicator(3) == -1)
 
+    // 自动驻车的白、绿灯共用区域 20，切换时两条回调的先后顺序不固定。
+    check(L06Signals.autoHold(16, -1) == -1)
+    check(L06Signals.autoHold(17, -1) == 0 && L06Signals.autoHold(18, 0) == 0)
+    val holding = L06Signals.autoHold(33, 0)
+    check(holding == 1 && L06Signals.autoHold(34, 0) == 1)
+    check(L06Signals.autoHold(16, holding) == 1)
+    check(L06Signals.autoHold(32, holding) == 0 && L06Signals.autoHold(17, holding) == 0)
+    check(L06Signals.autoHold(null, holding) == -1 && L06Signals.autoHold(35, holding) == -1)
+
     val belts = ClusterBelts()
     check(belts.warnings == -1)
     belts.driver(1)

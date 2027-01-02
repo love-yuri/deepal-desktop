@@ -52,6 +52,8 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private val assistSeen = hashMapOf<Int, Any?>()
     private var lastSpeed: Int? = null
     private var currentGear = -1
+    private var highBeam = -1
+    private var autoHold = -1 // 仅仪表绿灯表示正在自动驻车
     private var turnLeft = -1 // 顶栏转向灯：-1 未知，0 关闭，1 点亮
     private var turnRight = -1
     private val belts = ClusterBelts()
@@ -63,6 +65,8 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
     private var accLight: Int? = null // 仪表 ACC 指示灯原值，null 未知
     private var iaccLight: Int? = null // 仪表 IACC 指示灯原值
     private var ncaLight: Int? = null // 仪表 NCA 指示灯原值
+    private var publishedHighBeam = -1
+    private var publishedAutoHold = -1
     private var publishedTurnLeft = -1
     private var publishedTurnRight = -1
     private var publishedBelts = -1
@@ -168,6 +172,14 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         if (force || brake != publishedBrake) {
             publishedBrake = brake
             Native.publishInt(Channel.VEHICLE, VehicleKey.BRAKE, brake)
+        }
+        if (force || highBeam != publishedHighBeam) {
+            publishedHighBeam = highBeam
+            Native.publishInt(Channel.VEHICLE, VehicleKey.HIGH_BEAM, highBeam)
+        }
+        if (force || autoHold != publishedAutoHold) {
+            publishedAutoHold = autoHold
+            Native.publishInt(Channel.VEHICLE, VehicleKey.AUTO_HOLD, autoHold)
         }
         if (force || turnLeft != publishedTurnLeft) {
             publishedTurnLeft = turnLeft
@@ -331,6 +343,8 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
         when {
             value == null && area == 0 -> {
                 // 属性整体不可用或服务断开时清除全部图标状态。
+                highBeam = -1
+                autoHold = -1
                 turnLeft = -1
                 turnRight = -1
                 belts.reset()
@@ -345,6 +359,8 @@ private class Session(context: Context, library: Boolean) : CarPropertySink {
                 clusterSpeeds.icon(value as? Int)
                 Log.i(TAG, "仪表限速图标=$value 限速=${clusterSpeeds.limitKph}")
             }
+            area == VehicleIds.CLUSTER_HIGH_BEAM -> highBeam = L06Signals.indicator(value as? Int)
+            area == VehicleIds.CLUSTER_AUTO_HOLD -> autoHold = L06Signals.autoHold(value as? Int, autoHold)
             area == VehicleIds.CLUSTER_TURN_LEFT -> turnLeft = L06Signals.turnSignal(value) ?: -1
             area == VehicleIds.CLUSTER_TURN_RIGHT -> turnRight = L06Signals.turnSignal(value) ?: -1
             area == VehicleIds.CLUSTER_DRIVER_BELT -> belts.driver(value as? Int)
@@ -496,6 +512,8 @@ internal object VehicleService {
         Native.publishFloat(Channel.VEHICLE, VehicleKey.CHARGE_KM, -1f)
         Native.publishFloat(Channel.VEHICLE, VehicleKey.CHARGE_CONSUMPTION, -1000f)
         Native.publishInt(Channel.VEHICLE, VehicleKey.LAMPS, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.HIGH_BEAM, -1)
+        Native.publishInt(Channel.VEHICLE, VehicleKey.AUTO_HOLD, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.OUTSIDE, kOutsideUnknown)
         Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_LEFT, -1)
         Native.publishInt(Channel.VEHICLE, VehicleKey.TURN_RIGHT, -1)

@@ -38,6 +38,8 @@ internal object VehicleKey {
     const val BELT_WARNINGS = 13
     const val CHARGING = 14
     const val DISCHARGING = 15
+    const val HIGH_BEAM = 16
+    const val AUTO_HOLD = 17
 }
 
 /** 前九项与原厂属性清单一一对应，后续为仪表图标与 IVS 读数。 */

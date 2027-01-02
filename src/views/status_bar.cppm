@@ -1,4 +1,4 @@
-// 顶部状态栏。大灯之后依次显示转向或双闪、安全带告警、充放电和智驾。
+// 顶部状态栏。续航之后依次显示自动驻车、灯光、安全带告警、充放电和智驾。
 
 module;
 #ifdef __ANDROID__
@@ -69,7 +69,7 @@ private:
   Scheduler::Handle clock_;                     // Android 上每秒刷新本地时间
 
 #ifdef _WIN32
-  /** 切换预览中的智驾、转向、安全带、双闪和充放电。 */
+  /** 切换预览中的自动驻车、灯光、智驾、安全带和充放电。 */
   void preview_next();
 
   int preview_stage_ = 0;           // 当前演示组
@@ -173,10 +173,12 @@ StatusBar::StatusBar(Widget *parent) :
       label(gear_label(name), 28, style::kSecondary, style::kSecondaryDark).visible(!selected)
     );
   };
-  const auto lamp = combine(car.lamps, appearance().dark, [](const int lamps, const bool dark) {
-    const auto color =
-      lamps == 1 ? (dark ? 0xff56e5acu : 0xff008463u) : (dark ? 0xffc6d1dfu : 0xff475364u);
-    return image("icons/lamps", lamps < 0 ? color & 0x66ffffffu : color);
+  const auto hold = combine(car.auto_hold, appearance().dark, [](const int state, const bool dark) {
+    // 驻车时同时改用实心图标，待命和无读数都保留灰色轮廓。
+    if (state == 1) {
+      return image("icons/autoHoldActive", dark ? 0xff56e5acu : 0xff008463u, 96);
+    }
+    return image("icons/autoHold", dark ? style::kSecondaryDark : style::kSecondary, 96);
   });
   const auto drive_badge = combine(
     drive_assist().smart_mode,
@@ -224,30 +226,11 @@ StatusBar::StatusBar(Widget *parent) :
   bind(vehicle().turn_right, [this](const int) {
     update_turn();
   });
-  const auto belt = car.belt_warnings.map([](const int mask) {
-    return mask > 0 ? belt_seats(mask) + "未系安全带" : std::string();
-  });
-  const auto badge =
-    [](
-      const std::string_view symbol,
-      const auto &text,
-      const auto &shown,
-      const yuri::graphics::Color day,
-      const yuri::graphics::Color night
-    ) {
-      const auto fill =
-        tone(yuri::graphics::with_alpha(day, 0x18), yuri::graphics::with_alpha(night, 0x22));
-      return dsl::Border()
-        .height(50)
-        .flex(0)
-        .radius(25)
-        .padding(16, 0)
-        .background(fill)
-        .vcenter()
-        .visible(shown)(dsl::HBox(8).center()(
-          icon(symbol, 32, day, night).vcenter(), label(text, 24, day, night, true).vcenter()
-        ));
-    };
+  constexpr auto kChargeDay = 0xff005939u;   // 日间充电提示色
+  constexpr auto kChargeNight = 0xff56e5acu; // 夜间充电提示色
+  const auto charge_fill = tone(
+    yuri::graphics::with_alpha(kChargeDay, 0x18), yuri::graphics::with_alpha(kChargeNight, 0x22)
+  );
   // 右侧图标保持 88×88 触控区，按下时底色比 42×42 图标向外扩展 7。
   constexpr float kIconFeedbackRadius = 28.f;
   constexpr float kIconFeedbackInset = 16.f;
@@ -338,12 +321,12 @@ StatusBar::StatusBar(Widget *parent) :
           .flex(0)
           .vcenter(),
 #ifdef _WIN32
-        // Windows 预览点按大灯循环演示车况，车机上大灯只是状态图标。
+        // Windows 预览的入口放在常驻图标上，关灯后仍能切换车况。
         tap(
           [this] {
             preview_next();
           },
-          dsl::Image().source(lamp).fixed_size(48, 48).center(),
+          dsl::Image().source(hold).fixed_size(48, 48).center(),
           30.f,
           14.f
         )
@@ -351,9 +334,13 @@ StatusBar::StatusBar(Widget *parent) :
           .margin(Insets(-20, 0))
           .vcenter(),
 #else
-        dsl::Image().source(lamp).fixed_size(48, 48).vcenter(),
+        dsl::Image().source(hold).fixed_size(48, 48).vcenter(),
 #endif
-        // 灯灭只隐藏图形，保持后续文字位置不变。
+        icon("lamps", 48, 0xff008463u, 0xff56e5acu).vcenter().visible(car.lamps == 1),
+        icon("highBeam", 48, style::kPrimary, style::kLinkDark)
+          .vcenter()
+          .visible(car.high_beam == 1),
+        // 转向灯和双闪在熄灭半周保留位置，避免后续图标随之移动。
         dsl::Layers().fixed_size(48, 48).flex(0).vcenter().visible(turn_ != TurnLight::Off)(
           icon("turnLeft", 36, 0xff008463u, 0xff56e5acu)
             .center()
@@ -367,21 +354,23 @@ StatusBar::StatusBar(Widget *parent) :
             .center()
             .visible(lit_ && (turn_ == TurnLight::Hazard))
         ),
-        badge("seatBelt", belt, car.belt_warnings > 0, 0xffa3162cu, 0xffff8596u),
-        badge(
-          "bolt",
-          power_flow_label(PowerFlow::Charging),
-          car.power_flow == PowerFlow::Charging,
-          0xff005939u,
-          0xff56e5acu
-        ),
-        badge(
-          "plug",
-          power_flow_label(PowerFlow::Discharging),
-          car.power_flow == PowerFlow::Discharging,
-          style::kLink,
-          style::kLinkDark
-        ),
+        // 多个座位共用一枚告警图标，具体座位在车辆通知中查看。
+        icon("seatBelt", 48, 0xffa3162cu, 0xffff8596u).vcenter().visible(car.belt_warnings > 0),
+        icon("plug", 48, style::kLink, style::kLinkDark)
+          .vcenter()
+          .visible(car.power_flow == PowerFlow::Discharging),
+        dsl::Border()
+          .height(50)
+          .flex(0)
+          .radius(25)
+          .padding(16, 0)
+          .background(charge_fill)
+          .vcenter()
+          .visible(car.power_flow == PowerFlow::Charging)(dsl::HBox(8).center()(
+            icon("bolt", 32, kChargeDay, kChargeNight).vcenter(),
+            label(power_flow_label(PowerFlow::Charging), 24, kChargeDay, kChargeNight, true)
+              .vcenter()
+          )),
         dsl::Border()
           .fixed_size(132, 48)
           .radius(24)
@@ -454,7 +443,7 @@ void StatusBar::preview_next() {
   preview_lit_ = false;
   vehicle().turn_left = 0;
   vehicle().turn_right = 0;
-  // 左转、双闪分别与智驾和安全带提示并排，便于检查闪烁期间的文字位置。
+  // 左转、双闪分别与智驾和安全带提示并排，便于检查闪烁期间的布局。
   const bool assist = preview_stage_ >= 1 && preview_stage_ <= 3;
   const bool both = preview_stage_ == 4;
   vehicle().belt_warnings = both ? 1 : preview_stage_ == 5 ? 18 : 0;
@@ -463,7 +452,9 @@ void StatusBar::preview_next() {
   drive_assist().smart_mode = assist ? 3 : 0;
   drive_assist().smart_tone = assist ? 1 : 0;
   drive_assist().cruise_kph = assist ? 75 : -1;
-  // 沿用大灯的预览入口，不给车辆卡片另加机位按钮。
+  vehicle().lamps = assist ? 1 : 0;
+  vehicle().high_beam = preview_stage_ == 2 ? 1 : 0;
+  vehicle().auto_hold = preview_stage_ == 3 ? 1 : 0;
   vehicle().gear = assist ? Gear::Drive : Gear::Park;
   vehicle().brake = preview_stage_ == 3 ? 1 : 0;
   vehicle().speed_kph = preview_stage_ == 1 || preview_stage_ == 2 ? 48 : 0;

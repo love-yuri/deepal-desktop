@@ -49,7 +49,9 @@ public:
   Property<int> battery { -1 };                   // 动力电池电量，%
   Property<float> charge_km { -1.f };             // 自充电起里程，km
   Property<float> charge_consumption { -1000.f }; // 自充电起电耗，允许负值，-1000 未上报
-  Property<int> lamps { -1 };                     // 前大灯：1 开启，0 关闭，-1 未知
+  Property<int> lamps { -1 };                     // 近光灯：1 开启，0 关闭，-1 未知
+  Property<int> high_beam { -1 };                 // 远光灯：1 开启，0 关闭，-1 未知
+  Property<int> auto_hold { -1 };                 // 自动驻车：1 驻车中，0 未驻车，-1 未知
   Property<int> brake { -1 };                     // 制动灯，-1 表示没有有效读数
   Property<int> turn_left { -1 };                 // 左转向灯：1 开启，0 关闭，-1 未知
   Property<int> turn_right { -1 };                // 右转向灯：1 开启，0 关闭，-1 未知
@@ -83,7 +85,7 @@ std::string belt_seats(const int mask) {
   if (mask <= 0 || mask > 31) {
     return mask == 0 ? "无告警" : "不可用";
   }
-  // 同排多人告警时合并位置，系统大字号下也能与充放电和智驾提示并排。
+  // 同排多人告警时合并位置，避免大字号下超出通知面板。
   constexpr std::string_view kFront[] { "", "主驾", "副驾", "前排" };
   constexpr std::string_view kRear[] { "",         "后排左座", "后排中座",       "后排左座和中座",
                                        "后排右座", "后排两侧", "后排中座和右座", "后排" };
@@ -129,7 +131,9 @@ VehicleStateService::VehicleStateService() {
   charge_km = 126.4f;
   charge_consumption = 12.8f;
   gear = Gear::Park;
-  lamps = 1;
+  lamps = 0;
+  high_beam = 0;
+  auto_hold = 0;
   brake = 0;
   turn_left = 0;
   turn_right = 0;
@@ -157,7 +161,7 @@ void VehicleStateService::set_power_light(const PowerFlow light, const int value
   const auto inactive = [this] {
     power_flow = charging_ == 0 && discharging_ == 0 ? PowerFlow::Idle : PowerFlow::Unknown;
   };
-  // C518 外放电时状态灯反复上报 1、0，灭灯约一秒。文字跨过灭灯期，避免整组反复移位。
+  // C518 外放电时状态灯反复上报 1、0，灭灯约一秒。保留图标，避免整组反复移位。
   if (
     (power_flow.get() == PowerFlow::Charging && charging_ == 0)
     || (power_flow.get() == PowerFlow::Discharging && discharging_ == 0)

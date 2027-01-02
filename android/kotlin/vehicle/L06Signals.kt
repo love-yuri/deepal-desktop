@@ -112,10 +112,18 @@ internal object L06Signals {
     fun network(type: Int, level: Int): Pair<Int, Int>? =
         if (type in 1..4 && level in 0..4) type + 1 to level else null
 
-    /** 安全带、充放电状态灯：常亮和闪烁均表示提醒有效。 */
+    /** 远光、安全带、充放电状态灯：常亮和闪烁均表示指示有效。 */
     fun indicator(value: Int?): Int = when (value) {
         0 -> 0
         1, 2 -> 1
+        else -> -1
+    }
+
+    /** 区域 20 分别上报白灯和绿灯。白灯熄灭可能晚于绿灯点亮，不能据此解除驻车。 */
+    fun autoHold(value: Int?, previous: Int): Int = when (value) {
+        16 -> previous
+        17, 18, 32 -> 0
+        33, 34 -> 1
         else -> -1
     }
 

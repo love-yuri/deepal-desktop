@@ -18,15 +18,20 @@ using namespace std::chrono_literals;
 namespace deepal::tests {
 
 /**
- * 比较两帧，只有黄色双闪灯的区域应该变化，后面的文字和图标必须保持原位。
- * @param on 亮灯时的顶栏
- * @param off 熄灯时的顶栏
- * @return 是否仅有一盏黄色灯闪烁
+ * 检查状态变化只占一枚图标的宽度，避免出现额外文字或挤动其他提示。
+ * @param on 显示图标时的顶栏
+ * @param off 隐藏图标时的顶栏
+ * @param hazard 是否额外检查双闪的黄色
+ * @return 是否只改变了一个图标
  */
-bool has_hazard_blink(const yuri::graphics::Image &on, const yuri::graphics::Image &off) {
+bool has_single_icon(
+  const yuri::graphics::Image &on,
+  const yuri::graphics::Image &off,
+  const bool hazard = false
+) {
   const auto lit = on.pixels();
   const auto dark = off.pixels();
-  int yellow = 0;
+  int pixels = 0;
   int first = on.width();
   int last = 0;
   for (std::size_t i = 0; i < lit.size(); i += 4) {
@@ -36,11 +41,11 @@ bool has_hazard_blink(const yuri::graphics::Image &on, const yuri::graphics::Ima
     const int x = static_cast<int>((i / 4) % on.width());
     first = std::min(first, x);
     last = std::max(last, x);
-    if (lit[i] > 230 && lit[i + 1] > 170 && lit[i + 2] < 80) {
-      ++yellow;
+    if (!hazard || (lit[i] > 230 && lit[i + 1] > 170 && lit[i + 2] < 80)) {
+      ++pixels;
     }
   }
-  return yellow > 200 && last - first < 48;
+  return pixels > 200 && last - first < 48;
 }
 
 } // namespace deepal::tests
@@ -95,7 +100,54 @@ int check_status(const std::filesystem::path &directory) {
       }
       return image;
     };
-    capture("idle");
+    car.lamps = 0;
+    car.high_beam = 0;
+    car.auto_hold = 0;
+    const auto idle = capture("idle");
+    car.belt_warnings = 1;
+    const auto belt = capture("belt");
+    car.belt_warnings = 31;
+    if (
+      !has_single_icon(*belt, *idle)
+      || !std::ranges::equal(belt->pixels(), capture("all-belts")->pixels())
+    ) {
+      return 12;
+    }
+    car.set_power_light(PowerFlow::Discharging, 1);
+    if (!has_single_icon(*capture("belt-plug"), *belt)) {
+      return 13;
+    }
+    car.belt_warnings = 0;
+    car.set_power_light(PowerFlow::Discharging, -1);
+    car.lamps = 1;
+    const auto low = capture("low");
+    car.lamps = 0;
+    car.high_beam = 1;
+    const auto high = capture("high");
+    car.lamps = 1;
+    const auto both = capture("both");
+    car.auto_hold = 1;
+    const auto holding = capture("holding");
+    if (
+      std::ranges::equal(idle->pixels(), low->pixels())
+      || std::ranges::equal(idle->pixels(), high->pixels())
+      || std::ranges::equal(low->pixels(), high->pixels())
+      || std::ranges::equal(low->pixels(), both->pixels())
+      || std::ranges::equal(high->pixels(), both->pixels())
+      || std::ranges::equal(both->pixels(), holding->pixels())
+    ) {
+      return 10;
+    }
+    // 强制断连后两灯均不占位，自动驻车恢复灰色常驻图标。
+    car.lamps = -1;
+    car.high_beam = -1;
+    car.auto_hold = -1;
+    if (!std::ranges::equal(idle->pixels(), capture("signals-lost")->pixels())) {
+      return 11;
+    }
+    car.lamps = 1;
+    car.high_beam = 1;
+    car.auto_hold = 1;
     car.belt_warnings = dark ? 13 : 1;
     car.set_power_light(PowerFlow::Charging, 1);
     car.set_power_light(PowerFlow::Discharging, 0);
@@ -105,7 +157,7 @@ int check_status(const std::filesystem::path &directory) {
     car.turn_right = 1;
     const auto on = capture("hazard");
     wait(kHazardPhase);
-    if (!has_hazard_blink(*on, *capture("off"))) {
+    if (!has_single_icon(*on, *capture("off"), true)) {
       return 1;
     }
     car.turn_left = 0;
@@ -115,7 +167,7 @@ int check_status(const std::filesystem::path &directory) {
     const auto pulse = capture("pulse");
     car.turn_right = 0;
     car.turn_left = 0;
-    if (!has_hazard_blink(*pulse, *capture("pulse-off"))) {
+    if (!has_single_icon(*pulse, *capture("pulse-off"), true)) {
       return 2;
     }
     car.turn_left = 1;
@@ -138,7 +190,7 @@ int check_status(const std::filesystem::path &directory) {
     }
     car.set_power_light(PowerFlow::Discharging, 1);
     capture("discharging");
-    host.on_resize(kDesignWidth, 600);
+    host.on_resize(kDesignWidth, kDesignHeight);
     tap(2165, 47);
     if (!shell().modal.get() || shell().sheet.get() != Sheet::Notifications) {
       return 5;
@@ -158,14 +210,19 @@ int check_status(const std::filesystem::path &directory) {
     car.set_power_light(PowerFlow::Discharging, 0);
     car.turn_left = -1;
     car.turn_right = -1;
+    car.lamps = -1;
+    car.high_beam = -1;
+    car.auto_hold = -1;
     car.belt_warnings = -1;
+    drive_assist().smart_mode = -1;
+    drive_assist().smart_tone = 0;
     car.set_power_light(PowerFlow::Charging, -1);
     car.set_power_light(PowerFlow::Discharging, -1);
     if (car.power_flow.get() != PowerFlow::Unknown) {
       return 8;
     }
     capture("unavailable");
-    tap(1558, 200);
+    tap(1558, 490);
     if (shell().modal.get()) {
       return 9;
     }
